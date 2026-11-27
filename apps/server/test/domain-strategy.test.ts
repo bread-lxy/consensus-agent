@@ -146,6 +146,36 @@ describe("real-task definitions and strategy gate", () => {
     expect(decision.eligible).toBe(false);
     expect(decision.reasons.some((r) => r.includes("平均改善"))).toBe(true);
   });
+  it("rejects a v1 evaluation run under the v2 evaluator", async () => {
+    const { run, evaluate } = await evaluationFixture();
+    run.evaluatorVersion = "research-evaluation-v1";
+    const decision = await evaluate();
+    expect(decision.eligible).toBe(false);
+    expect(decision.reasons.some((reason) => reason.includes("评估版本"))).toBe(
+      true,
+    );
+  });
+  it("does not treat saved v1 scores as current v2 assessments", async () => {
+    const { repo, run, evaluate } = await evaluationFixture();
+    const taskId = run.pairs[0]?.candidateTaskId;
+    if (!taskId) throw new Error("Missing paired software-test task");
+    const bundle = await repo.getBundle(taskId);
+    for (const assessment of bundle.assessments)
+      await repo.saveEntity("assessments", {
+        ...assessment,
+        rubricVersion: "research-integrity-v1",
+      });
+    const decision = await evaluate();
+    expect(decision.eligible).toBe(false);
+    expect(
+      decision.reasons.some((reason) => reason.includes("缺少当前研究版本")),
+    ).toBe(true);
+    expect(
+      (await repo.getBundle(taskId)).assessments.every(
+        (assessment) => assessment.rubricVersion === "research-integrity-v1",
+      ),
+    ).toBe(true);
+  });
   it("rejects selective successful-task submission", async () => {
     const { run, evaluate } = await evaluationFixture();
     run.pairs.pop();

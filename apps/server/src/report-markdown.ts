@@ -42,7 +42,7 @@ function referenceItem(source: CitationSource): ListItem {
         children: [
           {
             type: "text",
-            value: `${source.title}。出版者：${source.publisher || "未注明"}；发布日期：${source.publishedAt || "未注明"}。`,
+            value: `${source.title} · 出版者：${source.publisher || "未注明"} · 发布日期：${source.publishedAt || "未注明"}`,
           },
           { type: "break" },
           { type: "text", value: "原始网址：" },

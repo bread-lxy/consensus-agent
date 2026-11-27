@@ -15,6 +15,11 @@ export function sha256(value: string): string {
 export function normalizeQuote(value: string): string {
   return value.normalize("NFKC").replace(/\s+/gu, " ").trim();
 }
+export function normalizeSubject(value: string): string {
+  // Only normalize written form. Scope, metric, period and semantic equivalence
+  // must be stated in the proposition and checked during independent review.
+  return normalizeQuote(value);
+}
 export function normalizeActor(value: string): string {
   // Only spelling normalization is automatic. Identity aliases require an explicit, evidence-backed declaration.
   return value

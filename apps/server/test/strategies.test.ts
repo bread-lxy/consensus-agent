@@ -179,6 +179,19 @@ describe("candidate proposal isolation", () => {
           },
         ],
       });
+      await repo.saveEntity("assessments", {
+        ...assessment,
+        id: randomUUID(),
+        rubricVersion: "research-integrity-v1",
+        findings: [
+          {
+            code: "FIXTURE",
+            severity: "info" as const,
+            message: "OBSOLETE_RUBRIC_SCORE",
+            evidenceIds: [],
+          },
+        ],
+      });
       await repo.updateTask(task.id, { status: "completed" });
     }
     const result = await service.propose(
@@ -189,6 +202,7 @@ describe("candidate proposal isolation", () => {
     expect(prompt).not.toContain("HOLDOUT_TASK_SECRET");
     expect(prompt).not.toContain("HOLDOUT_BASELINE_SECRET");
     expect(prompt).not.toContain("OUTDATED_SECRET");
+    expect(prompt).not.toContain("OBSOLETE_RUBRIC_SCORE");
     expect(prompt).not.toContain(evaluationTaskset.tasks[12]!.question);
     expect(result.strategy.status).toBe("candidate");
     expect(result.strategy.evaluation).toBeNull();

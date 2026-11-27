@@ -6,6 +6,7 @@ import {
   getEvidence,
   inspectReportCitations,
   normalizeActor,
+  normalizeSubject,
   resolutionInstant,
   validateClaim,
   validateEvidence,
@@ -13,8 +14,8 @@ import {
 } from "./integrity.js";
 import { DIMENSIONS, dimensionKeys } from "./schemas.js";
 
-export const RUBRIC_VERSION = "research-integrity-v1";
-export const EVALUATOR_VERSION = "research-evaluation-v1";
+export const RUBRIC_VERSION = "research-integrity-v2";
+export const EVALUATOR_VERSION = "research-evaluation-v2";
 type Key = (typeof dimensionKeys)[number];
 export function programmaticAssessment(
   bundle: ResearchBundle,
@@ -218,17 +219,136 @@ export function programmaticAssessment(
           claim.evidenceIds,
         );
     }
-    const actors = snapshot.positions.flatMap((position) =>
-      position.actors.map(normalizeActor),
+    const frozenClaims = bundle.claims.filter((claim) =>
+      claimIds.has(claim.id),
     );
-    if (actors.length !== new Set(actors).size)
+    const frozenSubjects = new Set(
+      frozenClaims.map((claim) => normalizeSubject(claim.subject)),
+    );
+    const legacy = snapshot.positions.some(
+      (position) => position.subject === undefined,
+    );
+    if (legacy && frozenSubjects.size > 1) {
+      const examples = [...frozenSubjects]
+        .slice(0, 5)
+        .map((subject) => subject.slice(0, 120))
+        .join("；");
       add(
         "consensus_quality",
-        "DUPLICATE_CONSENSUS_ACTOR",
-        "error",
-        "同一实际观点主体在共识中被重复计数。",
-        0,
+        "LEGACY_MIXED_PROPOSITION_COUNTS",
+        "warning",
+        `旧快照 ${snapshot.id} 缺少命题分组字段，冻结论断包含 ${frozenSubjects.size} 个命题（前五项：${examples}）。原记录保持不变，不能将其立场总数解释为按命题统计的分布。`,
+        2,
+        [...new Set(frozenClaims.flatMap((claim) => claim.evidenceIds))],
       );
+    } else if (legacy && frozenSubjects.size === 1) {
+      add(
+        "consensus_quality",
+        "LEGACY_SINGLE_PROPOSITION",
+        "info",
+        `旧快照 ${snapshot.id} 未保存 subject 字段，冻结论断只有一个命题；仅依据该唯一命题检查主体重复，未修改原冻结记录。`,
+      );
+    }
+    const actorsBySubject = new Map<string, string[]>();
+    for (const [index, position] of snapshot.positions.entries()) {
+      const positionClaims = frozenClaims.filter((claim) =>
+        position.claimIds.includes(claim.id),
+      );
+      const positionSubjects = new Set(
+        positionClaims.map((claim) => normalizeSubject(claim.subject)),
+      );
+      const declared =
+        position.subject === undefined
+          ? undefined
+          : normalizeSubject(position.subject);
+      const scope =
+        declared ??
+        (frozenSubjects.size === 1 && positionSubjects.size === 1
+          ? [...positionSubjects][0]
+          : undefined);
+      if (
+        declared !== undefined &&
+        (!declared ||
+          positionSubjects.size !== 1 ||
+          !positionSubjects.has(declared))
+      ) {
+        add(
+          "consensus_quality",
+          "POSITION_SUBJECT_MISMATCH",
+          "error",
+          `快照 ${snapshot.id} 第 ${index + 1} 个立场组的 subject 与所含论断命题不一致；涉及论断：${position.claimIds.join("、")}。`,
+          0,
+          [...new Set(positionClaims.flatMap((claim) => claim.evidenceIds))],
+        );
+      }
+      if (!position.claimIds.length || !position.actors.length) {
+        add(
+          "consensus_quality",
+          "EMPTY_CONSENSUS_POSITION",
+          "error",
+          `快照 ${snapshot.id} 第 ${index + 1} 个立场组缺少论断或观点主体，无法构成计数记录。`,
+          0,
+        );
+      }
+      // Ambiguous legacy groups remain unclassified; inventing a subject here
+      // would hide the original aggregation defect.
+      if (scope !== undefined && scope.length) {
+        actorsBySubject.set(scope, [
+          ...(actorsBySubject.get(scope) ?? []),
+          ...position.actors.map(normalizeActor),
+        ]);
+      }
+      if (
+        declared !== undefined &&
+        positionClaims.length &&
+        position.stance !== "uncertain" &&
+        positionClaims.some((claim) => claim.stance !== position.stance)
+      ) {
+        add(
+          "consensus_quality",
+          "POSITION_STANCE_MISMATCH",
+          "error",
+          `快照 ${snapshot.id} 命题“${declared}”的立场组与所包含论断立场不一致；涉及论断：${position.claimIds.join("、")}。`,
+          0,
+          [...new Set(positionClaims.flatMap((claim) => claim.evidenceIds))],
+        );
+      }
+    }
+    for (const [subject, actors] of actorsBySubject) {
+      const sourceIds = [
+        ...new Set(
+          frozenClaims
+            .filter((claim) => normalizeSubject(claim.subject) === subject)
+            .flatMap((claim) => claim.evidenceIds),
+        ),
+      ];
+      if (actors.length !== new Set(actors).size)
+        add(
+          "consensus_quality",
+          "DUPLICATE_CONSENSUS_ACTOR",
+          "error",
+          `快照 ${snapshot.id} 命题“${subject}”中的同一规范化观点主体被重复计数。`,
+          0,
+          sourceIds,
+        );
+      if (new Set(actors).size < 2)
+        add(
+          "consensus_quality",
+          "SINGLE_ACTOR_SAMPLE",
+          "warning",
+          `命题“${subject}”的公开样本仅有一个观点主体，不能解释为整个市场的共识。`,
+          3,
+          sourceIds,
+        );
+      add(
+        "consensus_quality",
+        "SAMPLE_SCOPE_ONLY",
+        "info",
+        `命题“${subject}”记录 ${new Set(actors).size} 个规范化观点主体；程序未验证命题语义、文本立场或抽样代表性。`,
+        4,
+        sourceIds,
+      );
+    }
     const positioned = snapshot.positions.flatMap(
       (position) => position.claimIds,
     );
@@ -245,20 +365,6 @@ export function programmaticAssessment(
         0,
       );
     }
-    if (actors.length < 2)
-      add(
-        "consensus_quality",
-        "SINGLE_ACTOR_SAMPLE",
-        "warning",
-        "公开样本仅包含一个观点主体，不能解释为整个市场的共识。",
-        3,
-      );
-    add(
-      "consensus_quality",
-      "SAMPLE_SCOPE_ONLY",
-      "info",
-      `共识记录覆盖 ${new Set(actors).size} 个规范化观点主体；程序未验证文本立场或抽样代表性。`,
-    );
   }
   if (!bundle.hypotheses.length) {
     add(

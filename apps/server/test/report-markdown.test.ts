@@ -96,7 +96,7 @@ describe("standalone Markdown report export", () => {
     if (bibliography?.type !== "list") throw new Error("missing references");
     expect(bibliography.children).toHaveLength(1);
     expect(text(tree).split(source.title)).toHaveLength(2);
-    expect(text(tree)).toContain("出版者：测试研究机构；发布日期：2026-11-26");
+    expect(text(tree)).toContain("出版者：测试研究机构 · 发布日期：2026-11-26");
     expect(text(tree)).toContain(`原始网址：${source.url}`);
     expect(result).not.toContain("evidence:");
   });
@@ -223,11 +223,25 @@ describe("standalone Markdown report export", () => {
     const bibliography = tree.children.at(-1);
     if (bibliography?.type !== "list") throw new Error("missing references");
     expect(bibliography.children).toHaveLength(2);
-    expect(text(tree)).toContain("出版者：未注明；发布日期：未注明");
+    expect(text(tree)).toContain("出版者：未注明 · 发布日期：未注明");
     expect(text(tree)).not.toContain(unused.title);
     expect(text(tree).split(earlier.title)).toHaveLength(2);
   });
 
+  it("separates domain-valued metadata from Chinese labels in GFM readers", () => {
+    const { bundle, source, citation } = fixture();
+    source.publisher = "www.example.org";
+    source.publishedAt = null;
+    bundle.task.reportMarkdown = citation;
+    const tree = parse(exportMarkdown(bundle));
+    const found = links(tree);
+    for (const link of found) {
+      expect(link.url).not.toContain("发布日期");
+      expect(link.url).not.toContain("未注明");
+    }
+    expect(found.some((link) => link.url === source.url)).toBe(true);
+    expect(text(tree)).toContain("出版者：www.example.org · 发布日期：未注明");
+  });
   it("preserves images and their reference definitions without treating alt text as citations", () => {
     const { bundle, citation } = fixture();
     bundle.task.reportMarkdown = `![${citation}](https://example.org/figure.png)\n\n![说明 ${citation}][figure]\n\n[figure]: https://example.org/reference.png`;

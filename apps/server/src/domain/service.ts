@@ -17,6 +17,7 @@ import {
   getEvidence,
   normalizeActor,
   normalizeQuote,
+  normalizeSubject,
   resolutionInstant,
   sha256,
   uniqueIds,
@@ -189,7 +190,7 @@ export class ResearchService {
       const existing = bundle.claims.find(
         (c) =>
           normalizeActor(c.actor) === normalizeActor(value.actor) &&
-          c.subject === value.subject &&
+          normalizeSubject(c.subject) === normalizeSubject(value.subject) &&
           c.statement === value.statement &&
           c.stance === value.stance &&
           normalizeQuote(c.quote) === normalizeQuote(value.quote) &&
@@ -199,6 +200,7 @@ export class ResearchService {
       if (existing) return existing;
       const claim: Claim = {
         ...value,
+        subject: normalizeSubject(value.subject),
         id: randomUUID(),
         taskId,
         period: value.period ?? null,
@@ -299,41 +301,59 @@ export class ResearchService {
           `主体身份合并记录：${alias.aliases.join("、")} 计入 ${alias.canonicalActor}；身份依据 ${alias.evidenceIds.join("、")}。字符串出现仅证明命名依据，身份关系仍需独立复核。`,
         );
       }
-      const actors = new Map<string, { display: string; claims: Claim[] }>();
+      const subjects = new Map<
+        string,
+        Map<string, { display: string; claims: Claim[] }>
+      >();
+      const actorIdentities = new Set<string>();
       for (const claim of claims) {
-        const raw = normalizeActor(claim.actor),
-          identity = aliasMap.get(raw) ?? {
-            key: raw,
-            display: claim.actor.trim().normalize("NFKC"),
-          };
+        const subject = normalizeSubject(claim.subject);
+        const actors =
+          subjects.get(subject) ??
+          new Map<string, { display: string; claims: Claim[] }>();
+        const raw = normalizeActor(claim.actor);
+        const identity = aliasMap.get(raw) ?? {
+          key: raw,
+          display: normalizeSubject(claim.actor),
+        };
         const actor = actors.get(identity.key) ?? {
           display: identity.display,
           claims: [],
         };
         actor.claims.push(claim);
         actors.set(identity.key, actor);
+        actorIdentities.add(identity.key);
+        subjects.set(subject, actors);
       }
       const positions: ConsensusSnapshot["positions"] = [];
-      for (const stance of ["supports", "opposes", "uncertain"] as const) {
-        const matching = [...actors.values()].filter((actor) => {
-          const states = new Set(actor.claims.map((c) => c.stance));
-          return (
-            (states.size === 1 ? actor.claims[0]!.stance : "uncertain") ===
-            stance
-          );
-        });
-        if (matching.length)
-          positions.push({
-            label: {
-              supports: "支持研究命题",
-              opposes: "反对研究命题",
-              uncertain: "不确定或同一主体立场冲突",
-            }[stance],
-            stance,
-            actors: matching.map((a) => a.display),
-            claimIds: matching.flatMap((a) => a.claims.map((c) => c.id)),
+      for (const [subject, actors] of subjects) {
+        for (const stance of ["supports", "opposes", "uncertain"] as const) {
+          const matching = [...actors.values()].filter((actor) => {
+            const states = new Set(actor.claims.map((claim) => claim.stance));
+            return (
+              (states.size === 1 ? actor.claims[0]?.stance : "uncertain") ===
+              stance
+            );
           });
+          if (matching.length)
+            positions.push({
+              subject,
+              label: {
+                supports: "支持命题",
+                opposes: "反对命题",
+                uncertain: "不确定或同一主体在本命题下立场冲突",
+              }[stance],
+              stance,
+              actors: matching.map((actor) => actor.display),
+              claimIds: matching.flatMap((actor) =>
+                actor.claims.map((claim) => claim.id),
+              ),
+            });
+        }
       }
+      limitations.push(
+        "各命题分别统计观点主体与立场；不同命题的支持、反对和不确定记录不合并为一个比例。",
+      );
       if (eligible.length !== bundle.claims.length)
         limitations.push(
           `${bundle.claims.length - eligible.length} 条论断因无法确认截止时间前已公开而未进入分布。`,
@@ -359,7 +379,12 @@ export class ResearchService {
       await repo.saveEntity("consensus", snapshot);
       await this.changed(repo, bundle.task, "consensus.frozen", {
         consensusId: snapshot.id,
-        actorCount: actors.size,
+        actorCount: actorIdentities.size,
+        subjectCount: subjects.size,
+        subjectActorCounts: [...subjects].map(([subject, actors]) => ({
+          subject,
+          actorCount: actors.size,
+        })),
         actorAliases: value.actorAliases,
       });
       return snapshot;

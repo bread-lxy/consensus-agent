@@ -84,6 +84,8 @@ export const ConsensusSnapshot = z.object({
   limitations: z.array(z.string()),
   positions: z.array(
     z.object({
+      // Legacy snapshots predate proposition-specific positions and remain immutable.
+      subject: z.string().min(1).optional(),
       label: z.string(),
       stance: z.enum(["supports", "opposes", "uncertain"]),
       actors: z.array(z.string()),

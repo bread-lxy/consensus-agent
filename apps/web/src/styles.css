@@ -2448,3 +2448,90 @@ select {
     font-size: 12px;
   }
 }
+
+.consensus-subject {
+  margin-top: 30px;
+  padding-top: 22px;
+  border-top: 1px solid var(--border);
+}
+.consensus-subject h3,
+.legacy-consensus-positions > h3 {
+  font-size: 16px;
+  line-height: 1.7;
+  margin: 6px 0 12px;
+  overflow-wrap: anywhere;
+}
+.subject-denominator {
+  font-size: 13px;
+  margin: 0 0 5px;
+}
+.subject-scope,
+.consensus-count-note {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 0;
+}
+.stance-distribution {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  list-style: none;
+  padding: 0;
+  margin: 18px 0 0;
+  font-size: 13px;
+}
+.stance-distribution li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.consensus-subject .position-list,
+.legacy-consensus-positions .position-list {
+  margin-top: 18px;
+}
+.position-row h4 {
+  font-size: 14px;
+  margin: 2px 0 8px;
+  line-height: 1.6;
+}
+.claim-fields {
+  flex-wrap: wrap;
+}
+.claim-fields .claim-subject {
+  flex-basis: 100%;
+}
+.claim-fields dt {
+  flex-shrink: 0;
+}
+.claim-fields dd {
+  overflow-wrap: anywhere;
+}
+.legacy-consensus-note {
+  padding: 14px 17px;
+  border-left: 2px solid #c2a37d;
+  background: #faf8f3;
+  margin: 20px 0 25px;
+}
+.legacy-consensus-note h3 {
+  font-size: 14px;
+  margin: 0 0 8px;
+}
+.legacy-consensus-note p,
+.legacy-consensus-note summary {
+  font-size: 12px;
+  line-height: 1.8;
+}
+.legacy-consensus-note p {
+  margin: 0 0 10px;
+  color: var(--muted);
+}
+.legacy-consensus-note summary {
+  cursor: pointer;
+}
+.legacy-consensus-note details[open] > summary {
+  margin-bottom: 12px;
+}
+.legacy-consensus-positions {
+  margin-top: 28px;
+}

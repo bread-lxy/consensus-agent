@@ -2,7 +2,7 @@ import type { Evidence, ResearchBundle } from "@consensus/contracts";
 import { ArrowUpRight, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Empty, EvidenceRefs, Markdown } from "./components";
-import { formatDate, hypothesisLabels, stanceLabels } from "./model";
+import { formatDate, hypothesisLabels } from "./model";
 
 type ViewProps = {
   bundle: ResearchBundle;
@@ -104,119 +104,7 @@ export function EvidenceView({ bundle, openEvidence }: ViewProps) {
   );
 }
 
-export function ConsensusView({ bundle, openEvidence }: ViewProps) {
-  if (!bundle.consensus.length)
-    return (
-      <Empty title="尚未形成共识画像">
-        初始样本整理完成后，这里将展示观点分布、取样规则和适用范围。
-      </Empty>
-    );
-  return (
-    <div className="tab-page">
-      {[...bundle.consensus]
-        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-        .map((snapshot, index) => (
-          <article key={snapshot.id} className="consensus-section">
-            <header className="content-heading">
-              <div>
-                <span className="eyebrow">
-                  {index === 0 ? "最新共识快照" : "历史共识快照"}
-                </span>
-                <h2>{snapshot.question}</h2>
-                <p>
-                  信息截止 {formatDate(snapshot.asOf, true)} · 建立于{" "}
-                  {formatDate(snapshot.createdAt, true)}
-                </p>
-              </div>
-            </header>
-            <section className="sampling-note">
-              <h3>取样范围</h3>
-              <p>{snapshot.samplingRules}</p>
-            </section>
-            <Markdown
-              text={snapshot.summary}
-              evidence={bundle.evidence}
-              onEvidence={openEvidence}
-            />
-            <div className="position-list">
-              {snapshot.positions.map((position) => (
-                <section
-                  className="position-row"
-                  key={`${position.label}-${position.claimIds.join(",")}`}
-                >
-                  <span className={`stance-label stance-${position.stance}`}>
-                    {stanceLabels[position.stance]}
-                  </span>
-                  <div>
-                    <h3>{position.label}</h3>
-                    <p className="position-actors">
-                      {position.actors.join("、") || "尚未列明观点持有人"}
-                    </p>
-                    {position.claimIds.map((id) => {
-                      const claim = bundle.claims.find(
-                        (item) => item.id === id,
-                      );
-                      if (!claim) return null;
-                      return (
-                        <details className="claim-detail" key={id}>
-                          <summary>
-                            {claim.actor}：{claim.statement}
-                          </summary>
-                          {claim.quote && (
-                            <blockquote>{claim.quote}</blockquote>
-                          )}
-                          <dl className="claim-fields">
-                            {claim.period && (
-                              <div>
-                                <dt>期间</dt>
-                                <dd>{claim.period}</dd>
-                              </div>
-                            )}
-                            {claim.metric && (
-                              <div>
-                                <dt>指标</dt>
-                                <dd>
-                                  {claim.metric}
-                                  {claim.value !== null
-                                    ? ` · ${claim.value} ${claim.unit ?? ""}`
-                                    : ""}
-                                </dd>
-                              </div>
-                            )}
-                          </dl>
-                          <EvidenceRefs
-                            ids={claim.evidenceIds}
-                            evidence={bundle.evidence}
-                            open={openEvidence}
-                          />
-                        </details>
-                      );
-                    })}
-                  </div>
-                </section>
-              ))}
-            </div>
-            {snapshot.limitations.length > 0 && (
-              <section className="limitations">
-                <h3>共识画像的限制</h3>
-                <ul>
-                  {[...new Set(snapshot.limitations)].map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            <EvidenceRefs
-              ids={snapshot.evidenceIds}
-              evidence={bundle.evidence}
-              open={openEvidence}
-              label="采样证据"
-            />
-          </article>
-        ))}
-    </div>
-  );
-}
+export { ConsensusView } from "./ConsensusView";
 
 export function HypothesesView({ bundle, openEvidence }: ViewProps) {
   if (!bundle.hypotheses.length)

@@ -9,6 +9,7 @@ import {
   evaluateStrategyCandidate,
   evaluationTaskset,
   ResearchService,
+  RUBRIC_VERSION,
   type StrategyEvaluationRun,
   sha256,
   tasksetHash,
@@ -56,7 +57,9 @@ export class StrategyService {
           question: task.question,
           status: task.status,
           assessments: bundle.assessments.filter(
-            (a) => a.revision === task.revision,
+            (a) =>
+              a.revision === task.revision &&
+              a.rubricVersion === RUBRIC_VERSION,
           ),
           error: task.error,
         };

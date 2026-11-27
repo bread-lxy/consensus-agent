@@ -346,7 +346,7 @@ export function createMcpHandler(
           openWorldHint: false,
         },
         description:
-          "Record an actual source actor's claim with a verbatim quote. Evidence IDs must exist. Never substitute a generated research persona for a real source actor.",
+          "Record an actual source actor's claim with a verbatim quote. Evidence IDs must exist. subject is a precise shared proposition with metric, geography and period; reuse identical wording for comparable claims. stance refers to that proposition. Never substitute a generated research persona for a real source actor.",
         inputSchema: claimInputSchema.shape,
       },
       async (input) => {
@@ -364,7 +364,7 @@ export function createMcpHandler(
           openWorldHint: false,
         },
         description:
-          "Freeze the predeclared public-source consensus sample before directed searches. Positions and independent actors are computed from saved claims. Existing snapshots are immutable.",
+          "Freeze the predeclared public-source consensus sample before directed searches. Positions and independent actors are computed separately for each saved claim subject. Never combine support or opposition across different propositions. Existing snapshots are immutable.",
         inputSchema: consensusInputSchema.shape,
       },
       async (input) => {

@@ -20,6 +20,8 @@ type ReviewData = {
   evidence: Array<{
     id: string;
     metadata: Record<string, unknown>;
+    metadataScope: string;
+    publicationDateBasis: unknown;
     sourceWindows?: string[];
     fullText: {
       tool: string;
@@ -46,7 +48,7 @@ function prepare(bundle: ResearchBundle, maxInputCharacters = 240000) {
 }
 
 describe("bounded independent-review retrieval", () => {
-  it("fits 67 adopted long sources while preserving all IDs, metadata, research records and located quotations", async () => {
+  it("fits 67 adopted long sources while preserving all IDs, date evidence, research records and located quotations", async () => {
     const { repo, task, claim, evidence } = await prepareResearch();
     const bundle = await repo.getBundle(task.id);
     const quotes = Array.from(
@@ -90,7 +92,9 @@ describe("bounded independent-review retrieval", () => {
       "这是上下文容量的软件测试内容，不代表真实研究结论。".repeat(550) +
       "\\n" +
       bundle.evidence.map((source) => `[evidence:${source.id}]`).join(" ");
+    const before = structuredClone(bundle);
     const { request, data } = prepare(bundle);
+    expect(bundle).toEqual(before);
     expect(request.prompt.length).toBeLessThanOrEqual(240000);
     expect(data.task.reportMarkdown).toBe(bundle.task.reportMarkdown);
     expect(data.frozenCriteria).toEqual(bundle.criteria[0]);
@@ -102,7 +106,12 @@ describe("bounded independent-review retrieval", () => {
     );
     for (const original of bundle.evidence) {
       const source = data.evidence.find((item) => item.id === original.id)!;
-      expect(source.metadata).toEqual(original.metadata);
+      expect(source.metadata.extraction).toBe(original.metadata.extraction);
+      expect(source.metadata.excerpt).toBeUndefined();
+      expect(source.publicationDateBasis).toEqual(
+        original.metadata.publicationDateBasis ?? null,
+      );
+      expect(source.metadataScope).toContain("节选");
       expect(source.preview).toBeDefined();
       expect(source.fullText).toMatchObject({
         tool: "evidence_list",
@@ -134,6 +143,86 @@ describe("bounded independent-review retrieval", () => {
     const openingOnly = data.evidence[36]!;
     expect(openingOnly.preview!.includedCharacters).toBeGreaterThan(0);
     expect(openingOnly.preview!.includedCharacters).toBeLessThan(10000);
+  });
+
+  it("keeps large audit-only metadata retrievable while preserving date ambiguity and its original quotation", async () => {
+    const { repo, task } = await prepareResearch();
+    const bundle = await repo.getBundle(task.id);
+    const source = bundle.evidence[0];
+    if (!source) throw new Error("Missing software-test source");
+    const dateQuote =
+      "Published November 20, 2026. The figures describe events in 2027.";
+    const content = dateQuote + source.content;
+    const candidates = [
+      {
+        field: "article:published_time",
+        raw: "2026-11-20",
+        normalized: source.publishedAt,
+      },
+      {
+        field: "schema.datePublished",
+        raw: "2026-11-21",
+        normalized: "2026-11-21T00:00:00.000Z",
+      },
+    ];
+    const basis = {
+      method: "quoted-publication-date",
+      dateText: "November 20, 2026",
+      dateFormat: "MMMM d, yyyy",
+      quote: dateQuote,
+      requiresSemanticReview: true,
+    };
+    source.content = content;
+    source.contentHash = sha256(content);
+    source.metadata = {
+      excerpt: "LARGE_AUDIT_ONLY_EXCERPT ".repeat(25000),
+      rawPath: "D:/audit-only/RAW_PATH_NOT_NEEDED_FOR_INITIAL_REVIEW",
+      rawHash: "a".repeat(64),
+      arbitraryParserDump: "UNNECESSARY_INITIAL_PARSER_OUTPUT ".repeat(15000),
+      publicationDateBasis: basis,
+      publicationDateField: "article:published_time",
+      publicationDateRaw: "2026-11-20",
+      publicationDateConflict: true,
+      publicationDateCandidates: candidates,
+      requiresOcr: true,
+      malformedJsonLd: 1,
+    };
+    const before = structuredClone(bundle);
+    const { request, data } = prepare(bundle);
+    const included = data.evidence[0];
+    if (!included) throw new Error("Missing initial source directory entry");
+    expect(request.prompt.length).toBeLessThanOrEqual(240000);
+    expect(request.prompt).not.toContain("LARGE_AUDIT_ONLY_EXCERPT");
+    expect(request.prompt).not.toContain("UNNECESSARY_INITIAL_PARSER_OUTPUT");
+    expect(request.prompt).not.toContain(
+      "RAW_PATH_NOT_NEEDED_FOR_INITIAL_REVIEW",
+    );
+    expect(included.publicationDateBasis).toEqual(basis);
+    expect(included.metadata.publicationDateBasis).toBeUndefined();
+    expect(included.metadata).toEqual({
+      publicationDateField: "article:published_time",
+      publicationDateRaw: "2026-11-20",
+      publicationDateConflict: true,
+      publicationDateCandidates: candidates,
+      requiresOcr: true,
+      malformedJsonLd: 1,
+    });
+    expect(
+      included.sourceWindows?.some((window) =>
+        window.includes(normalizeQuote(dateQuote)),
+      ),
+    ).toBe(true);
+    expect(
+      included.sourceWindows?.some((window) =>
+        window.includes(normalizeQuote(QUOTE)),
+      ),
+    ).toBe(true);
+    expect(included.metadataScope).toContain("完整 metadata");
+    expect(included.fullText).toMatchObject({
+      tool: "evidence_list",
+      arguments: { ids: [source.id], offset: 0 },
+    });
+    expect(bundle).toEqual(before);
   });
 
   it("merges overlapping context without losing either quotation", async () => {
