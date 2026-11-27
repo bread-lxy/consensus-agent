@@ -507,7 +507,14 @@ describe("research exports", () => {
         token.type === "link_open" && token.attrGet("href") === evidence.url,
     );
     expect(sourceLink).toBeGreaterThanOrEqual(0);
-    expect(inlineTokens[sourceLink + 1]?.content).toBe(evidence.title);
+    expect(inlineTokens[sourceLink + 1]?.content).toBe("[1]");
+    expect(
+      inlineTokens.some(
+        (token) =>
+          token.type === "text" && token.content.includes(evidence.title),
+      ),
+    ).toBe(true);
+    expect(md.body).toContain("参考来源");
     expect(md.body).not.toContain(`[evidence:${evidence.id}]`);
     const json = await app.inject({
       method: "GET",
