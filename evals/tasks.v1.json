@@ -1,0 +1,751 @@
+{
+  "version": "industry-research-2026-11-27-v1",
+  "status": "definitions_only",
+  "description": "24 个真实公司研究任务定义：12 个开发任务、12 个按公司实体隔离的留出任务。未运行，无模型成绩、标准答案或投资收益记录。留出分区须由运行器隔离于策略优化输入；公开清单不代表秘密测试。",
+  "tasks": [
+    {
+      "id": "dev-msft-cloud",
+      "split": "dev",
+      "entityId": "microsoft",
+      "title": "Microsoft 云业务增长与资本开支",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Microsoft 云业务增长与资本开支，重点判断Azure 增长、云业务利润率与资本开支之间的关系。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对Azure 增长口径、汇率、云业务利润率及资本开支和租赁口径，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕Azure 增长、云业务利润率与资本开支之间的关系检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "dev-nvda-datacenter",
+      "split": "dev",
+      "entityId": "nvidia",
+      "title": "NVIDIA 数据中心需求与盈利能力",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究NVIDIA 数据中心需求与盈利能力，重点判断数据中心收入增长能否转化为持续的利润增长。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对数据中心分部收入、毛利率、客户集中度和出口限制披露日期，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕数据中心收入增长能否转化为持续的利润增长检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "dev-amzn-aws",
+      "split": "dev",
+      "entityId": "amazon",
+      "title": "Amazon AWS 投资与现金流",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Amazon AWS 投资与现金流，重点判断AWS 的增长与投资是否改变现金流的可持续性。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对AWS 分部业绩、资本开支、租赁和经营现金流口径，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕AWS 的增长与投资是否改变现金流的可持续性检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "dev-tsla-auto",
+      "split": "dev",
+      "entityId": "tesla",
+      "title": "Tesla 汽车业务需求与利润率",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Tesla 汽车业务需求与利润率，重点判断汽车交付和定价变化对汽车业务盈利的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对交付量、销售收入与含或不含监管积分的汽车毛利率，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕汽车交付和定价变化对汽车业务盈利的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "dev-xom-energy",
+      "split": "dev",
+      "entityId": "exxonmobil",
+      "title": "ExxonMobil 资本配置与利润来源",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究ExxonMobil 资本配置与利润来源，重点判断利润变化中的商品价格因素与经营因素能否分离。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对上游和下游分部利润、商品价格、产量和资本开支的期间对应，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕利润变化中的商品价格因素与经营因素能否分离检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "dev-jpm-banking",
+      "split": "dev",
+      "entityId": "jpmorgan",
+      "title": "JPMorgan Chase 利率敏感性",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究JPMorgan Chase 利率敏感性，重点判断净利息收入与存款成本变化对盈利预期的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对净利息收入、净息差、存款利率和贷款损失拨备，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕净利息收入与存款成本变化对盈利预期的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "dev-unh-health",
+      "split": "dev",
+      "entityId": "unitedhealth",
+      "title": "UnitedHealth 医疗成本与盈利",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究UnitedHealth 医疗成本与盈利，重点判断医疗利用率和赔付成本变化对盈利指引的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对医疗赔付率、保险分部利润、指引和一次性事项日期，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕医疗利用率和赔付成本变化对盈利指引的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "dev-cost-membership",
+      "split": "dev",
+      "entityId": "costco",
+      "title": "Costco 会员模式与利润",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Costco 会员模式与利润，重点判断会员费与商品销售对利润变化的不同贡献。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对会员费递延确认、续费率、同店销售和毛利率，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕会员费与商品销售对利润变化的不同贡献检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "dev-nee-power",
+      "split": "dev",
+      "entityId": "nextera-energy",
+      "title": "NextEra Energy 电力需求与投资",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究NextEra Energy 电力需求与投资，重点判断电力需求与投资计划能否产生可验证的盈利增长。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对受监管公用事业与能源项目分部、资本开支和资金来源，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕电力需求与投资计划能否产生可验证的盈利增长检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "dev-cat-industrial",
+      "split": "dev",
+      "entityId": "caterpillar",
+      "title": "Caterpillar 需求与库存",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Caterpillar 需求与库存，重点判断终端需求和经销商库存变化对销售及利润的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对终端销售、经销商库存、价格实现和分部利润的区别，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕终端需求和经销商库存变化对销售及利润的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "dev-air-delivery",
+      "split": "dev",
+      "entityId": "airbus",
+      "title": "Airbus 交付能力与现金流",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Airbus 交付能力与现金流，重点判断订单与供应约束对飞机交付和自由现金流的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对订单、积压订单、交付量、预付款和自由现金流，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕订单与供应约束对飞机交付和自由现金流的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "dev-lvmh-luxury",
+      "split": "dev",
+      "entityId": "lvmh",
+      "title": "LVMH 奢侈品需求结构",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究LVMH 奢侈品需求结构，重点判断需求、价格和地域结构对有机收入增长的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对报告收入与有机收入、地域口径和时装皮具分部数据，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕需求、价格和地域结构对有机收入增长的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "heldout-asml-orders",
+      "split": "heldout",
+      "entityId": "asml",
+      "title": "ASML 订单转化与设备需求",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究ASML 订单转化与设备需求，重点判断订单和客户资本开支信号对未来设备收入的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对订单额、积压订单、收入确认和服务收入的区别，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕订单和客户资本开支信号对未来设备收入的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "heldout-tsm-manufacturing",
+      "split": "heldout",
+      "entityId": "tsmc",
+      "title": "TSMC 产能结构与利润率",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究TSMC 产能结构与利润率，重点判断先进制程与地域产能结构对利润率的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对制程收入结构、产能利用信息、海外成本和汇率口径，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕先进制程与地域产能结构对利润率的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "heldout-googl-advertising",
+      "split": "heldout",
+      "entityId": "alphabet",
+      "title": "Alphabet 搜索商业化与投资",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Alphabet 搜索商业化与投资，重点判断搜索广告商业化和计算投入对盈利的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对广告收入、付费点击和单价披露边界、资本开支和分部利润，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕搜索广告商业化和计算投入对盈利的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "heldout-byd-auto",
+      "split": "heldout",
+      "entityId": "byd",
+      "title": "BYD 销量结构与盈利",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究BYD 销量结构与盈利，重点判断车型、出口和价格结构对汽车盈利的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对批发、零售和出口口径、汽车分部收入和利润确认，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕车型、出口和价格结构对汽车盈利的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "heldout-shel-lng",
+      "split": "heldout",
+      "entityId": "shell",
+      "title": "Shell LNG 与现金流",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Shell LNG 与现金流，重点判断LNG 产销、价格和资本配置对现金流的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对LNG 产量与销售量、调整后利润、经营现金流和投资支出，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕LNG 产销、价格和资本配置对现金流的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "heldout-hsbc-banking",
+      "split": "heldout",
+      "entityId": "hsbc",
+      "title": "HSBC 利率与资产质量",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究HSBC 利率与资产质量，重点判断利率环境和信用风险对银行盈利的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对净利息收入口径、地域贷款与预期信用损失的可比性，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕利率环境和信用风险对银行盈利的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "heldout-novo-medicines",
+      "split": "heldout",
+      "entityId": "novo-nordisk",
+      "title": "Novo Nordisk 药品需求与盈利",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Novo Nordisk 药品需求与盈利，重点判断销量、价格和产能变化对药品收入增长的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对药品销售、恒定汇率增长、价格返利和产能约束依据，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕销量、价格和产能变化对药品收入增长的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "heldout-wmt-retail",
+      "split": "heldout",
+      "entityId": "walmart",
+      "title": "Walmart 零售结构与利润",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Walmart 零售结构与利润，重点判断电商与其他收入结构变化对经营利润的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对美国和国际分部、同店销售、电商和调整后利润，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕电商与其他收入结构变化对经营利润的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "heldout-ibe-power",
+      "split": "heldout",
+      "entityId": "iberdrola",
+      "title": "Iberdrola 电网投资与回报",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Iberdrola 电网投资与回报，重点判断电网投资、融资成本和监管回报对盈利的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对受监管资产、资本开支、监管回报与汇率影响，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕电网投资、融资成本和监管回报对盈利的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "heldout-de-agriculture",
+      "split": "heldout",
+      "entityId": "deere",
+      "title": "Deere 农业设备需求",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Deere 农业设备需求，重点判断农机需求、经销商库存和产量调整对利润的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对零售需求、渠道库存、产量与价格实现的区别，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕农机需求、经销商库存和产量调整对利润的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "heldout-ba-delivery",
+      "split": "heldout",
+      "entityId": "boeing",
+      "title": "Boeing 交付与营运资金",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Boeing 交付与营运资金，重点判断飞机交付恢复与营运资金变化对现金流的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对交付量、产量、客户预付款、库存和自由现金流，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕飞机交付恢复与营运资金变化对现金流的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "heldout-rms-luxury",
+      "split": "heldout",
+      "entityId": "hermes",
+      "title": "Hermes 产能与收入增长",
+      "asOf": "2026-11-27T00:00:00.000Z",
+      "question": "以 2026 年 11 月 27 日零时 UTC 为资料截止时间，研究Hermes 产能与收入增长，重点判断供给能力、需求和定价对收入增长的影响。从公开原始披露与相互独立的观点来源建立共识样本，说明主体、采样范围、数值口径和不确定性；检查最强反证。证据不足时可以不给出非共识假设。若提出假设，应给出相对样本共识的具体差异、可检验预测、失败条件及不晚于 2027 年 8 月 31 日的验证日期。所有事实与观点均需可核查原文引用，不得使用截止时间后的材料。",
+      "criteria": [
+        {
+          "id": "issuer_metric_basis",
+          "dimension": "temporal_validity",
+          "description": "核对恒定汇率收入、地域口径、皮具产能和价格因素，区分直接披露与计算推断。",
+          "verification": "逐项检查原始披露、发布时间、报告期间、单位与计算依据；无法核对时明确列为缺口。",
+          "required": true
+        },
+        {
+          "id": "sample_actor_distribution",
+          "dimension": "consensus_quality",
+          "description": "报告按实际观点主体描述支持、反对与不确定观点，并说明公开样本范围。",
+          "verification": "对照冻结来源清单、引文和主体分组，确认转载与同一机构多次发言没有重复计票。",
+          "required": true
+        },
+        {
+          "id": "counterargument_and_boundaries",
+          "dimension": "hypothesis_quality",
+          "description": "围绕供给能力、需求和定价对收入增长的影响检查相反解释，并明确能支持和不能支持的结论。",
+          "verification": "逐项比对支持及反对原文、解释关系和证据缺口；没有成立假设可以明确报告证据不足。",
+          "required": true
+        }
+      ]
+    }
+  ]
+}

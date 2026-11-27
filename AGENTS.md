@@ -1,0 +1,3 @@
+# Project instructions
+
+Build a complete research agent on the official Codex App Server using the user's existing account. No model training. Use docs/implementation-plan.md. Source and all generated data/caches belong on D:. Never commit credentials, raw research corpora, or runtime databases. Preserve the user's Chinese writing preferences. Prefer mature dependencies, typed domain interfaces, bounded external calls, durable state, and meaningful tests. Never claim superiority from synthetic tests. Record implementation and verification in task_state/progress.md. Parallel workers own only assigned directories; contracts and root manifests belong to the root agent.

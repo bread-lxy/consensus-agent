@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS research_tasks(id uuid PRIMARY KEY,payload jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS research_entities(id uuid PRIMARY KEY,task_id uuid NOT NULL REFERENCES research_tasks(id) ON DELETE CASCADE,kind text NOT NULL,payload jsonb NOT NULL);
+CREATE INDEX IF NOT EXISTS entity_task_kind_idx ON research_entities(task_id,kind);
+CREATE TABLE IF NOT EXISTS research_events(id bigserial PRIMARY KEY,task_id uuid NOT NULL REFERENCES research_tasks(id) ON DELETE CASCADE,type text NOT NULL,data jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS events_task_id_idx ON research_events(task_id,id);
+CREATE TABLE IF NOT EXISTS strategy_versions(id text PRIMARY KEY,payload jsonb NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_strategy ON strategy_versions((payload->>'status')) WHERE payload->>'status'='active';
+CREATE TABLE IF NOT EXISTS strategy_evaluation_runs(id uuid PRIMARY KEY,payload jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS app_settings(key text PRIMARY KEY,value jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS app_sessions(hash text PRIMARY KEY,expires_at timestamptz NOT NULL);

@@ -1,0 +1,614 @@
+import { randomUUID } from "node:crypto";
+import type {
+  Assessment,
+  Claim,
+  ConsensusSnapshot,
+  Hypothesis,
+  ResearchBundle,
+  ResearchRepository,
+  ResearchTask,
+  TaskCriteria,
+} from "@consensus/contracts";
+import { programmaticAssessment, RUBRIC_VERSION } from "./assessment.js";
+import { DomainError } from "./errors.js";
+import {
+  assertReportCitations,
+  contextHash,
+  getEvidence,
+  normalizeActor,
+  normalizeQuote,
+  resolutionInstant,
+  sha256,
+  uniqueIds,
+  validateClaim,
+  validateTaskTime,
+} from "./integrity.js";
+import {
+  buildIndependentReviewRequest,
+  type IndependentReviewRequest,
+  parseIndependentReviewOutput,
+} from "./review.js";
+import {
+  claimInputSchema,
+  consensusInputSchema,
+  DIMENSIONS,
+  hypothesisInputSchema,
+  hypothesisResolutionInputSchema,
+  independentReviewerSchema,
+  reportInputSchema,
+  taskCriteriaInputSchema,
+  taskIdSchema,
+} from "./schemas.js";
+
+/** Implement this hook with a DB transaction/advisory lock when several worker processes may write one task. */
+export interface TransactionalResearchRepository extends ResearchRepository {
+  withTaskTransaction?<T>(
+    taskId: string,
+    work: (repository: ResearchRepository) => Promise<T>,
+  ): Promise<T>;
+}
+export interface ReviewProvenance {
+  contextHash: string;
+  reviewerModel: string;
+  reviewerThreadId: string;
+  reviewerTurnId: string;
+  isolated: boolean;
+}
+export type IndependentAssessment = Assessment & {
+  provenance: ReviewProvenance;
+};
+export class ResearchService {
+  private readonly tails = new Map<string, Promise<void>>();
+  private readonly now: () => Date;
+  constructor(
+    private readonly repo: TransactionalResearchRepository,
+    options: { now?: () => Date } = {},
+  ) {
+    this.now = options.now ?? (() => new Date());
+  }
+  private async taskBundle(
+    repo: ResearchRepository,
+    taskId: string,
+  ): Promise<ResearchBundle> {
+    taskIdSchema.parse(taskId);
+    if (!(await repo.getTask(taskId)))
+      throw new DomainError("TASK_NOT_FOUND", "研究任务不存在。", {}, 404);
+    const bundle = await repo.getBundle(taskId);
+    validateTaskTime(bundle.task, this.now());
+    return { ...bundle, criteria: bundle.criteria ?? [] };
+  }
+  private async serial<T>(
+    taskId: string,
+    work: (repo: ResearchRepository, bundle: ResearchBundle) => Promise<T>,
+  ): Promise<T> {
+    taskIdSchema.parse(taskId);
+    const previous = this.tails.get(taskId) ?? Promise.resolve();
+    const operation = previous.then(async () => {
+      const run = async (repo: ResearchRepository) =>
+        work(repo, await this.taskBundle(repo, taskId));
+      return this.repo.withTaskTransaction
+        ? this.repo.withTaskTransaction(taskId, run)
+        : run(this.repo);
+    });
+    const tail = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.tails.set(taskId, tail);
+    try {
+      return await operation;
+    } finally {
+      if (this.tails.get(taskId) === tail) this.tails.delete(taskId);
+    }
+  }
+  private assertWritable(task: ResearchTask): void {
+    if (["cancelled", "failed"].includes(task.status))
+      throw new DomainError(
+        "TASK_NOT_WRITABLE",
+        "任务已取消或失败，需要恢复运行后才能修改研究内容。",
+        {},
+        409,
+      );
+  }
+  private async changed(
+    repo: ResearchRepository,
+    task: ResearchTask,
+    type: string,
+    data: Record<string, unknown>,
+  ): Promise<void> {
+    await repo.updateTask(task.id, {
+      revision: task.revision + 1,
+      updatedAt: this.now().toISOString(),
+    });
+    await repo.appendEvent(task.id, type, {
+      ...data,
+      revision: task.revision + 1,
+    });
+  }
+  async freezeCriteria(taskId: string, input: unknown): Promise<TaskCriteria> {
+    const value = taskCriteriaInputSchema.parse(input);
+    uniqueIds(
+      value.criteria.map((item) => item.id),
+      "评估标准",
+    );
+    if (!value.criteria.some((item) => item.required))
+      throw new DomainError(
+        "NO_REQUIRED_CRITERIA",
+        "至少需要一条必需任务标准，不能全部设置为可选。",
+      );
+    return this.serial(taskId, async (repo, bundle) => {
+      this.assertWritable(bundle.task);
+      if (bundle.criteria.length)
+        throw new DomainError(
+          "CRITERIA_ALREADY_FROZEN",
+          "任务评估标准已经冻结，不能在看到结果后修改。",
+          {},
+          409,
+        );
+      if (
+        bundle.claims.length ||
+        bundle.consensus.length ||
+        bundle.hypotheses.length ||
+        bundle.task.reportMarkdown.trim()
+      )
+        throw new DomainError(
+          "LATE_CRITERIA_FREEZE",
+          "任务标准必须在建立论断和报告前冻结。",
+          {},
+          409,
+        );
+      for (const criterion of value.criteria)
+        getEvidence(criterion.evidenceIds ?? [], bundle, this.now());
+      const now = this.now().toISOString();
+      const criteria: TaskCriteria = {
+        id: randomUUID(),
+        taskId,
+        version: `task-criteria-${sha256(JSON.stringify(value.criteria)).slice(0, 16)}`,
+        createdAt: now,
+        frozenAt: now,
+        criteria: value.criteria,
+      };
+      await repo.saveEntity("criteria", criteria);
+      await this.changed(repo, bundle.task, "criteria.frozen", {
+        criteriaId: criteria.id,
+        version: criteria.version,
+      });
+      return criteria;
+    });
+  }
+  async addClaim(taskId: string, input: unknown): Promise<Claim> {
+    const value = claimInputSchema.parse(input);
+    if (value.value != null && (!value.period || !value.metric || !value.unit))
+      throw new DomainError(
+        "INCOMPLETE_METRIC_CONTEXT",
+        "数值论断必须注明指标、单位和期间。",
+      );
+    return this.serial(taskId, async (repo, bundle) => {
+      this.assertWritable(bundle.task);
+      validateClaim(value, bundle, this.now());
+      const existing = bundle.claims.find(
+        (c) =>
+          normalizeActor(c.actor) === normalizeActor(value.actor) &&
+          c.subject === value.subject &&
+          c.statement === value.statement &&
+          c.stance === value.stance &&
+          normalizeQuote(c.quote) === normalizeQuote(value.quote) &&
+          [...c.evidenceIds].sort().join() ===
+            [...value.evidenceIds].sort().join(),
+      );
+      if (existing) return existing;
+      const claim: Claim = {
+        ...value,
+        id: randomUUID(),
+        taskId,
+        period: value.period ?? null,
+        metric: value.metric ?? null,
+        value: value.value ?? null,
+        unit: value.unit ?? null,
+        createdAt: this.now().toISOString(),
+      };
+      await repo.saveEntity("claims", claim);
+      await this.changed(repo, bundle.task, "claim.added", {
+        claimId: claim.id,
+        evidenceIds: claim.evidenceIds,
+      });
+      return claim;
+    });
+  }
+  async freezeConsensus(
+    taskId: string,
+    input: unknown,
+  ): Promise<ConsensusSnapshot> {
+    const value = consensusInputSchema.parse(input);
+    uniqueIds(value.claimIds, "共识论断");
+    return this.serial(taskId, async (repo, bundle) => {
+      this.assertWritable(bundle.task);
+      if (bundle.consensus.length)
+        throw new DomainError(
+          "CONSENSUS_ALREADY_FROZEN",
+          "共识样本已经冻结，不能在定向搜索后重写。",
+          {},
+          409,
+        );
+      if (bundle.evidence.some((e) => e.directed))
+        throw new DomainError(
+          "SAMPLING_ALREADY_DIRECTED",
+          "冻结共识前已经存在定向证据。请保留该任务的采样问题记录，并使用独立任务重新采样。",
+          {},
+          409,
+        );
+      const claims = value.claimIds.map((id) => {
+        const claim = bundle.claims.find((c) => c.id === id);
+        if (!claim)
+          throw new DomainError(
+            "CLAIM_NOT_FOUND",
+            "共识引用的论断不存在或不属于当前任务。",
+            { claimId: id },
+          );
+        validateClaim(claim, bundle, this.now());
+        getEvidence(claim.evidenceIds, bundle, this.now(), true);
+        return claim;
+      });
+      const eligible = bundle.claims.filter((c) =>
+        c.evidenceIds.every((id) =>
+          bundle.evidence.some(
+            (e) => e.id === id && e.publishedAt && !e.directed,
+          ),
+        ),
+      );
+      const omitted = eligible.filter((c) => !value.claimIds.includes(c.id));
+      if (omitted.length)
+        throw new DomainError(
+          "INCOMPLETE_CONSENSUS_SAMPLE",
+          "冻结时必须包含当前问题已登记的全部合格观点，不能删去反对意见来改变分布。",
+          { claimIds: omitted.map((c) => c.id) },
+        );
+      const aliasMap = new Map<string, { key: string; display: string }>();
+      const extraEvidence: string[] = [];
+      const limitations = [
+        ...value.limitations,
+        "该分布仅描述已保存的公开来源样本，不直接代表投资者整体持仓、价格隐含预期或全市场意见。",
+      ];
+      for (const alias of value.actorAliases) {
+        const proof = getEvidence(alias.evidenceIds, bundle, this.now(), true);
+        const canonical = normalizeActor(alias.canonicalActor);
+        for (const name of [alias.canonicalActor, ...alias.aliases]) {
+          const key = normalizeActor(name),
+            prior = aliasMap.get(key);
+          if (prior && prior.key !== canonical)
+            throw new DomainError(
+              "CONFLICTING_ACTOR_ALIASES",
+              "同一主体别名被分配到不同机构。",
+            );
+          if (
+            !proof.some((e) =>
+              normalizeQuote(e.content)
+                .toLocaleLowerCase("en-US")
+                .includes(normalizeQuote(name).toLocaleLowerCase("en-US")),
+            )
+          )
+            throw new DomainError(
+              "UNSUPPORTED_ACTOR_ALIAS",
+              "主体别名没有在身份依据原文中出现。",
+              { actor: name, evidenceIds: alias.evidenceIds },
+            );
+          aliasMap.set(key, { key: canonical, display: alias.canonicalActor });
+        }
+        extraEvidence.push(...alias.evidenceIds);
+        limitations.push(
+          `主体身份合并记录：${alias.aliases.join("、")} 计入 ${alias.canonicalActor}；身份依据 ${alias.evidenceIds.join("、")}。字符串出现仅证明命名依据，身份关系仍需独立复核。`,
+        );
+      }
+      const actors = new Map<string, { display: string; claims: Claim[] }>();
+      for (const claim of claims) {
+        const raw = normalizeActor(claim.actor),
+          identity = aliasMap.get(raw) ?? {
+            key: raw,
+            display: claim.actor.trim().normalize("NFKC"),
+          };
+        const actor = actors.get(identity.key) ?? {
+          display: identity.display,
+          claims: [],
+        };
+        actor.claims.push(claim);
+        actors.set(identity.key, actor);
+      }
+      const positions: ConsensusSnapshot["positions"] = [];
+      for (const stance of ["supports", "opposes", "uncertain"] as const) {
+        const matching = [...actors.values()].filter((actor) => {
+          const states = new Set(actor.claims.map((c) => c.stance));
+          return (
+            (states.size === 1 ? actor.claims[0]!.stance : "uncertain") ===
+            stance
+          );
+        });
+        if (matching.length)
+          positions.push({
+            label: {
+              supports: "支持研究命题",
+              opposes: "反对研究命题",
+              uncertain: "不确定或同一主体立场冲突",
+            }[stance],
+            stance,
+            actors: matching.map((a) => a.display),
+            claimIds: matching.flatMap((a) => a.claims.map((c) => c.id)),
+          });
+      }
+      if (eligible.length !== bundle.claims.length)
+        limitations.push(
+          `${bundle.claims.length - eligible.length} 条论断因无法确认截止时间前已公开而未进入分布。`,
+        );
+      const snapshot: ConsensusSnapshot = {
+        id: randomUUID(),
+        taskId,
+        asOf: bundle.task.asOf,
+        createdAt: this.now().toISOString(),
+        question: value.question ?? bundle.task.question,
+        samplingRules: value.samplingRules,
+        claimIds: value.claimIds,
+        evidenceIds: [
+          ...new Set([
+            ...claims.flatMap((c) => c.evidenceIds),
+            ...extraEvidence,
+          ]),
+        ],
+        summary: value.summary,
+        limitations,
+        positions,
+      };
+      await repo.saveEntity("consensus", snapshot);
+      await this.changed(repo, bundle.task, "consensus.frozen", {
+        consensusId: snapshot.id,
+        actorCount: actors.size,
+        actorAliases: value.actorAliases,
+      });
+      return snapshot;
+    });
+  }
+  async addHypothesis(taskId: string, input: unknown): Promise<Hypothesis> {
+    const value = hypothesisInputSchema.parse(input);
+    uniqueIds(value.evidenceIds, "支持证据");
+    uniqueIds(value.counterEvidenceIds, "反证");
+
+    return this.serial(taskId, async (repo, bundle) => {
+      this.assertWritable(bundle.task);
+      if (!bundle.consensus.some((c) => c.id === value.consensusId))
+        throw new DomainError(
+          "HYPOTHESIS_WITHOUT_CONSENSUS",
+          "假设必须绑定当前任务已冻结的共识。",
+        );
+      getEvidence(
+        [...new Set([...value.evidenceIds, ...value.counterEvidenceIds])],
+        bundle,
+        this.now(),
+      );
+      if (
+        resolutionInstant(value.resolutionDate) <= Date.parse(bundle.task.asOf)
+      )
+        throw new DomainError(
+          "NON_PROSPECTIVE_RESOLUTION",
+          "假设验证日期必须晚于研究截止时间。",
+        );
+      const now = this.now().toISOString();
+      const hypothesis: Hypothesis & { counterEvidenceSearch: string } = {
+        ...value,
+        id: randomUUID(),
+        taskId,
+        probability: value.probability ?? null,
+        status: "candidate",
+        outcome: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await repo.saveEntity("hypotheses", hypothesis);
+      await this.changed(repo, bundle.task, "hypothesis.added", {
+        hypothesisId: hypothesis.id,
+        consensusId: hypothesis.consensusId,
+      });
+      return hypothesis;
+    });
+  }
+  /** Record realized outcomes separately; the original cutoff and frozen consensus are preserved. */
+  async resolveHypothesis(taskId: string, input: unknown): Promise<Hypothesis> {
+    const value = hypothesisResolutionInputSchema.parse(input);
+    return this.serial(taskId, async (repo, bundle) => {
+      this.assertWritable(bundle.task);
+      const hypothesis = bundle.hypotheses.find(
+        (h) => h.id === value.hypothesisId,
+      );
+      if (!hypothesis)
+        throw new DomainError(
+          "HYPOTHESIS_NOT_FOUND",
+          "待验证假设不存在或不属于当前任务。",
+        );
+      if (hypothesis.status === "resolved")
+        throw new DomainError(
+          "HYPOTHESIS_ALREADY_RESOLVED",
+          "该假设已保存验证结果，不能覆盖历史结果。",
+          {},
+          409,
+        );
+      const now = this.now();
+      if (resolutionInstant(hypothesis.resolutionDate) > now.getTime())
+        throw new DomainError(
+          "EARLY_HYPOTHESIS_RESOLUTION",
+          "假设尚未到达预先登记的验证日期，不能提前登记最终结果。",
+        );
+      // Only this path evaluates later sources against the actual observation time.
+      const observationBundle = {
+        ...bundle,
+        task: { ...bundle.task, asOf: now.toISOString() },
+      };
+      const outcomeEvidence = getEvidence(
+        value.evidenceIds,
+        observationBundle,
+        now,
+        true,
+      );
+      for (const evidence of outcomeEvidence) {
+        const published = Date.parse(evidence.publishedAt!);
+        if (
+          published <= Date.parse(bundle.task.asOf) ||
+          published < Date.parse(hypothesis.createdAt)
+        )
+          throw new DomainError(
+            "OUTCOME_PRECEDES_PREDICTION",
+            "结果证据必须在原研究截止时间之后、且不早于假设登记时间公开。",
+            { evidenceIds: [evidence.id] },
+          );
+      }
+      validateClaim(
+        { evidenceIds: value.evidenceIds, quote: value.quote },
+        observationBundle,
+        now,
+      );
+      const resolved: Hypothesis & {
+        resolution: {
+          verdict: typeof value.resolution;
+          evidenceIds: string[];
+          resolvedAt: string;
+          quote: string;
+        };
+      } = {
+        ...hypothesis,
+        status: "resolved",
+        outcome: value.outcome,
+        updatedAt: now.toISOString(),
+        resolution: {
+          verdict: value.resolution,
+          evidenceIds: value.evidenceIds,
+          resolvedAt: now.toISOString(),
+          quote: value.quote,
+        },
+      };
+      await repo.saveEntity("hypotheses", resolved);
+      await this.changed(repo, bundle.task, "hypothesis.resolved", {
+        hypothesisId: hypothesis.id,
+        resolution: resolved.resolution,
+        outcome: resolved.outcome,
+      });
+      return resolved;
+    });
+  }
+  async saveReport(taskId: string, markdown: string): Promise<ResearchTask> {
+    const value = reportInputSchema.parse({ markdown });
+    return this.serial(taskId, async (repo, bundle) => {
+      this.assertWritable(bundle.task);
+      const citations = assertReportCitations(value.markdown, bundle.evidence);
+      getEvidence(citations.evidenceIds, bundle, this.now());
+      if (value.markdown === bundle.task.reportMarkdown) return bundle.task;
+      const task = await repo.updateTask(taskId, {
+        reportMarkdown: value.markdown,
+        revision: bundle.task.revision + 1,
+        updatedAt: this.now().toISOString(),
+      });
+      await repo.appendEvent(taskId, "report.saved", {
+        revision: task.revision,
+        contentHash: sha256(value.markdown),
+      });
+      return task;
+    });
+  }
+  async assess(taskId: string): Promise<Assessment> {
+    return this.serial(taskId, async (repo, bundle) => {
+      const assessment = programmaticAssessment(bundle, this.now());
+      await repo.saveEntity("assessments", assessment);
+      await repo.appendEvent(taskId, "assessment.programmatic", {
+        assessmentId: assessment.id,
+        revision: assessment.revision,
+        passed: assessment.passed,
+      });
+      return assessment;
+    });
+  }
+  async prepareIndependentReview(
+    taskId: string,
+  ): Promise<IndependentReviewRequest> {
+    return buildIndependentReviewRequest(
+      await this.taskBundle(this.repo, taskId),
+    );
+  }
+  /** Trusted runtime only. Do not expose this method as a model/MCP write tool. */
+  async saveIndependentReview(
+    taskId: string,
+    request: IndependentReviewRequest,
+    raw: unknown,
+    reviewerInput: unknown,
+  ): Promise<IndependentAssessment> {
+    const reviewer = independentReviewerSchema.parse(reviewerInput);
+    return this.serial(taskId, async (repo, bundle) => {
+      if (
+        request.taskId !== taskId ||
+        request.revision !== bundle.task.revision ||
+        request.contextHash !== contextHash(bundle) ||
+        request.rubricVersion !== RUBRIC_VERSION
+      )
+        throw new DomainError(
+          "STALE_INDEPENDENT_REVIEW",
+          "复核材料与当前研究状态不一致，需要重新复核。",
+          {},
+          409,
+        );
+      if (reviewer.threadId === bundle.task.threadId)
+        throw new DomainError(
+          "REVIEW_CONTEXT_NOT_ISOLATED",
+          "独立复核必须使用与研究执行不同的上下文。",
+        );
+      const output = parseIndependentReviewOutput(raw, bundle);
+      const required = new Set(
+        bundle.criteria.flatMap((c) =>
+          c.criteria.filter((item) => item.required).map((item) => item.id),
+        ),
+      );
+      const criteriaPassed = output.criteria.every(
+        (c) => !required.has(c.id) || c.result === "met",
+      );
+      const findings = [...output.findings];
+      for (const criterion of output.criteria.filter(
+        (c) => required.has(c.id) && c.result !== "met",
+      ))
+        findings.push({
+          code: "REQUIRED_CRITERION_UNMET",
+          severity: "error",
+          message: `标准 ${criterion.id}：${criterion.reason}`,
+          evidenceIds: criterion.evidenceIds,
+        });
+      const assessment: IndependentAssessment = {
+        id: randomUUID(),
+        taskId,
+        revision: bundle.task.revision,
+        createdAt: this.now().toISOString(),
+        rubricVersion: RUBRIC_VERSION,
+        kind: "independent",
+        passed:
+          criteriaPassed &&
+          !findings.some((f) => f.severity === "error") &&
+          output.dimensions.every((d) => d.score >= 3),
+        dimensions: output.dimensions.map((d) => ({
+          ...d,
+          label: DIMENSIONS[d.key],
+        })),
+        findings,
+        criteria: output.criteria.map(
+          (c) => `${c.id}: ${c.result}；${c.reason}`,
+        ),
+        suggestedActions: output.suggestedActions,
+        provenance: {
+          contextHash: request.contextHash,
+          reviewerModel: reviewer.model,
+          reviewerThreadId: reviewer.threadId,
+          reviewerTurnId: reviewer.turnId,
+          isolated: true,
+        },
+      };
+      await repo.saveEntity("assessments", assessment);
+      await repo.appendEvent(taskId, "assessment.independent", {
+        assessmentId: assessment.id,
+        revision: assessment.revision,
+        passed: assessment.passed,
+        ...assessment.provenance,
+      });
+      return assessment;
+    });
+  }
+}

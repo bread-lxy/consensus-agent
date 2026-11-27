@@ -1,0 +1,543 @@
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import type { ResearchBundle } from "@consensus/contracts";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { FastifyInstance } from "fastify";
+import MarkdownIt from "markdown-it";
+import { Pool } from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createApp } from "../src/app.js";
+import { Auth } from "../src/auth.js";
+import { config } from "../src/config.js";
+import { Repository } from "../src/db/repository.js";
+import { DomainError, ResearchService } from "../src/domain/index.js";
+import { createMcpHandler, taskToken } from "../src/tools.js";
+import {
+  claimInput,
+  defaultCriteria,
+  makeEvidence,
+} from "./domain-fixtures.js";
+
+// Real PostgreSQL/Fastify/MCP integration; model execution is a stub and creates no research results.
+const databaseName = "consensus_agent_test";
+const testUrl = new URL(config.DATABASE_URL);
+testUrl.pathname = `/${databaseName}`;
+const adminUrl = new URL(config.DATABASE_URL);
+adminUrl.pathname = "/postgres";
+const testSecret = "integration-test-mcp-secret-not-a-real-credential";
+const origin = "http://127.0.0.1:4310";
+let repo: Repository, app: FastifyInstance, address: string;
+const enqueued: string[] = [];
+async function emptyTestDatabase() {
+  const result = await repo.pool.query("SELECT current_database() AS name");
+  if (result.rows[0]?.name !== databaseName)
+    throw new Error(
+      "Refusing to modify a database other than consensus_agent_test",
+    );
+  await repo.pool.query(
+    "TRUNCATE research_events,research_entities,research_tasks,strategy_versions,strategy_evaluation_runs,app_sessions,app_settings RESTART IDENTITY CASCADE",
+  );
+  await repo.initialize();
+  enqueued.length = 0;
+}
+async function ownerCookie() {
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/auth/setup",
+    headers: { origin },
+    payload: { password: "integration-password-only" },
+  });
+  expect(response.statusCode).toBe(200);
+  const header = response.headers["set-cookie"];
+  if (typeof header !== "string")
+    throw new Error("Expected one owner session cookie");
+  return header.split(";", 1)[0]!;
+}
+async function newTask(status: "running" | "cancelled" = "running") {
+  const task = await repo.createTask({
+    question: "数据库集成测试：公开材料是否支持需求变化？",
+    language: "zh",
+  });
+  return repo.updateTask(task.id, { status });
+}
+beforeAll(async () => {
+  const admin = new Pool({ connectionString: adminUrl.toString(), max: 1 });
+  try {
+    const present = await admin.query(
+      "SELECT 1 FROM pg_database WHERE datname=$1",
+      [databaseName],
+    );
+    if (!present.rowCount)
+      await admin.query('CREATE DATABASE "consensus_agent_test"');
+  } finally {
+    await admin.end();
+  }
+  repo = new Repository(testUrl.toString());
+  await repo.initialize();
+  app = await createApp({
+    repo,
+    origin,
+    runtimeStatus: async () => ({
+      ready: true,
+      authenticated: true,
+      model: "integration-stub",
+      version: "test",
+      message: "Software test stub only",
+    }),
+    loginRuntime: async () => ({ stub: true }),
+    enqueue: async (id) => {
+      if (!(await repo.getTask(id)))
+        throw new DomainError("TASK_NOT_FOUND", "研究任务不存在", {}, 404);
+      enqueued.push(id);
+    },
+    cancel: async (id) => {
+      if (!(await repo.getTask(id)))
+        throw new DomainError("TASK_NOT_FOUND", "研究任务不存在", {}, 404);
+      await repo.updateTask(id, { status: "cancelled" });
+    },
+    proposeStrategy: async () => ({ stub: true }),
+    evaluateStrategy: async () => ({ stub: true }),
+    inspectEvaluation: async () => ({ stub: true }),
+    activateStrategy: async () => ({ stub: true }),
+    mcp: createMcpHandler(repo, {
+      secret: testSecret,
+      dataDir:
+        process.platform === "win32"
+          ? "D:/AgentData/consensus-agent/test-fixtures"
+          : tmpdir(),
+      signalFor: () => undefined,
+    }),
+  });
+  address = await app.listen({ port: 0, host: "127.0.0.1" });
+}, 30000);
+beforeEach(async () => {
+  await emptyTestDatabase();
+});
+afterAll(async () => {
+  if (app) await app.close();
+  if (repo) await repo.close();
+});
+
+describe("transactional persistence", () => {
+  it("rolls back entities, task versions and unpublished events together", async () => {
+    const task = await newTask(),
+      events: unknown[] = [];
+    const listener = (event: unknown) => events.push(event);
+    repo.bus.on(task.id, listener);
+    try {
+      await expect(
+        repo.withTaskTransaction(task.id, async (scoped) => {
+          await scoped.saveEntity("evidence", makeEvidence(task.id));
+          await scoped.updateTask(task.id, { revision: 1 });
+          await scoped.appendEvent(task.id, "test.rollback", { value: 1 });
+          expect(events).toHaveLength(0);
+          throw new Error("deliberate transaction rollback");
+        }),
+      ).rejects.toThrow("deliberate transaction rollback");
+      expect((await repo.getBundle(task.id)).evidence).toHaveLength(0);
+      expect((await repo.getTask(task.id))!.revision).toBe(0);
+      expect(await repo.listEvents(task.id)).toHaveLength(0);
+      expect(events).toHaveLength(0);
+    } finally {
+      repo.bus.off(task.id, listener);
+    }
+  });
+  it("broadcasts committed events only after other connections can read the data", async () => {
+    const task = await newTask(),
+      observations: Promise<number>[] = [];
+    let inside = true;
+    const listener = () => {
+      expect(inside).toBe(false);
+      observations.push(repo.getTask(task.id).then((value) => value!.revision));
+    };
+    repo.bus.on(task.id, listener);
+    try {
+      await repo.withTaskTransaction(task.id, async (scoped) => {
+        await scoped.updateTask(task.id, { revision: 1 });
+        await scoped.appendEvent(task.id, "test.commit", {});
+        expect(observations).toHaveLength(0);
+        inside = false;
+      });
+      expect(await Promise.all(observations)).toEqual([1]);
+    } finally {
+      repo.bus.off(task.id, listener);
+    }
+  });
+  it("serializes strategy preparation across independent database connections", async () => {
+    const second = new Repository(testUrl.toString());
+    let active = 0,
+      maximum = 0;
+    try {
+      await Promise.all(
+        Array.from({ length: 6 }, (_, index) =>
+          (index % 2 ? repo : second).withLock(
+            "integration-strategy-panel",
+            async () => {
+              active++;
+              maximum = Math.max(maximum, active);
+              await (index % 2 ? repo : second).pool.query(
+                "SELECT pg_sleep(0.02)",
+              );
+              active--;
+            },
+          ),
+        ),
+      );
+      expect(maximum).toBe(1);
+    } finally {
+      await second.close();
+    }
+  });
+  it("releases waiting lock connections so an owner can query through a two-connection pool", async () => {
+    const pool = new Pool({
+      connectionString: testUrl.toString(),
+      max: 2,
+      connectionTimeoutMillis: 2000,
+      statement_timeout: 2000,
+    });
+    const small = new Repository(pool);
+    let enterOwner!: () => void;
+    let allowOwnerQuery!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      enterOwner = resolve;
+    });
+    const proceed = new Promise<void>((resolve) => {
+      allowOwnerQuery = resolve;
+    });
+    const pending: Promise<number>[] = [];
+    let active = 0;
+    let maximum = 0;
+    const key = `integration-small-pool-${randomUUID()}`;
+    const queryInsideLock = async (index: number) => {
+      active++;
+      maximum = Math.max(maximum, active);
+      try {
+        if (index === 0) {
+          enterOwner();
+          await proceed;
+        }
+        const result = await pool.query<{ value: number }>(
+          "SELECT $1::integer AS value, pg_sleep(0.01)",
+          [index],
+        );
+        return result.rows[0]!.value;
+      } finally {
+        active--;
+      }
+    };
+    try {
+      // Repeat official migrations through the same small pool; initialization must be idempotent.
+      await small.initialize();
+      await small.initialize();
+      pending.push(small.withLock(key, () => queryInsideLock(0)));
+      await entered;
+      for (let index = 1; index <= 6; index++)
+        pending.push(small.withLock(key, () => queryInsideLock(index)));
+      // The owner holds one connection; contenders have exhausted the other before its query starts.
+      expect(pool.waitingCount).toBeGreaterThan(0);
+      allowOwnerQuery();
+      expect(await Promise.all(pending)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+      expect(maximum).toBe(1);
+      expect(pool.waitingCount).toBe(0);
+      expect(pool.totalCount).toBeLessThanOrEqual(2);
+    } finally {
+      allowOwnerQuery();
+      await Promise.allSettled(pending);
+      await small.close();
+    }
+  }, 15000);
+  it("releases a named database lock after preparation fails", async () => {
+    const second = new Repository(testUrl.toString());
+    try {
+      await expect(
+        repo.withLock("integration-failed-preparation", async () => {
+          throw new Error("intentional preparation failure");
+        }),
+      ).rejects.toThrow("intentional preparation failure");
+      expect(
+        await second.withLock(
+          "integration-failed-preparation",
+          async () => "acquired",
+        ),
+      ).toBe("acquired");
+    } finally {
+      await second.close();
+    }
+  });
+  it("serializes concurrent domain mutations across different service instances", async () => {
+    const task = await newTask(),
+      evidence = makeEvidence(task.id);
+    await repo.saveEntity("evidence", evidence);
+    await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        new ResearchService(repo).addClaim(
+          task.id,
+          claimInput(evidence.id, `数据库测试机构 ${index}`),
+        ),
+      ),
+    );
+    const bundle = await repo.getBundle(task.id);
+    expect(bundle.claims).toHaveLength(8);
+    expect(bundle.task.revision).toBe(8);
+    expect(
+      (await repo.listEvents(task.id)).filter((e) => e.type === "claim.added"),
+    ).toHaveLength(8);
+  });
+});
+describe("owner authentication and HTTP boundaries", () => {
+  it("makes owner initialization atomic under competing setup requests", async () => {
+    const auth = new Auth(repo),
+      passwords = ["integration-first-password", "integration-second-password"];
+    const results = await Promise.allSettled(
+      passwords.map((password) => auth.setup(password)),
+    );
+    expect(
+      results.filter((result) => result.status === "fulfilled"),
+    ).toHaveLength(1);
+    const winner = results.findIndex((result) => result.status === "fulfilled"),
+      loser = winner === 0 ? 1 : 0;
+    expect(await auth.verify(passwords[winner]!)).toBe(true);
+    expect(await auth.verify(passwords[loser]!)).toBe(false);
+    expect(await auth.configured()).toBe(true);
+  });
+  it("requires authentication and rejects untrusted cross-origin writes", async () => {
+    expect(
+      (await app.inject({ method: "GET", url: "/api/research" })).statusCode,
+    ).toBe(401);
+    const cookie = await ownerCookie();
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/research",
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(200);
+    const denied = await app.inject({
+      method: "POST",
+      url: "/api/research",
+      headers: { cookie, origin: "https://untrusted.example" },
+      payload: { question: "这个请求不应该建立研究任务" },
+    });
+    expect(denied.statusCode).toBe(403);
+    expect(await repo.listTasks()).toHaveLength(0);
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/research",
+      headers: { cookie, origin },
+      payload: { question: "这个受信任请求应该建立一个研究任务" },
+    });
+    expect(created.statusCode).toBe(201);
+    expect(enqueued).toEqual([created.json().task.id]);
+  });
+  it("rejects wrong passwords and invalidates the browser session on logout", async () => {
+    const cookie = await ownerCookie();
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/auth/login",
+          headers: { origin },
+          payload: { password: "integration-wrong-password" },
+        })
+      ).statusCode,
+    ).toBe(401);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/auth/logout",
+          headers: { cookie, origin },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/research",
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(401);
+  });
+  it("returns 404 for missing research resources and exports", async () => {
+    const cookie = await ownerCookie(),
+      id = randomUUID();
+    for (const path of [
+      `/api/research/${id}`,
+      `/api/research/${id}/evidence/${randomUUID()}`,
+      `/api/research/${id}/export`,
+      `/api/research/${id}/messages`,
+    ]) {
+      expect(
+        (await app.inject({ method: "GET", url: path, headers: { cookie } }))
+          .statusCode,
+        path,
+      ).toBe(404);
+    }
+  });
+});
+describe("MCP task authorization", () => {
+  it("rejects invented tokens and valid tokens used against another task", async () => {
+    const one = await newTask(),
+      two = await newTask();
+    for (const [id, token] of [
+      [one.id, "invented-token"],
+      [two.id, taskToken(testSecret, one.id)],
+    ]) {
+      const response = await app.inject({
+        method: "POST",
+        url: `/mcp/${id}`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+      });
+      expect(response.statusCode).toBe(401);
+    }
+  });
+  it("preserves decimal-string amounts through MCP calculation and rejects unsafe JSON numbers", async () => {
+    const task = await newTask();
+    const evidence = makeEvidence(task.id);
+    await repo.saveEntity("evidence", evidence);
+    const client = new Client({ name: "integration-test", version: "1" });
+    const transport = new StreamableHTTPClientTransport(
+      new URL(`/mcp/${task.id}`, address),
+      {
+        requestInit: {
+          headers: {
+            authorization: `Bearer ${taskToken(testSecret, task.id)}`,
+          },
+        },
+      },
+    );
+    try {
+      await client.connect(transport);
+      const args = {
+        operation: "sum",
+        evidenceIds: [evidence.id],
+        unit: "USD",
+      };
+      const exact = await client.callTool({
+        name: "calculate",
+        arguments: { ...args, values: ["9007199254740993", "1"] },
+      });
+      expect(exact.isError).not.toBe(true);
+      expect(JSON.stringify(exact)).toContain("9007199254740994");
+      const invalid = await client.callTool({
+        name: "calculate",
+        arguments: { ...args, values: [Number.MAX_SAFE_INTEGER + 1, 1] },
+      });
+      expect(invalid.isError).toBe(true);
+      expect(JSON.stringify(invalid)).toContain("decimal strings");
+      const events = (await repo.listEvents(task.id)).filter(
+        (event) => event.type === "calculation",
+      );
+      expect(events).toHaveLength(1);
+      expect(events[0]!.data).toMatchObject({
+        values: ["9007199254740993", "1"],
+        result: "9007199254740994",
+      });
+      await repo.updateTask(task.id, { status: "cancelled" });
+      const cancelled = await client.callTool({
+        name: "calculate",
+        arguments: { ...args, values: ["1", "1"] },
+      });
+      expect(cancelled.isError).toBe(true);
+      expect(
+        (await repo.listEvents(task.id)).filter(
+          (event) => event.type === "calculation",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await client.close();
+    }
+  }, 15000);
+  it("uses the real MCP transport and prevents writes after cancellation", async () => {
+    const task = await newTask("cancelled"),
+      client = new Client({ name: "integration-test", version: "1" });
+    const transport = new StreamableHTTPClientTransport(
+      new URL(`/mcp/${task.id}`, address),
+      {
+        requestInit: {
+          headers: {
+            authorization: `Bearer ${taskToken(testSecret, task.id)}`,
+          },
+        },
+      },
+    );
+    try {
+      await client.connect(transport);
+      const tools = await client.listTools();
+      expect(tools.tools.some((tool) => tool.name === "criteria_freeze")).toBe(
+        true,
+      );
+      const result = await client.callTool({
+        name: "criteria_freeze",
+        arguments: { criteria: defaultCriteria },
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).toContain("任务已停止");
+      expect((await repo.getBundle(task.id)).criteria).toHaveLength(0);
+    } finally {
+      await client.close();
+    }
+  }, 15000);
+});
+describe("research exports", () => {
+  it("exports readable Markdown source links and lossless JSON research records", async () => {
+    const cookie = await ownerCookie(),
+      task = await newTask(),
+      evidence = makeEvidence(task.id, { title: '测试标题，包含"引号"' });
+    await repo.saveEntity("evidence", evidence);
+    const markdown = `这是一段用于验证导出引用的研究说明，引用 ID 必须对应已经保存的原文。[evidence:${evidence.id}]`;
+    await new ResearchService(repo).saveReport(task.id, markdown);
+    const md = await app.inject({
+      method: "GET",
+      url: `/api/research/${task.id}/export`,
+      headers: { cookie },
+    });
+    expect(md.statusCode).toBe(200);
+    const inlineTokens = new MarkdownIt()
+      .parse(md.body, {})
+      .flatMap((token) => token.children ?? []);
+    const sourceLink = inlineTokens.findIndex(
+      (token) =>
+        token.type === "link_open" && token.attrGet("href") === evidence.url,
+    );
+    expect(sourceLink).toBeGreaterThanOrEqual(0);
+    expect(inlineTokens[sourceLink + 1]?.content).toBe(evidence.title);
+    expect(md.body).not.toContain(`[evidence:${evidence.id}]`);
+    const json = await app.inject({
+      method: "GET",
+      url: `/api/research/${task.id}/export?format=json`,
+      headers: { cookie },
+    });
+    expect(json.statusCode).toBe(200);
+    const bundle = json.json<ResearchBundle>();
+    expect(bundle.task.reportMarkdown).toBe(markdown);
+    expect(bundle.task.reportMarkdown).toContain(`[evidence:${evidence.id}]`);
+    expect(bundle.evidence).toEqual([evidence]);
+    const csv = await app.inject({
+      method: "GET",
+      url: `/api/research/${task.id}/export?format=csv`,
+      headers: { cookie },
+    });
+    expect(csv.statusCode).toBe(200);
+    expect(csv.body).toContain('"测试标题，包含""引号"""');
+  });
+  it("exports untrusted titles as text rather than spreadsheet formulas", async () => {
+    const cookie = await ownerCookie(),
+      task = await newTask(),
+      evidence = makeEvidence(task.id, { title: "=1+1" });
+    await repo.saveEntity("evidence", evidence);
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/research/${task.id}/export?format=csv`,
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toContain('"\'=1+1"');
+  });
+});

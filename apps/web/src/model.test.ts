@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { emptyStream, reduceStream, researchInput } from "./model";
+import { event } from "./test/fixtures";
+
+describe("research event reconstruction", () => {
+  it("does not duplicate a replayed delta and preserves drafts on running status", () => {
+    const delta = event("1", "agent.delta", {
+      itemId: "answer-1",
+      text: "研究内容",
+    });
+    const state = reduceStream(emptyStream(), delta);
+    expect(reduceStream(state, delta)).toBe(state);
+    expect(
+      reduceStream(state, event("2", "status", { status: "running" })).drafts,
+    ).toEqual({ "answer-1": "研究内容" });
+  });
+  it("replaces live text with the persisted assistant message and clears interrupted output", () => {
+    const state = reduceStream(
+      emptyStream(),
+      event("1", "agent.delta", { text: "尚未完成" }),
+    );
+    expect(
+      reduceStream(state, event("2", "message.assistant", { text: "已经完成" }))
+        .drafts,
+    ).toEqual({});
+    expect(
+      reduceStream(state, event("3", "status", { status: "waiting_provider" }))
+        .drafts,
+    ).toEqual({});
+  });
+});
+
+describe("research input", () => {
+  it("trims entered text and converts the cutoff to an ISO timestamp", () => {
+    expect(
+      researchInput({
+        question: "  检查测试公司的成本变化  ",
+        title: "  成本研究  ",
+        asOf: "2026-11-27T12:00:00Z",
+        language: "zh",
+      }),
+    ).toEqual({
+      question: "检查测试公司的成本变化",
+      title: "成本研究",
+      asOf: "2026-11-27T12:00:00.000Z",
+      language: "zh",
+    });
+  });
+  it("rejects invalid questions and dates before a request can be sent", () => {
+    expect(() =>
+      researchInput({ question: "短文", title: "", asOf: "", language: "zh" }),
+    ).toThrow("至少 5");
+    expect(() =>
+      researchInput({
+        question: "有效的研究问题",
+        title: "",
+        asOf: "not-a-date",
+        language: "zh",
+      }),
+    ).toThrow("有效的信息截止时间");
+  });
+});

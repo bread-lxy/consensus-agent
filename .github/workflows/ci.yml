@@ -1,0 +1,38 @@
+name: checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: consensus
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: consensus
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U consensus"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://consensus:test-only@127.0.0.1:5432/consensus
+      MCP_SECRET: ci-local-placeholder-never-used-in-production
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          pnpm config set --location=project storeDir "${{ runner.temp }}/pnpm-store"
+          pnpm config set --location=project cacheDir "${{ runner.temp }}/pnpm-metadata"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec biome check . --diagnostic-level=error
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build

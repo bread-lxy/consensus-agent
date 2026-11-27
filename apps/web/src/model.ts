@@ -1,0 +1,186 @@
+import type { ResearchEvent, TaskStatus } from "@consensus/contracts";
+
+export const statusLabels: Record<TaskStatus, string> = {
+  queued: "等待开始",
+  running: "研究中",
+  waiting_user: "等待补充",
+  waiting_provider: "等待服务恢复",
+  interrupted: "已中断",
+  completed: "已完成",
+  completed_with_gaps: "已完成 · 存在缺口",
+  failed: "运行失败",
+  cancelled: "已取消",
+};
+export const busyStatuses = new Set<TaskStatus>(["queued", "running"]);
+export const resumableStatuses = new Set<TaskStatus>([
+  "waiting_user",
+  "waiting_provider",
+  "interrupted",
+  "failed",
+  "cancelled",
+]);
+
+const phaseLabels: Record<string, string> = {
+  queued: "等待开始",
+  planning: "制定研究计划",
+  plan: "制定研究计划",
+  sampling: "采集公开信息",
+  collection: "采集公开信息",
+  evidence: "整理证据",
+  consensus: "构建共识",
+  consensus_frozen: "已固定共识样本",
+  hypotheses: "提出待验证判断",
+  directed_research: "检索支持与相反证据",
+  verification: "验证判断",
+  review: "独立评审",
+  assessment: "检查研究结果",
+  revision: "修订研究",
+  report: "生成报告",
+  completed: "研究完成",
+};
+export const phaseLabel = (value: string) => phaseLabels[value] ?? value;
+export const stanceLabels = {
+  supports: "支持",
+  opposes: "反对",
+  uncertain: "未确定",
+} as const;
+export const hypothesisLabels = {
+  candidate: "候选判断",
+  supported: "已有支持",
+  rejected: "已否定",
+  pending: "等待验证",
+  resolved: "已验证",
+} as const;
+export const strategyLabels = {
+  active: "正在使用",
+  candidate: "待评估",
+  rejected: "未采用",
+  retired: "历史版本",
+} as const;
+
+export function formatDate(
+  value: string | null | undefined,
+  time = false,
+): string {
+  if (!value) return "未标注";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("zh-CN", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    ...(time ? ({ hour: "2-digit", minute: "2-digit" } as const) : {}),
+  }).format(date);
+}
+export function localDateTime(date = new Date()): string {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : "操作未能完成，请重试。";
+}
+export function researchInput(values: {
+  question: string;
+  title: string;
+  asOf: string;
+  language: "zh" | "en";
+}) {
+  const question = values.question.trim();
+  if (question.length < 5) throw new Error("请用至少 5 个字符描述研究问题。");
+  if (question.length > 12000)
+    throw new Error("研究问题请控制在 12,000 个字符以内。");
+  if (values.title.trim().length > 180)
+    throw new Error("研究名称请控制在 180 个字符以内。");
+  const date = values.asOf ? new Date(values.asOf) : null;
+  if (date && Number.isNaN(date.getTime()))
+    throw new Error("请填写有效的信息截止时间。");
+  return {
+    question,
+    language: values.language,
+    ...(values.title.trim() ? { title: values.title.trim() } : {}),
+    ...(date ? { asOf: date.toISOString() } : {}),
+  };
+}
+
+export interface StreamState {
+  events: ResearchEvent[];
+  drafts: Record<string, string>;
+}
+export const emptyStream = (): StreamState => ({ events: [], drafts: {} });
+export function reduceStream(
+  state: StreamState,
+  event: ResearchEvent,
+): StreamState {
+  if (event.id && state.events.some((item) => item.id === event.id))
+    return state;
+  let drafts = state.drafts;
+  if (event.type === "agent.delta" && typeof event.data.text === "string") {
+    const key =
+      typeof event.data.itemId === "string" ? event.data.itemId : "current";
+    drafts = { ...drafts, [key]: (drafts[key] ?? "") + event.data.text };
+  }
+  if (
+    event.type === "message.assistant" ||
+    (event.type === "status" &&
+      [
+        "completed",
+        "completed_with_gaps",
+        "failed",
+        "cancelled",
+        "interrupted",
+        "waiting_provider",
+        "waiting_user",
+      ].includes(String(event.data.status)))
+  )
+    drafts = {};
+  return { events: [...state.events, event].slice(-300), drafts };
+}
+export function eventSummary(event: ResearchEvent): {
+  label: string;
+  detail: string;
+} {
+  const text = (key: string) =>
+    typeof event.data[key] === "string" ? String(event.data[key]) : "";
+  switch (event.type) {
+    case "message.user":
+      return { label: "补充问题", detail: text("text") };
+    case "message.assistant":
+      return { label: "研究回复", detail: text("text") };
+    case "agent.delta":
+      return { label: "正在分析", detail: "" };
+    case "phase":
+      return { label: "研究阶段", detail: phaseLabel(text("phase")) };
+    case "tool":
+      return {
+        label: "研究操作",
+        detail: [text("name"), text("status")].filter(Boolean).join(" · "),
+      };
+    case "assessment":
+      return {
+        label: "研究检查",
+        detail:
+          event.data.passed === true ? "本次检查通过" : "发现需要修订的内容",
+      };
+    case "status":
+      return {
+        label: "状态更新",
+        detail:
+          text("error") ||
+          statusLabels[text("status") as TaskStatus] ||
+          text("status"),
+      };
+    case "report.updated":
+      return {
+        label: "报告更新",
+        detail:
+          typeof event.data.revision === "number"
+            ? `版本 ${event.data.revision}`
+            : "",
+      };
+    default:
+      return {
+        label: "研究记录",
+        detail: text("message") || text("text") || event.type,
+      };
+  }
+}
