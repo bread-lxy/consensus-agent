@@ -234,7 +234,7 @@ export function ResearchList() {
                 <h2>{task.title}</h2>
                 <p>{task.question}</p>
                 <span className="row-meta">
-                  信息截止 {formatDate(task.asOf)} · 版本 {task.revision}
+                  信息截止 {formatDate(task.asOf)}
                 </span>
               </div>
               <StatusTag status={task.status as TaskStatus} />
