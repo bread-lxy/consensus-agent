@@ -21,6 +21,7 @@ export function useResearchEvents(id: string) {
       refresh = setTimeout(() => {
         refresh = undefined;
         void queryClient.invalidateQueries({ queryKey: ["research", id] });
+        void queryClient.invalidateQueries({ queryKey: ["conversation", id] });
         void queryClient.invalidateQueries({ queryKey: ["tasks"] });
       }, 500);
     };

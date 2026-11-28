@@ -35,6 +35,7 @@ const app = await createApp({
   runtimeStatus: () => engine.runtimeStatus(),
   loginRuntime: () => engine.loginRuntime(),
   enqueue: (id, message) => engine.enqueue(id, message),
+  receive: (id) => engine.receive(id),
   cancel: (id) => engine.cancel(id),
   proposeStrategy: (rationale) => strategies.propose(rationale),
   evaluateStrategy: (id) => strategies.evaluate(id),

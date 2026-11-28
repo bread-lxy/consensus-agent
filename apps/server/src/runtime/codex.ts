@@ -56,6 +56,8 @@ export interface ThreadOptions {
   cwd?: string;
   instructions?: string;
   review?: boolean;
+  /** Restrict initial clarification and planning to conversation tools. */
+  planning?: boolean;
 }
 export interface TurnOptions {
   threadId: string;
@@ -96,6 +98,16 @@ const RESEARCH_TOOLS = [
   "research_assess",
   "research_state",
   "calculate",
+  "ask_user",
+  "present_plan",
+  "progress",
+  "deliver",
+];
+const PLANNING_TOOLS = [
+  "research_state",
+  "ask_user",
+  "present_plan",
+  "progress",
 ];
 const REVIEW_TOOLS = ["evidence_list"];
 const SAFETY_INSTRUCTIONS =
@@ -461,6 +473,7 @@ export class CodexRuntime {
     prompt: string;
     outputSchema?: Record<string, unknown>;
     signal?: AbortSignal;
+    onEvent?: (event: RuntimeEvent) => void | Promise<void>;
   }): Promise<TurnResult & { model: string | null }> {
     const thread = await this.startThread({
       review: true,
@@ -473,7 +486,13 @@ export class CodexRuntime {
 
   private threadParams(options: ThreadOptions): ThreadStartParams {
     const cwd = dataPath(options.cwd ?? this.options.cwd);
-    const webSearch: WebSearchMode = options.review ? "disabled" : "live";
+    const webSearch: WebSearchMode =
+      options.review || options.planning ? "disabled" : "live";
+    const allowedTools = options.review
+      ? REVIEW_TOOLS
+      : options.planning
+        ? PLANNING_TOOLS
+        : (this.options.mcp?.toolNames ?? RESEARCH_TOOLS);
     const config: Record<string, JsonValue> = { web_search: webSearch };
     const servers: Record<string, JsonValue> = {};
     for (const [name, value] of Object.entries(this.inheritedMcpConfig)) {
@@ -500,15 +519,10 @@ export class CodexRuntime {
         required: true,
         startup_timeout_sec: 30,
         tool_timeout_sec: 120,
-        enabled_tools: options.review
-          ? REVIEW_TOOLS
-          : (this.options.mcp.toolNames ?? RESEARCH_TOOLS),
+        enabled_tools: allowedTools,
         default_tools_approval_mode: "prompt",
         tools: Object.fromEntries(
-          (options.review
-            ? REVIEW_TOOLS
-            : (this.options.mcp.toolNames ?? RESEARCH_TOOLS)
-          ).map((name) => [name, { approval_mode: "approve" }]),
+          allowedTools.map((name) => [name, { approval_mode: "approve" }]),
         ),
       };
     }

@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { Auth } from "../src/auth.js";
 import { config } from "../src/config.js";
+import { ConversationService } from "../src/conversation.js";
 import { Repository } from "../src/db/repository.js";
 import { DomainError, ResearchService } from "../src/domain/index.js";
 import { createMcpHandler, taskToken } from "../src/tools.js";
@@ -719,5 +720,282 @@ describe("research exports", () => {
     });
     expect(response.statusCode).toBe(200);
     expect(response.body).toContain('"\'=1+1"');
+  });
+});
+
+describe("durable research collaboration HTTP", () => {
+  it("accepts messages once, withdraws queued work and persists question answers once", async () => {
+    const cookie = await ownerCookie();
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/research",
+      headers: { cookie },
+      payload: { question: "核查行业公开信息中的主要观点与分歧" },
+    });
+    const id = created.json().task.id as string;
+    const base = `/api/research/${id}`;
+    const clientId = randomUUID();
+    for (let i = 0; i < 2; i++) {
+      const response = await app.inject({
+        method: "POST",
+        url: `${base}/messages`,
+        headers: { cookie },
+        payload: {
+          id: clientId,
+          message: "请一并核查公开数据的统计期间",
+          priority: "queued",
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().message.id).toBe(clientId);
+    }
+    expect(enqueued).toHaveLength(2);
+    const withdrawn = await app.inject({
+      method: "PATCH",
+      url: `${base}/messages/${clientId}`,
+      headers: { cookie },
+      payload: { status: "withdrawn" },
+    });
+    expect(withdrawn.json().message.status).toBe("withdrawn");
+    const service = new ConversationService(repo);
+    const run = await service.startRun(id, "clarification", []);
+    const question = await service.ask(id, run.id, {
+      title: "确认研究范围",
+      reason: "统计地区会影响资料选取",
+      questions: [
+        {
+          id: "region",
+          prompt: "研究哪个地区？",
+          options: [
+            { label: "全球", description: "比较主要市场" },
+            { label: "中国", description: "聚焦国内市场" },
+          ],
+        },
+      ],
+    });
+    await service.finishRun(id, run.id, { status: "waiting_user" });
+    const answer = { submissionId: randomUUID(), answers: { region: "全球" } };
+    for (let i = 0; i < 2; i++) {
+      const response = await app.inject({
+        method: "POST",
+        url: `${base}/questions/${question.id}/answers`,
+        headers: { cookie },
+        payload: answer,
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().question.answers.region).toBe("全球");
+    }
+    expect(enqueued).toHaveLength(3);
+    const state = (
+      await app.inject({
+        method: "GET",
+        url: `${base}/conversation`,
+        headers: { cookie },
+      })
+    ).json();
+    expect(state.mode).toBe("interactive");
+    expect(state.pendingQuestionId).toBeNull();
+    expect(
+      state.messages.filter(
+        (message: { id: string }) => message.id === clientId,
+      ),
+    ).toHaveLength(1);
+  });
+  it("requires approval of the latest edited plan, keeps delivery snapshots and links follow-up research", async () => {
+    const cookie = await ownerCookie();
+    const task = await newTask();
+    const service = new ConversationService(repo);
+    await service.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: task.question,
+      priority: "immediate",
+    });
+    const run = await service.startRun(task.id, "planning", []);
+    const content = {
+      title: "需求研究计划",
+      objective: "判断公开资料是否支持需求变化",
+      scope: "全球公开数据",
+      steps: [
+        {
+          id: "sample",
+          title: "采样主要观点",
+          description: "检查独立机构发布的原始材料",
+        },
+      ],
+      deliverables: ["带引用的研究报告"],
+      constraints: ["保留统计口径差异"],
+    };
+    const plan = await service.proposePlan(task.id, run.id, content);
+    await service.finishRun(task.id, run.id, { status: "waiting_user" });
+    const base = `/api/research/${task.id}`;
+    const edited = await app.inject({
+      method: "PUT",
+      url: `${base}/plans/${plan.id}`,
+      headers: { cookie },
+      payload: {
+        version: plan.version,
+        content: {
+          ...content,
+          constraints: ["保留统计口径差异", "逐项记录反证"],
+        },
+      },
+    });
+    expect(edited.statusCode).toBe(200);
+    const latest = edited.json().plan;
+    const stale = await app.inject({
+      method: "POST",
+      url: `${base}/plans/${plan.id}/approve`,
+      headers: { cookie },
+      payload: { version: plan.version },
+    });
+    expect(stale.statusCode).toBe(409);
+    for (let i = 0; i < 2; i++) {
+      const response = await app.inject({
+        method: "POST",
+        url: `${base}/plans/${latest.id}/approve`,
+        headers: { cookie },
+        payload: { version: latest.version },
+      });
+      expect(response.statusCode).toBe(200);
+    }
+    expect(enqueued).toEqual([task.id]);
+    await repo.updateTask(task.id, {
+      reportMarkdown: "# 研究报告\n\n已保存的阶段结果。",
+    });
+    const deliveryRun = await service.startRun(task.id, "research", []);
+    const delivery = await service.deliver(task.id, deliveryRun.id, {
+      kind: "report",
+      title: "阶段报告",
+      summary: "查看已有结果",
+    });
+    await repo.updateTask(task.id, { reportMarkdown: "# 更新后的研究报告" });
+    const snapshot = await app.inject({
+      method: "GET",
+      url: `${base}/deliveries/${delivery.id}`,
+      headers: { cookie },
+    });
+    expect(snapshot.json().contentMarkdown).toContain("已保存的阶段结果");
+    const other = await newTask();
+    const crossTask = await app.inject({
+      method: "GET",
+      url: `/api/research/${other.id}/deliveries/${delivery.id}`,
+      headers: { cookie },
+    });
+    expect(crossTask.statusCode).toBe(404);
+    const followed = await app.inject({
+      method: "POST",
+      url: `${base}/follow-up`,
+      headers: { cookie },
+      payload: { question: "将范围扩展到储能领域，重新检查需求共识" },
+    });
+    expect(followed.statusCode).toBe(201);
+    expect(followed.json().task.parentTaskId).toBe(task.id);
+    expect((await repo.getTask(task.id))!.reportMarkdown).toBe(
+      "# 更新后的研究报告",
+    );
+  });
+});
+
+describe("MCP collaboration approval boundary", () => {
+  it("returns persistent questions and plans through MCP while blocking unapproved research", async () => {
+    const task = await newTask();
+    const conversation = new ConversationService(repo);
+    const message = (
+      await conversation.acceptMessage(task.id, {
+        id: randomUUID(),
+        content: task.question,
+        priority: "immediate",
+      })
+    ).message;
+    const run = await conversation.startRun(task.id, "clarification", [
+      message.id,
+    ]);
+    const client = new Client({
+      name: "collaboration-integration",
+      version: "1",
+    });
+    const transport = new StreamableHTTPClientTransport(
+      new URL(`/mcp/${task.id}`, address),
+      {
+        requestInit: {
+          headers: {
+            authorization: `Bearer ${taskToken(testSecret, task.id)}`,
+          },
+        },
+      },
+    );
+    try {
+      await client.connect(transport);
+      const source = await client.callTool({
+        name: "source_fetch",
+        arguments: {
+          url: "https://www.iea.org/reports/global-ev-outlook-2025",
+          directed: false,
+        },
+      });
+      expect(source.isError).toBe(true);
+      expect(JSON.stringify(source)).toContain(
+        "请先完成问题回答并确认研究计划",
+      );
+      const criteria = await client.callTool({
+        name: "criteria_freeze",
+        arguments: { criteria: defaultCriteria },
+      });
+      expect(criteria.isError).toBe(true);
+      expect(JSON.stringify(criteria)).toContain(
+        "请先完成问题回答并确认研究计划",
+      );
+      expect((await repo.getBundle(task.id)).evidence).toHaveLength(0);
+      expect((await repo.getBundle(task.id)).criteria).toHaveLength(0);
+      const asked = await client.callTool({
+        name: "ask_user",
+        arguments: {
+          title: "确认范围",
+          reason: "用于确定资料范围",
+          questions: [
+            {
+              id: "scope",
+              prompt: "选择研究地区",
+              options: [
+                { label: "全球", description: "跨地区比较" },
+                { label: "中国", description: "国内统计" },
+              ],
+            },
+          ],
+        },
+      });
+      expect(asked.isError).not.toBe(true);
+      const question = (await conversation.state(task.id)).questions[0]!;
+      expect(question.status).toBe("pending");
+      await conversation.finishRun(task.id, run.id, { status: "waiting_user" });
+      await conversation.answer(task.id, question.id, {
+        submissionId: randomUUID(),
+        answers: { scope: "全球" },
+      });
+      await conversation.startRun(task.id, "planning");
+      await repo.updateTask(task.id, { status: "running" });
+      const planned = await client.callTool({
+        name: "present_plan",
+        arguments: {
+          title: "公开资料研究",
+          objective: "核查统计口径",
+          scope: "全球",
+          steps: [
+            {
+              id: "sources",
+              title: "读取原始资料",
+              description: "检查来源日期与适用范围",
+            },
+          ],
+          deliverables: ["研究报告"],
+          constraints: ["尊重信息截止时间"],
+        },
+      });
+      expect(planned.isError).not.toBe(true);
+      expect((await conversation.state(task.id)).stage).toBe("awaiting_plan");
+      expect((await repo.getBundle(task.id)).evidence).toHaveLength(0);
+    } finally {
+      await client.close();
+    }
   });
 });

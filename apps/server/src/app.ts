@@ -1,6 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { type ResearchEvent, ResearchInput } from "@consensus/contracts";
+import {
+  ConversationMessageInput,
+  MessagePriority,
+  PlanContent,
+  type ResearchEvent,
+  ResearchInput,
+} from "@consensus/contracts";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
@@ -8,6 +15,7 @@ import staticFiles from "@fastify/static";
 import Fastify from "fastify";
 import { ZodError, z } from "zod";
 import { Auth } from "./auth.js";
+import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
 import { exportMarkdown } from "./report-markdown.js";
 
@@ -20,6 +28,7 @@ export interface ApplicationServices {
   runtimeStatus(): Promise<unknown>;
   loginRuntime(): Promise<unknown>;
   enqueue(taskId: string, message?: string): Promise<void>;
+  receive?(taskId: string): Promise<void>;
   cancel(taskId: string): Promise<void>;
   proposeStrategy(rationale: string): Promise<unknown>;
   evaluateStrategy(id: string): Promise<unknown>;
@@ -65,6 +74,9 @@ export async function createApp(services: ApplicationServices) {
   });
   await app.register(rateLimit, { max: 200, timeWindow: "1 minute" });
   const auth = new Auth(services.repo, services.secureCookies);
+  const conversation = new ConversationService(services.repo);
+  const receive = (id: string) =>
+    services.receive?.(id) ?? services.enqueue(id);
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof ZodError) {
       return reply
@@ -148,9 +160,13 @@ export async function createApp(services: ApplicationServices) {
   }));
   app.post("/api/research", async (request, reply) => {
     const input = ResearchInput.parse(request.body);
-    const task = await services.repo.createTask(input);
-    await services.repo.appendEvent(task.id, "message.user", {
-      text: input.question,
+    const task = await services.repo.createTask(input, {
+      interactionMode: "interactive",
+    });
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: input.question,
+      priority: "immediate",
     });
     await services.enqueue(task.id);
     return reply.code(201).send({ task });
@@ -190,16 +206,112 @@ export async function createApp(services: ApplicationServices) {
         })),
     };
   });
-  app.post("/api/research/:id/messages", async (request, reply) => {
+  app.get("/api/research/:id/conversation", async (request) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
-    const { message } = z
-      .object({ message: z.string().trim().min(1).max(12000) })
+    return conversation.state(id);
+  });
+  app.post("/api/research/:id/messages", async (request) => {
+    const { id } = z.object({ id: identifier }).parse(request.params);
+    const body = z
+      .object({
+        id: identifier.optional(),
+        message: z.string(),
+        priority: MessagePriority.optional(),
+        selection: ConversationMessageInput.shape.selection,
+      })
       .parse(request.body);
-    if (!(await services.repo.getTask(id)))
-      return reply.code(404).send({ error: "研究任务不存在" });
-    await services.repo.appendEvent(id, "message.user", { text: message });
-    await services.enqueue(id, message);
-    return { accepted: true };
+    const result = await conversation.acceptMessage(
+      id,
+      ConversationMessageInput.parse({
+        ...body,
+        id: body.id ?? randomUUID(),
+        content: body.message,
+      }),
+    );
+    if (result.changed) await receive(id);
+    return { message: result.message, accepted: true };
+  });
+  app.patch("/api/research/:id/messages/:messageId", async (request) => {
+    const { id, messageId } = z
+      .object({ id: identifier, messageId: identifier })
+      .parse(request.params);
+    const patch = z
+      .object({
+        priority: MessagePriority.optional(),
+        status: z.literal("withdrawn").optional(),
+      })
+      .refine(
+        (value) => value.priority !== undefined || value.status !== undefined,
+      )
+      .parse(request.body);
+    const message = await conversation.updateMessage(id, messageId, patch);
+    if (patch.priority === "immediate" && message.status !== "withdrawn")
+      await receive(id);
+    return { message };
+  });
+  app.post(
+    "/api/research/:id/questions/:questionId/answers",
+    async (request) => {
+      const { id, questionId } = z
+        .object({ id: identifier, questionId: identifier })
+        .parse(request.params);
+      const input = z
+        .object({
+          submissionId: identifier,
+          answers: z.record(z.string().trim().min(1).max(12000)),
+        })
+        .parse(request.body);
+      const result = await conversation.answer(id, questionId, input);
+      if (result.changed) await services.enqueue(id);
+      return { question: result.question, accepted: true };
+    },
+  );
+  app.put("/api/research/:id/plans/:planId", async (request) => {
+    const { id, planId } = z
+      .object({ id: identifier, planId: identifier })
+      .parse(request.params);
+    const input = z
+      .object({ version: z.number().int().positive(), content: PlanContent })
+      .parse(request.body);
+    return { plan: await conversation.editPlan(id, planId, input) };
+  });
+  app.post("/api/research/:id/plans/:planId/approve", async (request) => {
+    const { id, planId } = z
+      .object({ id: identifier, planId: identifier })
+      .parse(request.params);
+    const { version } = z
+      .object({ version: z.number().int().positive() })
+      .parse(request.body);
+    const result = await conversation.approvePlan(id, planId, version);
+    if (result.changed) await services.enqueue(id);
+    return { plan: result.plan, accepted: true };
+  });
+  app.get("/api/research/:id/deliveries/:deliveryId", async (request) => {
+    const { id, deliveryId } = z
+      .object({ id: identifier, deliveryId: identifier })
+      .parse(request.params);
+    return conversation.getDelivery(id, deliveryId);
+  });
+  app.post("/api/research/:id/follow-up", async (request, reply) => {
+    const { id } = z.object({ id: identifier }).parse(request.params);
+    const parent = await services.repo.getTask(id);
+    if (!parent) return reply.code(404).send({ error: "研究任务不存在" });
+    const input = ResearchInput.parse(request.body);
+    const task = await services.repo.createTask(
+      { ...input, language: input.language ?? parent.language },
+      { interactionMode: "interactive", parentTaskId: id },
+    );
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: input.question,
+      priority: "immediate",
+    });
+    await services.repo.appendEvent(id, "research.follow_up", {
+      taskId: task.id,
+      title: task.title,
+    });
+    await services.enqueue(task.id);
+    return reply.code(201).send({ task });
   });
   app.post("/api/research/:id/cancel", async (request) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
@@ -208,7 +320,15 @@ export async function createApp(services: ApplicationServices) {
   });
   app.post("/api/research/:id/resume", async (request) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
-    await services.enqueue(id, "继续未完成的研究，复用已有证据并检查缺口。");
+    const state = await conversation.state(id);
+    if (state.mode === "legacy") {
+      await conversation.acceptMessage(id, {
+        id: randomUUID(),
+        content: "继续未完成的研究，复用已有证据；先确认我的需求与研究计划。",
+        priority: "immediate",
+      });
+    }
+    await services.enqueue(id);
     return { accepted: true };
   });
   app.get("/api/research/:id/events", async (request, reply) => {

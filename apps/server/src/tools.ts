@@ -1,11 +1,18 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { Evidence, type Evidence as EvidenceType } from "@consensus/contracts";
+import {
+  AskUserInput,
+  DeliveryInput,
+  Evidence,
+  type Evidence as EvidenceType,
+  PlanContent,
+} from "@consensus/contracts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isValid, parse } from "date-fns";
 import { Decimal } from "decimal.js";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
 import {
   claimInputSchema,
@@ -81,10 +88,31 @@ export function createMcpHandler(
     if (request.method !== "POST")
       return reply.code(405).send({ error: "Use POST" });
     const service = new ResearchService(repo);
-    const guard = async () => {
+    const conversation = new ConversationService(repo);
+    const executionSignal = options.signalFor(taskId);
+    const running = async () => {
+      executionSignal?.throwIfAborted();
       const current = await repo.getTask(taskId);
       if (current?.status !== "running")
         throw new Error("任务已停止，不能继续写入研究数据");
+    };
+    const guard = async () => {
+      await running();
+      const state = await conversation.state(taskId);
+      if (
+        state.mode === "interactive" &&
+        state.stage !== "research" &&
+        !(await repo.getSetting("evaluation-task:" + taskId))
+      )
+        throw new Error("请先完成问题回答并确认研究计划，再开始研究");
+    };
+    const activeConversation = async () => {
+      await running();
+      if (await repo.getSetting("evaluation-task:" + taskId))
+        throw new Error("固定对照评测已预先授权研究范围，不能等待人工输入");
+      const state = await conversation.state(taskId);
+      if (!state.activeRunId) throw new Error("当前没有正在执行的对话回合");
+      return state;
     };
     const server = new McpServer({
       name: "consensus-research",
@@ -105,9 +133,115 @@ export function createMcpHandler(
       },
       async () => {
         const bundle = await repo.getBundle(taskId);
+        const state = await conversation.state(taskId);
         return result({
           ...bundle,
+          conversation: {
+            ...state,
+            messages: state.messages.slice(-20),
+            runs: state.runs.slice(-10),
+            deliveries: state.deliveries
+              .slice(-20)
+              .map(({ contentMarkdown, ...metadata }) => metadata),
+          },
           evidence: bundle.evidence.map(({ content, ...rest }) => rest),
+        });
+      },
+    );
+    server.registerTool(
+      "ask_user",
+      {
+        description:
+          "Save one batch of necessary questions and release execution while the user answers. Returns immediately; after this tool briefly explain where to answer and END the turn. Never guess an answer or continue research while pending.",
+        inputSchema: AskUserInput.shape,
+      },
+      async (input) => {
+        const state = await activeConversation();
+        const question = await conversation.ask(
+          taskId,
+          state.activeRunId!,
+          input,
+        );
+        return result({
+          question,
+          waitingForUser: true,
+          nextAction:
+            "End the current turn. The user's answer will resume the conversation.",
+        });
+      },
+    );
+    server.registerTool(
+      "present_plan",
+      {
+        description:
+          "Save an editable research plan based on the user's clarified requirements. Explicit approval in the plan card is required. End the turn after explaining where to inspect and approve it.",
+        inputSchema: PlanContent.shape,
+      },
+      async (input) => {
+        const state = await activeConversation();
+        const isPlanRevision =
+          state.stage === "research" &&
+          state.runs.find((run) => run.id === state.activeRunId)?.kind ===
+            "reply";
+        if (
+          !["planning", "awaiting_plan"].includes(state.stage) &&
+          !isPlanRevision
+        )
+          throw new Error(
+            "请先完成需求确认；研究开始后请通过对话说明需要修改的计划",
+          );
+        const plan = await conversation.proposePlan(
+          taskId,
+          state.activeRunId!,
+          input,
+        );
+        return result({
+          plan,
+          waitingForUser: true,
+          nextAction: "End the current turn. Wait for explicit plan approval.",
+        });
+      },
+    );
+    server.registerTool(
+      "progress",
+      {
+        description:
+          "Show a short factual activity update or meaningful finding. Describe actual work completed or the current action. Never invent percentages, results or elapsed work. Routine tool calls already appear in collapsed details.",
+        inputSchema: { text: z.string().trim().min(1).max(1500) },
+      },
+      async ({ text }) => {
+        executionSignal?.throwIfAborted();
+        const state = await conversation.state(taskId);
+        if (!state.activeRunId)
+          return result({ recorded: false, reason: "No interactive run" });
+        await conversation.activity(taskId, state.activeRunId, text);
+        await conversation.reply(taskId, state.activeRunId, {
+          content: text,
+          phase: "commentary",
+        });
+        return result({ recorded: true });
+      },
+    );
+    server.registerTool(
+      "deliver",
+      {
+        description:
+          "Create an immutable, user-readable snapshot of an existing saved report, consensus, hypothesis or assessment. Provide a short title and useful summary; entityId is required for all kinds except report. Return its artifact link in your concise final response. This does not mark independent review as passed.",
+        inputSchema: DeliveryInput.shape,
+      },
+      async (input) => {
+        await guard();
+        const state = await conversation.state(taskId);
+        const delivery = await conversation.deliver(
+          taskId,
+          state.activeRunId,
+          input,
+        );
+        return result({
+          delivery,
+          href: `#/research/${taskId}?artifact=${delivery.id}`,
+          nextAction:
+            "Link to this artifact and summarize the finding for the user.",
         });
       },
     );
@@ -176,9 +310,10 @@ export function createMcpHandler(
         });
         const document = await fetchSource(url, {
           dataDir: options.dataDir,
-          signal: options.signalFor(taskId),
+          signal: executionSignal,
         });
         return repo.withTaskTransaction(taskId, async (tx) => {
+          executionSignal?.throwIfAborted();
           const latest = await tx.getTask(taskId);
           if (latest?.status !== "running") throw new Error("任务已停止");
           const existing = await tx.listEntities<EvidenceType>(
@@ -261,6 +396,7 @@ export function createMcpHandler(
       async ({ evidenceId, dateText, dateFormat, quote }) => {
         await guard();
         return repo.withTaskTransaction(taskId, async (tx) => {
+          executionSignal?.throwIfAborted();
           const bundle = await tx.getBundle(taskId),
             source = bundle.evidence.find((e) => e.id === evidenceId);
           if (!source) throw new Error("来源不存在");
@@ -527,6 +663,7 @@ export function createMcpHandler(
           result: value.toString(),
         };
         await repo.withTaskTransaction(taskId, async (tx) => {
+          executionSignal?.throwIfAborted();
           if ((await tx.getTask(taskId))?.status !== "running")
             throw new Error("任务已停止");
           await tx.appendEvent(taskId, "calculation", calculation);

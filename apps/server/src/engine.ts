@@ -1,10 +1,18 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { Assessment, RuntimeStatus } from "@consensus/contracts";
+import type {
+  Assessment,
+  ConversationState,
+  ResearchTask,
+  RuntimeStatus,
+  StrategyVersion,
+  WorkRunKind,
+} from "@consensus/contracts";
 import { type Job, PgBoss } from "pg-boss";
+import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
 import { ResearchService } from "./domain/index.js";
-import { researchPrompt } from "./prompts.js";
+import { conversationPrompt, researchPrompt } from "./prompts.js";
 import { CodexRuntime, type RuntimeEvent } from "./runtime/index.js";
 import { taskToken } from "./tools.js";
 
@@ -29,6 +37,18 @@ interface ActiveResearch {
   toolCalls: number;
   tokens: Map<string, number>;
   nextPass: number;
+  turnController?: AbortController;
+  priorityInterrupt: boolean;
+  waitingForUser: boolean;
+  wakeRequested: boolean;
+  runId?: string;
+  review?: boolean;
+}
+interface ConversationExecution {
+  phase: "research" | "review" | "complete";
+  correction: number;
+  repairPrompt?: string;
+  finalStatus?: "completed" | "completed_with_gaps" | "failed";
 }
 interface ExecutionUsage {
   toolCalls: number;
@@ -46,6 +66,7 @@ const messageOf = (error: unknown) =>
 export class ResearchEngine {
   private readonly boss: PgBoss;
   private readonly domain: ResearchService;
+  private readonly conversation: ConversationService;
   private readonly active = new Map<string, ActiveResearch>();
   private control: CodexRuntime | undefined;
   private stopping = false;
@@ -58,6 +79,7 @@ export class ResearchEngine {
     private readonly options: EngineOptions,
   ) {
     this.domain = new ResearchService(repo);
+    this.conversation = new ConversationService(repo);
     this.boss = new PgBoss({ connectionString: options.databaseUrl });
     this.boss.on("error", (error) =>
       console.error("Research queue:", error.message),
@@ -109,7 +131,13 @@ export class ResearchEngine {
     await this.control?.stop();
   }
   signalFor(taskId: string) {
-    return this.active.get(taskId)?.controller.signal;
+    const active = this.active.get(taskId);
+    return active?.turnController
+      ? AbortSignal.any([
+          active.controller.signal,
+          active.turnController.signal,
+        ])
+      : active?.controller.signal;
   }
   async runtimeStatus(): Promise<RuntimeStatus> {
     try {
@@ -151,6 +179,26 @@ export class ResearchEngine {
           }
         : {}),
     });
+  }
+  /** User messages are durable before this notification; interruption is only a scheduling hint. */
+  async receive(taskId: string) {
+    const state = await this.conversation.state(taskId);
+    const active = this.active.get(taskId);
+    if (!active) return this.enqueue(taskId);
+    active.wakeRequested = true;
+    if (
+      state.messages.some(
+        (message) =>
+          message.role === "user" &&
+          message.priority === "immediate" &&
+          ["received", "queued"].includes(message.status),
+      )
+    ) {
+      active.priorityInterrupt = true;
+      active.turnController?.abort(
+        new Error("A user message is ready for the author"),
+      );
+    }
   }
   async enqueue(taskId: string, message?: string) {
     const task = await this.repo.getTask(taskId);
@@ -240,38 +288,77 @@ export class ResearchEngine {
     return this.persistBudget(taskId);
   }
   private event(taskId: string, event: RuntimeEvent) {
+    const active = this.active.get(taskId);
+    const context = { runId: active?.runId, review: active?.review };
     const previous = this.eventTails.get(taskId) ?? Promise.resolve();
-    const next = previous.then(() => this.persistEvent(taskId, event));
+    const next = previous.then(() => this.persistEvent(taskId, event, context));
     this.eventTails.set(
       taskId,
       next.catch(() => undefined),
     );
     return next;
   }
-  private async persistEvent(taskId: string, event: RuntimeEvent) {
+  private async persistEvent(
+    taskId: string,
+    event: RuntimeEvent,
+    context: { runId?: string; review?: boolean },
+  ) {
     const params = record(event.params);
-    if (event.method === "turn/started") {
+    if (event.method === "turn/started" && !context.review) {
       const turn = record(params.turn);
       await this.repo.updateTask(taskId, {
         turnId: typeof turn.id === "string" ? turn.id : null,
       });
-    } else if (event.method === "item/agentMessage/delta") {
+    } else if (event.method === "item/agentMessage/delta" && !context.review) {
       await this.repo.appendEvent(taskId, "agent.delta", {
         text: params.delta ?? "",
         itemId: params.itemId ?? "",
+        runId: context.runId ?? null,
       });
     } else if (event.method === "item/completed") {
       const item = record(params.item);
-      if (item.type === "agentMessage" && typeof item.text === "string")
-        await this.repo.appendEvent(taskId, "message.assistant", {
-          text: item.text,
-          phase: item.phase ?? null,
-          itemId: item.id,
-        });
-      else if (!["reasoning", "userMessage"].includes(String(item.type)))
+      if (
+        context.runId &&
+        item.type === "mcpToolCall" &&
+        ["ask_user", "present_plan"].includes(String(item.tool)) &&
+        item.status !== "failed" &&
+        !item.error
+      ) {
+        const state = await this.conversation.state(taskId);
+        const active = this.active.get(taskId);
+        if (
+          active?.runId === context.runId &&
+          ["awaiting_answers", "awaiting_plan"].includes(state.stage)
+        ) {
+          active.waitingForUser = true;
+          active.turnController?.abort(
+            new Error("The next step requires the user's answer"),
+          );
+        }
+      }
+      if (
+        item.type === "agentMessage" &&
+        typeof item.text === "string" &&
+        item.text.trim()
+      ) {
+        if (context.review) return;
+        if (context.runId)
+          await this.conversation.reply(taskId, context.runId, {
+            content: item.text,
+            phase: item.phase === "final_answer" ? "delivery" : "commentary",
+          });
+        else
+          await this.repo.appendEvent(taskId, "message.assistant", {
+            text: item.text,
+            phase: item.phase ?? null,
+            itemId: item.id,
+            runId: context.runId ?? null,
+          });
+      } else if (!["reasoning", "userMessage"].includes(String(item.type)))
         await this.repo.appendEvent(taskId, "tool", {
           name: item.type,
           itemId: item.id,
+          runId: context.runId ?? null,
           status: item.status ?? (item.error ? "failed" : "completed"),
           ...(item.error ? { error: item.error } : {}),
           ...(item.type === "mcpToolCall"
@@ -287,12 +374,37 @@ export class ResearchEngine {
         !["agentMessage", "reasoning", "userMessage"].includes(
           String(item.type),
         )
-      )
+      ) {
+        if (context.runId) {
+          const activities: Record<string, string> = {
+            source_fetch: "正在读取并保存公开资料",
+            evidence_list: context.review
+              ? "正在核对报告引用的原始资料"
+              : "正在阅读已保存的资料",
+            claim_add: "正在整理公开观点及其原文依据",
+            consensus_freeze: "正在保存本次公开观点的共识画像",
+            hypothesis_add: "正在记录有证据支持的候选洞察",
+            report_save: "正在保存研究报告",
+            research_assess: "正在检查报告与证据的一致性",
+            calculate: "正在核算关键数据",
+            ask_user: "正在整理需要你确认的问题",
+            present_plan: "正在准备可查看和修改的研究计划",
+            deliver: "正在准备可打开的研究成果",
+          };
+          const activity =
+            item.type === "webSearch"
+              ? "正在检索公开资料"
+              : activities[String(item.tool)];
+          if (activity)
+            await this.conversation.activity(taskId, context.runId, activity);
+        }
         await this.repo.appendEvent(taskId, "tool", {
           name: item.type,
           itemId: item.id,
+          runId: context.runId ?? null,
           status: "running",
         });
+      }
     } else if (event.method === "thread/tokenUsage/updated") {
       await this.repo.appendEvent(taskId, "usage", {
         tokenUsage: params.tokenUsage,
@@ -307,6 +419,398 @@ export class ResearchEngine {
       });
     }
   }
+  private async updateExecutionState(
+    taskId: string,
+    patch: Partial<ResearchTask>,
+  ) {
+    return this.repo.withTaskTransaction(taskId, async (tx) => {
+      if ((await tx.getTask(taskId))?.status === "cancelled") return false;
+      await tx.updateTask(taskId, patch);
+      return true;
+    });
+  }
+
+  private markWaitingForUser(
+    taskId: string,
+    stage: ConversationState["stage"],
+  ) {
+    return this.updateExecutionState(taskId, {
+      status: "waiting_user",
+      phase:
+        stage === "awaiting_plan" ? "等待确认研究计划" : "等待回答研究问题",
+      error: null,
+    });
+  }
+
+  private pendingMessages(state: ConversationState) {
+    return state.messages.filter(
+      (message) =>
+        message.role === "user" &&
+        ["received", "queued"].includes(message.status),
+    );
+  }
+
+  private async finishConversationRun(
+    taskId: string,
+    status: "completed" | "interrupted" | "waiting_user",
+    summary: string,
+  ) {
+    const active = this.active.get(taskId)!;
+    await this.eventTails.get(taskId);
+    if (active.runId)
+      await this.conversation.finishRun(taskId, active.runId, {
+        status,
+        summary,
+      });
+    active.runId = undefined;
+    active.turnController = undefined;
+    active.review = false;
+  }
+
+  /** A turn interruption preserves the job and author thread. Only cancellation aborts the job. */
+  private async conversationTurn<T>(
+    taskId: string,
+    work: (signal: AbortSignal) => Promise<T>,
+  ) {
+    const active = this.active.get(taskId)!;
+    active.controller.signal.throwIfAborted();
+    active.turnController = new AbortController();
+    const signal = AbortSignal.any([
+      active.controller.signal,
+      active.turnController.signal,
+    ]);
+    if (active.priorityInterrupt)
+      active.turnController.abort(new Error("User input is waiting"));
+    try {
+      const value = await work(signal);
+      active.controller.signal.throwIfAborted();
+      if (active.priorityInterrupt || active.waitingForUser) return undefined;
+      return value;
+    } catch (error) {
+      if (
+        (active.priorityInterrupt || active.waitingForUser) &&
+        !active.controller.signal.aborted
+      ) {
+        if (record(error).code === "ABORTED") return undefined;
+        // An unconfirmed interrupt may leave a provider turn alive. Stop this runtime
+        // before resuming the author thread; never schedule another turn on it here.
+        active.controller.abort(error);
+      }
+      throw error;
+    } finally {
+      active.turnController = undefined;
+    }
+  }
+
+  private async executeConversation(
+    taskId: string,
+    runtime: CodexRuntime,
+    authorThreadId: string,
+    strategy: StrategyVersion,
+    model: string | null,
+    initialPlanning: boolean,
+  ) {
+    let planning = initialPlanning;
+    const active = this.active.get(taskId)!;
+    let state = await this.conversation.state(taskId);
+    if (state.activeRunId)
+      await this.conversation.finishRun(taskId, state.activeRunId, {
+        status: "interrupted",
+        summary: "服务恢复后继续处理已保存的对话",
+      });
+    const savedExecution = await this.repo.getSetting<ConversationExecution>(
+      "conversation-execution:" + taskId,
+    );
+    const execution: ConversationExecution = savedExecution ?? {
+      phase: (await this.repo.getTask(taskId))?.reportMarkdown.trim()
+        ? "review"
+        : "research",
+      correction: 0,
+    };
+    const persistExecution = () =>
+      this.repo.setSetting("conversation-execution:" + taskId, execution);
+    let planningAttempts = 0;
+    let passed = false;
+    for (;;) {
+      active.controller.signal.throwIfAborted();
+      active.wakeRequested = false;
+      active.priorityInterrupt = false;
+      active.waitingForUser = false;
+      state = await this.conversation.state(taskId);
+      const pending = this.pendingMessages(state);
+      const awaiting = ["awaiting_answers", "awaiting_plan"].includes(
+        state.stage,
+      );
+      if (awaiting && !pending.length) {
+        if (active.wakeRequested) continue;
+        await this.markWaitingForUser(taskId, state.stage);
+        return;
+      }
+      const kind: WorkRunKind | undefined =
+        state.stage === "clarification"
+          ? "clarification"
+          : state.stage === "planning"
+            ? "planning"
+            : pending.length
+              ? "reply"
+              : execution.phase === "research"
+                ? "research"
+                : undefined;
+      if (kind) {
+        const run = await this.conversation.startRun(
+          taskId,
+          kind,
+          pending.map((message) => message.id),
+        );
+        active.runId = run.id;
+        active.review = false;
+        const phases: Record<WorkRunKind, string> = {
+          clarification: "明确研究需求",
+          planning: "准备研究计划",
+          reply: "处理你的补充",
+          research: "检索与研究",
+          review: "独立证据复核",
+        };
+        await this.updateExecutionState(taskId, {
+          status: "running",
+          phase: phases[kind],
+          error: null,
+        });
+        const nextPlanning = state.stage !== "research";
+        if (planning !== nextPlanning) {
+          await runtime.resumeThread(authorThreadId, {
+            instructions: strategy.instructions,
+            planning: nextPlanning,
+          });
+          planning = nextPlanning;
+        }
+        const bundle = await this.repo.getBundle(taskId);
+        const prompt =
+          kind === "research"
+            ? (execution.repairPrompt ??
+              researchPrompt(
+                bundle,
+                strategy,
+                `Approved research plan and clarified requirements: ${JSON.stringify({ plan: state.plans.find((plan) => plan.id === state.latestPlanId), answers: state.questions.filter((question) => question.status === "answered").map((question) => ({ questions: question.questions, answers: question.answers })) })}`,
+              ))
+            : conversationPrompt(bundle, state, kind, pending);
+        const turn = await this.conversationTurn(taskId, (signal) =>
+          runtime.runTurn({
+            threadId: authorThreadId,
+            prompt,
+            signal,
+            onEvent: (event) => this.event(taskId, event),
+          }),
+        );
+        if (active.waitingForUser) {
+          const waiting = await this.conversation.state(taskId);
+          await this.conversation.reply(taskId, run.id, {
+            content:
+              waiting.stage === "awaiting_plan"
+                ? "研究计划已准备好。请查看计划卡片，可以修改内容，确认后我会继续研究。"
+                : "需要你确认的信息已整理成问题卡片。你可以选择选项，也可以输入自己的要求，提交后我会继续。",
+            phase: "delivery",
+          });
+          await this.finishConversationRun(
+            taskId,
+            "waiting_user",
+            "等待你确认后继续",
+          );
+          await persistExecution();
+          continue;
+        }
+        if (!turn) {
+          await this.finishConversationRun(
+            taskId,
+            "interrupted",
+            "已保存当前进展，正在处理你的消息",
+          );
+          continue;
+        }
+        if (turn.status === "interrupted") {
+          active.controller.abort(new Error("研究执行已中断"));
+          throw active.controller.signal.reason;
+        }
+        await this.eventTails.get(taskId);
+        await this.repo.updateTask(taskId, { turnId: turn.turnId });
+        const after = await this.conversation.state(taskId);
+        if (
+          turn.text.trim() &&
+          !after.messages.some(
+            (message) =>
+              message.runId === run.id &&
+              message.role === "assistant" &&
+              message.phase === "delivery",
+          )
+        )
+          await this.conversation.reply(taskId, run.id, {
+            content: turn.text,
+            phase: "delivery",
+          });
+        const waiting = ["awaiting_answers", "awaiting_plan"].includes(
+          after.stage,
+        );
+        await this.finishConversationRun(
+          taskId,
+          waiting ? "waiting_user" : "completed",
+          waiting ? "请查看对话中的问题或研究计划" : "本轮回复已完成",
+        );
+        if (kind === "research" && !waiting) execution.phase = "review";
+        if (
+          kind === "reply" &&
+          execution.phase !== "research" &&
+          (await this.repo.getTask(taskId))?.revision !== bundle.task.revision
+        ) {
+          if (execution.phase === "complete") {
+            execution.correction = 0;
+            execution.repairPrompt = undefined;
+          }
+          execution.phase = "review";
+        }
+        await persistExecution();
+        if (kind === "clarification" || kind === "planning") {
+          planningAttempts++;
+          if (!waiting && planningAttempts >= 3)
+            throw new Error(
+              "助手未能提交需要回答的问题或可确认的研究计划，请重新发送需求",
+            );
+        }
+        // Inputs arriving during the turn are processed before any assessment or isolated review.
+        continue;
+      }
+
+      if (execution.phase === "complete") {
+        await this.repo.withTaskTransaction(taskId, async (tx) => {
+          active.controller.signal.throwIfAborted();
+          if ((await tx.getTask(taskId))?.status !== "cancelled")
+            await tx.updateTask(taskId, {
+              status: execution.finalStatus ?? "completed",
+              phase: "回复已完成，可以继续讨论",
+              error: null,
+            });
+        });
+        return;
+      }
+      const current = await this.repo.getBundle(taskId);
+      const programmatic = await this.domain.assess(taskId);
+      if (this.pendingMessages(await this.conversation.state(taskId)).length)
+        continue;
+      let independent: Assessment | undefined;
+      if (current.criteria.length && current.task.reportMarkdown.trim()) {
+        const run = await this.conversation.startRun(taskId, "review");
+        active.runId = run.id;
+        active.review = true;
+        await this.updateExecutionState(taskId, {
+          status: "running",
+          phase: "独立证据复核",
+          error: null,
+        });
+        await this.conversation.reply(taskId, run.id, {
+          content:
+            "报告已保存。我正在独立核对引用、关键判断和反证；完成后会说明结果与仍需核查的内容。",
+          phase: "commentary",
+        });
+        const request = await this.domain.prepareIndependentReview(taskId);
+        const review = await this.conversationTurn(taskId, (signal) =>
+          runtime.review({
+            prompt: request.prompt,
+            outputSchema: request.outputSchema as Record<string, unknown>,
+            signal,
+            onEvent: (event) => this.event(taskId, event),
+          }),
+        );
+        if (!review) {
+          await this.finishConversationRun(
+            taskId,
+            "interrupted",
+            "已暂停复核，正在处理你的消息",
+          );
+          continue;
+        }
+        if (review.status !== "completed") {
+          active.controller.abort(new Error("独立复核已中断"));
+          throw active.controller.signal.reason;
+        }
+        independent = await this.domain.saveIndependentReview(
+          taskId,
+          request,
+          review.output,
+          {
+            threadId: review.threadId,
+            turnId: review.turnId,
+            model: review.model ?? model ?? "unknown",
+            isolated: true,
+          },
+        );
+        await this.finishConversationRun(
+          taskId,
+          "completed",
+          independent.passed ? "独立证据复核已完成" : "复核发现需要补充的内容",
+        );
+      }
+      passed = programmatic.passed && Boolean(independent?.passed);
+      await this.repo.appendEvent(taskId, "assessment", {
+        programmatic,
+        independent: independent ?? null,
+        correction: execution.correction,
+        passed,
+      });
+      // A queued message also takes precedence over repairs and final delivery.
+      if (this.pendingMessages(await this.conversation.state(taskId)).length)
+        continue;
+      if (!passed && execution.correction < 3) {
+        execution.correction++;
+        execution.phase = "research";
+        execution.repairPrompt =
+          "Revise the saved research using these actual checks. Preserve frozen criteria and consensus. Explain the material issue and repair it with public evidence where useful. Save and deliver the revised report; do not invent evidence or rewrite criteria to raise scores.\n" +
+          JSON.stringify({ programmatic, independent });
+        await persistExecution();
+        continue;
+      }
+      const latest = await this.repo.getTask(taskId);
+      const finalStatus = latest?.reportMarkdown.trim()
+        ? passed
+          ? "completed"
+          : "completed_with_gaps"
+        : "failed";
+      if (latest?.reportMarkdown.trim()) {
+        const run = await this.conversation.startRun(taskId, "reply");
+        active.runId = run.id;
+        const delivery = await this.conversation.deliver(taskId, run.id, {
+          kind: "report",
+          title: latest.title,
+          summary: passed
+            ? "研究报告与独立证据复核已完成。可以打开报告查看结论、来源和验证条件。"
+            : "研究报告已保存，仍有待核查事项。报告保留了证据限制和验证条件。",
+        });
+        await this.conversation.reply(taskId, run.id, {
+          content: `${passed ? "研究已完成，报告通过本次证据检查。" : "研究报告已完成，部分判断仍需进一步核查。"} [打开研究报告](#/research/${taskId}?artifact=${delivery.id})。你可以选中报告内容继续提问，或要求我核查某条结论。`,
+          phase: "delivery",
+          artifactIds: [delivery.id],
+        });
+        await this.finishConversationRun(
+          taskId,
+          "completed",
+          "报告已交付，可以继续讨论",
+        );
+      }
+      execution.phase = "complete";
+      execution.finalStatus = finalStatus;
+      await persistExecution();
+      await this.repo.withTaskTransaction(taskId, async (tx) => {
+        active.controller.signal.throwIfAborted();
+        if ((await tx.getTask(taskId))?.status === "cancelled") return;
+        await tx.updateTask(taskId, {
+          status: finalStatus,
+          phase: passed ? "研究完成" : "研究完成，存在待核查事项",
+          error: finalStatus === "failed" ? "未生成可保存的研究报告" : null,
+        });
+        await tx.appendEvent(taskId, "status", { status: finalStatus });
+      });
+      return;
+    }
+  }
+
   private async execute(job: Job<ResearchJob>) {
     const { taskId, message } = job.data;
     const task = await this.repo.getTask(taskId);
@@ -319,6 +823,28 @@ export class ResearchEngine {
       model: string;
       budget: { maxToolCalls: number; maxTokens: number; maxRevisions: number };
     }>("evaluation-task:" + taskId);
+    const initialConversation = await this.conversation.state(taskId);
+    if (
+      !evaluation &&
+      initialConversation.mode === "interactive" &&
+      ["awaiting_answers", "awaiting_plan"].includes(
+        initialConversation.stage,
+      ) &&
+      !this.pendingMessages(initialConversation).length
+    ) {
+      if (initialConversation.activeRunId)
+        await this.conversation.finishRun(
+          taskId,
+          initialConversation.activeRunId,
+          {
+            status: "waiting_user",
+            summary: "已恢复保存的问题或计划，等待你确认",
+          },
+        );
+      await this.markWaitingForUser(taskId, initialConversation.stage);
+      job.signal.removeEventListener("abort", abort);
+      return;
+    }
     const runtime = this.runtime(
       taskId,
       evaluation?.model ?? task.model ?? undefined,
@@ -334,201 +860,297 @@ export class ResearchEngine {
       toolCalls: usage?.toolCalls ?? 0,
       tokens: new Map(Object.entries(usage?.tokens ?? {})),
       nextPass: usage?.nextPass ?? 0,
+      priorityInterrupt: false,
+      waitingForUser: false,
+      wakeRequested: false,
     });
+    let cleanupError: unknown;
+    let activeAtCleanup: ActiveResearch | undefined;
     try {
-      if (
-        evaluation &&
-        usage &&
-        (usage.nextPass > evaluation.budget.maxRevisions ||
-          usage.toolCalls >= evaluation.budget.maxToolCalls ||
-          Object.values(usage.tokens).reduce((a, b) => a + b, 0) >=
-            evaluation.budget.maxTokens)
-      ) {
-        controller.abort(
-          new Error("固定对照评测的总预算已用完，恢复执行不能重置预算"),
-        );
-        throw controller.signal.reason;
-      }
-      await mkdir(join(this.options.dataDir, "runs", taskId), {
-        recursive: true,
-      });
-      const status = await runtime.start();
-      controller.signal.throwIfAborted();
-      if (!status.ready) {
-        await this.repo.updateTask(taskId, {
-          status: "waiting_provider",
-          phase: status.message,
-          error: status.message,
-        });
-        return;
-      }
-      await this.repo.withTaskTransaction(taskId, async (tx) => {
-        controller.signal.throwIfAborted();
-        if ((await tx.getTask(taskId))?.status === "cancelled")
-          throw new Error("研究已取消");
-        await tx.updateTask(taskId, {
-          status: "running",
-          phase: "检索与研究",
-          model: status.model,
-          error: null,
-        });
-      });
-      await this.repo.appendEvent(taskId, "status", {
-        status: "running",
-        model: status.model,
-      });
-      const strategy = await this.repo.getStrategy(task.strategyVersion);
-      if (!strategy) throw new Error("研究策略不存在");
-      const bundle = await this.repo.getBundle(taskId);
-      let thread: Awaited<ReturnType<CodexRuntime["startThread"]>>;
-      if (task.threadId) {
-        try {
-          thread = await runtime.resumeThread(task.threadId, {
-            instructions: strategy.instructions,
-          });
-        } catch (error) {
-          if (
-            task.turnId ||
-            !/no rollout|rollout.*not found/i.test(messageOf(error))
-          )
-            throw error;
-          thread = await runtime.startThread({
-            instructions: strategy.instructions,
-          });
-          await this.repo.appendEvent(taskId, "runtime.thread_recovered", {
-            previousThreadId: task.threadId,
-            threadId: thread.threadId,
-            reason: "empty thread had no persisted turn",
-          });
-        }
-      } else
-        thread = await runtime.startThread({
-          instructions: strategy.instructions,
-        });
-      await this.repo.updateTask(taskId, {
-        threadId: thread.threadId,
-        model: thread.model ?? status.model,
-      });
-      let prompt = researchPrompt(bundle, strategy, message);
-      let passed = false;
-      for (
-        let correction = usage?.nextPass ?? 0;
-        correction <= (evaluation?.budget.maxRevisions ?? 3);
-        correction++
-      ) {
-        if (controller.signal.aborted) throw controller.signal.reason;
-        const currentRun = this.active.get(taskId);
-        if (currentRun) currentRun.nextPass = correction + 1;
-        await this.persistBudget(taskId);
-        const turn = await runtime.runTurn({
-          threadId: thread.threadId,
-          prompt,
-          signal: controller.signal,
-          onEvent: (event) => this.event(taskId, event),
-        });
-        if (turn.status === "interrupted") {
-          controller.abort(new Error("研究执行已中断"));
+      await (async () => {
+        if (
+          evaluation &&
+          usage &&
+          (usage.nextPass > evaluation.budget.maxRevisions ||
+            usage.toolCalls >= evaluation.budget.maxToolCalls ||
+            Object.values(usage.tokens).reduce((a, b) => a + b, 0) >=
+              evaluation.budget.maxTokens)
+        ) {
+          controller.abort(
+            new Error("固定对照评测的总预算已用完，恢复执行不能重置预算"),
+          );
           throw controller.signal.reason;
         }
-        await this.eventTails.get(taskId);
-        await this.repo.updateTask(taskId, { turnId: turn.turnId });
-        const programmatic = await this.domain.assess(taskId);
-        let independent: Assessment | undefined;
-        const current = await this.repo.getBundle(taskId);
-        if (current.criteria.length && current.task.reportMarkdown.trim()) {
-          await this.repo.updateTask(taskId, { phase: "独立证据复核" });
-          await this.repo.appendEvent(taskId, "phase", {
-            phase: "独立证据复核",
-            correction,
+        await mkdir(join(this.options.dataDir, "runs", taskId), {
+          recursive: true,
+        });
+        const status = await runtime.start();
+        controller.signal.throwIfAborted();
+        if (!status.ready) {
+          await this.updateExecutionState(taskId, {
+            status: "waiting_provider",
+            phase: status.message,
+            error: status.message,
           });
-          const request = await this.domain.prepareIndependentReview(taskId);
-          const review = await runtime.review({
-            prompt: request.prompt,
-            outputSchema: request.outputSchema as Record<string, unknown>,
+          return;
+        }
+        await this.repo.withTaskTransaction(taskId, async (tx) => {
+          controller.signal.throwIfAborted();
+          if ((await tx.getTask(taskId))?.status === "cancelled")
+            throw new Error("研究已取消");
+          await tx.updateTask(taskId, {
+            status: "running",
+            phase:
+              !evaluation && initialConversation.mode === "interactive"
+                ? initialConversation.stage === "clarification"
+                  ? "明确研究需求"
+                  : initialConversation.stage === "planning"
+                    ? "准备研究计划"
+                    : "处理你的补充"
+                : "检索与研究",
+            model: status.model,
+            error: null,
+          });
+        });
+        await this.repo.appendEvent(taskId, "status", {
+          status: "running",
+          model: status.model,
+        });
+        const strategy = await this.repo.getStrategy(task.strategyVersion);
+        if (!strategy) throw new Error("研究策略不存在");
+        const bundle = await this.repo.getBundle(taskId);
+        const conversation = await this.conversation.state(taskId);
+        const interactive = !evaluation && conversation.mode === "interactive";
+        const threadOptions = {
+          instructions: strategy.instructions,
+          planning: interactive && conversation.stage !== "research",
+        };
+        let thread: Awaited<ReturnType<CodexRuntime["startThread"]>>;
+        if (task.threadId) {
+          try {
+            thread = await runtime.resumeThread(task.threadId, {
+              ...threadOptions,
+            });
+          } catch (error) {
+            if (
+              task.turnId ||
+              !/no rollout|rollout.*not found/i.test(messageOf(error))
+            )
+              throw error;
+            thread = await runtime.startThread({
+              ...threadOptions,
+            });
+            await this.repo.appendEvent(taskId, "runtime.thread_recovered", {
+              previousThreadId: task.threadId,
+              threadId: thread.threadId,
+              reason: "empty thread had no persisted turn",
+            });
+          }
+        } else
+          thread = await runtime.startThread({
+            ...threadOptions,
+          });
+        await this.repo.updateTask(taskId, {
+          threadId: thread.threadId,
+          model: thread.model ?? status.model,
+        });
+        if (interactive) {
+          await this.executeConversation(
+            taskId,
+            runtime,
+            thread.threadId,
+            strategy,
+            status.model,
+            threadOptions.planning,
+          );
+          return;
+        }
+        let prompt = researchPrompt(bundle, strategy, message);
+        let passed = false;
+        for (
+          let correction = usage?.nextPass ?? 0;
+          correction <= (evaluation?.budget.maxRevisions ?? 3);
+          correction++
+        ) {
+          if (controller.signal.aborted) throw controller.signal.reason;
+          const currentRun = this.active.get(taskId);
+          if (currentRun) currentRun.nextPass = correction + 1;
+          await this.persistBudget(taskId);
+          const turn = await runtime.runTurn({
+            threadId: thread.threadId,
+            prompt,
             signal: controller.signal,
+            onEvent: (event) => this.event(taskId, event),
           });
-          if (review.status !== "completed") {
-            controller.abort(new Error("独立复核已中断"));
+          if (turn.status === "interrupted") {
+            controller.abort(new Error("研究执行已中断"));
             throw controller.signal.reason;
           }
-          independent = await this.domain.saveIndependentReview(
-            taskId,
-            request,
-            review.output,
-            {
-              threadId: review.threadId,
-              turnId: review.turnId,
-              model: review.model ?? status.model ?? "unknown",
-              isolated: true,
-            },
-          );
+          await this.eventTails.get(taskId);
+          await this.repo.updateTask(taskId, { turnId: turn.turnId });
+          const programmatic = await this.domain.assess(taskId);
+          let independent: Assessment | undefined;
+          const current = await this.repo.getBundle(taskId);
+          if (current.criteria.length && current.task.reportMarkdown.trim()) {
+            await this.repo.updateTask(taskId, { phase: "独立证据复核" });
+            await this.repo.appendEvent(taskId, "phase", {
+              phase: "独立证据复核",
+              correction,
+            });
+            const request = await this.domain.prepareIndependentReview(taskId);
+            const review = await runtime.review({
+              prompt: request.prompt,
+              outputSchema: request.outputSchema as Record<string, unknown>,
+              signal: controller.signal,
+            });
+            if (review.status !== "completed") {
+              controller.abort(new Error("独立复核已中断"));
+              throw controller.signal.reason;
+            }
+            independent = await this.domain.saveIndependentReview(
+              taskId,
+              request,
+              review.output,
+              {
+                threadId: review.threadId,
+                turnId: review.turnId,
+                model: review.model ?? status.model ?? "unknown",
+                isolated: true,
+              },
+            );
+          }
+          passed = programmatic.passed && Boolean(independent?.passed);
+          await this.repo.appendEvent(taskId, "assessment", {
+            programmatic,
+            independent: independent ?? null,
+            correction,
+            passed,
+          });
+          if (passed) break;
+          if (correction < (evaluation?.budget.maxRevisions ?? 3)) {
+            await this.repo.updateTask(taskId, {
+              phase: "根据证据复核改进研究",
+            });
+            prompt =
+              "Revise the existing research using these actual checks. Preserve frozen criteria and consensus. Repair unsupported claims and report citations; gather missing public evidence when useful. Do not invent evidence or change criteria to raise scores. Save the revised report.\n" +
+              JSON.stringify({ programmatic, independent });
+          }
         }
-        passed = programmatic.passed && Boolean(independent?.passed);
-        await this.repo.appendEvent(taskId, "assessment", {
-          programmatic,
-          independent: independent ?? null,
-          correction,
-          passed,
+        const latest = await this.repo.getTask(taskId);
+        const finalStatus = latest?.reportMarkdown.trim()
+          ? passed
+            ? "completed"
+            : "completed_with_gaps"
+          : "failed";
+        await this.repo.withTaskTransaction(taskId, async (tx) => {
+          if ((await tx.getTask(taskId))?.status === "cancelled") return;
+          controller.signal.throwIfAborted();
+          await tx.updateTask(taskId, {
+            status: finalStatus,
+            phase: passed ? "研究完成" : "研究完成，存在待核查事项",
+            error: finalStatus === "failed" ? "未生成可保存的研究报告" : null,
+          });
+          await tx.appendEvent(taskId, "status", { status: finalStatus });
         });
-        if (passed) break;
-        if (correction < (evaluation?.budget.maxRevisions ?? 3)) {
-          await this.repo.updateTask(taskId, { phase: "根据证据复核改进研究" });
-          prompt =
-            "Revise the existing research using these actual checks. Preserve frozen criteria and consensus. Repair unsupported claims and report citations; gather missing public evidence when useful. Do not invent evidence or change criteria to raise scores. Save the revised report.\n" +
-            JSON.stringify({ programmatic, independent });
-        }
-      }
-      const latest = await this.repo.getTask(taskId);
-      const finalStatus = latest?.reportMarkdown.trim()
-        ? passed
-          ? "completed"
-          : "completed_with_gaps"
-        : "failed";
-      await this.repo.withTaskTransaction(taskId, async (tx) => {
-        if ((await tx.getTask(taskId))?.status === "cancelled") return;
-        controller.signal.throwIfAborted();
-        await tx.updateTask(taskId, {
-          status: finalStatus,
-          phase: passed ? "研究完成" : "研究完成，存在待核查事项",
-          error: finalStatus === "failed" ? "未生成可保存的研究报告" : null,
-        });
-        await tx.appendEvent(taskId, "status", { status: finalStatus });
-      });
+      })();
     } catch (error) {
       const latest = await this.repo.getTask(taskId);
       if (latest?.status !== "cancelled") {
         const budgetExhausted = /固定对照评测/.test(
           messageOf(controller.signal.reason),
         );
-        const status = budgetExhausted
-          ? "failed"
-          : this.stopping || controller.signal.aborted
-            ? "interrupted"
-            : /rate.?limit|quota|unauthoriz|authenticat|credit|capacity/i.test(
-                  messageOf(error),
-                )
-              ? "waiting_provider"
-              : "failed";
-        await this.repo.updateTask(taskId, {
+        const conversation = await this.conversation.state(taskId);
+        const waitingForUser =
+          !evaluation &&
+          ["awaiting_answers", "awaiting_plan"].includes(conversation.stage);
+        const status = waitingForUser
+          ? "waiting_user"
+          : budgetExhausted
+            ? "failed"
+            : this.stopping
+              ? "queued"
+              : controller.signal.aborted
+                ? "interrupted"
+                : /rate.?limit|quota|unauthoriz|authenticat|credit|capacity/i.test(
+                      messageOf(error),
+                    )
+                  ? "waiting_provider"
+                  : "failed";
+        const updated = await this.updateExecutionState(taskId, {
           status,
           phase:
-            status === "waiting_provider" ? "等待模型服务恢复" : "研究执行中断",
-          error: messageOf(error),
+            status === "queued"
+              ? "等待服务恢复后继续"
+              : status === "waiting_user"
+                ? "等待你确认后继续"
+                : status === "waiting_provider"
+                  ? "等待模型服务恢复"
+                  : "研究执行中断",
+          error: ["waiting_user", "queued"].includes(status)
+            ? null
+            : messageOf(error),
         });
-        await this.repo.appendEvent(taskId, "status", {
-          status,
-          error: messageOf(error),
-        });
+        if (updated)
+          await this.repo.appendEvent(taskId, "status", {
+            status,
+            error: messageOf(error),
+          });
       }
     } finally {
       job.signal.removeEventListener("abort", abort);
-      await runtime.stop();
-      await this.eventTails.get(taskId);
-      await this.budgetTails.get(taskId);
-      this.budgetTails.delete(taskId);
-      this.eventTails.delete(taskId);
-      this.active.delete(taskId);
-      await this.onTaskFinished?.(taskId);
+      const active = this.active.get(taskId);
+      activeAtCleanup = active;
+      const cleanup = async (operation: () => Promise<unknown>) => {
+        try {
+          await operation();
+        } catch (error) {
+          cleanupError ??= error;
+        }
+      };
+      try {
+        // Stop native execution before closing the durable run, so late callbacks
+        // cannot append messages to a run already marked as finished.
+        await cleanup(() => runtime.stop());
+        await cleanup(async () => {
+          await this.eventTails.get(taskId);
+          await this.budgetTails.get(taskId);
+        });
+        if (active?.runId)
+          await cleanup(async () => {
+            const current = await this.repo.getTask(taskId);
+            await this.conversation.finishRun(taskId, active.runId!, {
+              status:
+                current?.status === "waiting_user"
+                  ? "waiting_user"
+                  : current?.status === "failed"
+                    ? "failed"
+                    : "interrupted",
+              summary: current?.error ?? "执行已中断，已保存的研究可以继续",
+            });
+          });
+      } finally {
+        this.budgetTails.delete(taskId);
+        this.eventTails.delete(taskId);
+        this.active.delete(taskId);
+      }
     }
+    if (cleanupError) throw cleanupError;
+    const active = activeAtCleanup;
+    if (
+      active?.wakeRequested &&
+      !this.stopping &&
+      (await this.repo.getTask(taskId))?.status !== "cancelled"
+    ) {
+      const state = await this.conversation.state(taskId);
+      if (
+        state.messages.some(
+          (message) =>
+            message.role === "user" &&
+            ["received", "queued"].includes(message.status),
+        )
+      )
+        await this.enqueue(taskId);
+    }
+    await this.onTaskFinished?.(taskId);
   }
 }

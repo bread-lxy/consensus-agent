@@ -43,7 +43,7 @@ export function NewResearch({ close }: { close: () => void }) {
         if (!open && !create.isPending) close();
       }}
       title="新建研究"
-      description="描述需要验证的问题，研究将保留资料来源与判断依据。"
+      description="提出研究问题，助手会先与你明确需求，再提供可编辑的研究计划。"
       wide
     >
       <form onSubmit={submit} className="form-stack">

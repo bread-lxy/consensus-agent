@@ -1,3 +1,5 @@
+export * from "./conversation.js";
+
 import { z } from "zod";
 
 export const TaskStatus = z.enum([
@@ -21,6 +23,8 @@ export const ResearchInput = z.object({
 export type ResearchInput = z.infer<typeof ResearchInput>;
 export const ResearchTask = z.object({
   id: z.string().uuid(),
+  parentTaskId: z.string().uuid().optional(),
+  interactionMode: z.enum(["interactive", "legacy"]).optional(),
   title: z.string(),
   question: z.string(),
   status: TaskStatus,
@@ -200,7 +204,12 @@ export type EntityKind =
   | "consensus"
   | "hypotheses"
   | "assessments"
-  | "criteria";
+  | "criteria"
+  | "conversation_messages"
+  | "work_runs"
+  | "user_questions"
+  | "research_plans"
+  | "research_deliveries";
 export interface ResearchRepository {
   getTask(id: string): Promise<ResearchTask | null>;
   updateTask(id: string, patch: Partial<ResearchTask>): Promise<ResearchTask>;

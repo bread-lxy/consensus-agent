@@ -28,6 +28,7 @@ const mock = vi.hoisted(() => ({
   run: vi.fn(),
   review: vi.fn(),
   start: vi.fn(),
+  resume: vi.fn(),
   stop: vi.fn(async () => undefined),
   runtimeOptions: [] as unknown[],
 }));
@@ -48,12 +49,11 @@ vi.mock("../src/runtime/index.js", () => ({
     async startThread() {
       return { threadId: "generator-thread", model: "fixture-generator" };
     }
-    async resumeThread(threadId: string) {
-      return { threadId, model: "fixture-generator" };
-    }
+    resumeThread = mock.resume;
   },
 }));
 
+import { ConversationService } from "../src/conversation.js";
 import { type EngineOptions, ResearchEngine } from "../src/engine.js";
 
 const options: EngineOptions = {
@@ -71,6 +71,10 @@ let engine: ResearchEngine | undefined;
 beforeEach(() => {
   vi.clearAllMocks();
   mock.runtimeOptions.length = 0;
+  mock.resume.mockImplementation(async (threadId: string) => ({
+    threadId,
+    model: "fixture-generator",
+  }));
   mock.start.mockResolvedValue({
     ready: true,
     authenticated: true,
@@ -353,5 +357,809 @@ describe("research lifecycle", () => {
     expect(result!.error).toContain("预算");
     expect(result!.status).toBe("failed");
     expect(mock.review).not.toHaveBeenCalled();
+  });
+});
+
+const questions = {
+  title: "确认研究用途",
+  reason: "研究用途会影响证据范围与交付重点。",
+  questions: [
+    {
+      id: "purpose",
+      prompt: "这次研究主要用于什么？",
+      options: [
+        { label: "行业判断", description: "关注供需和竞争格局" },
+        { label: "公司研究", description: "关注具体公司及经营变化" },
+      ],
+    },
+  ],
+};
+const planContent = {
+  title: "行业需求研究计划",
+  objective: "核查公开信息中的需求判断",
+  scope: "截至指定日期的公开资料",
+  steps: [
+    {
+      id: "sample",
+      title: "抽样公开观点",
+      description: "读取原文并检查来源是否独立",
+    },
+  ],
+  deliverables: ["有证据引用的研究报告"],
+  constraints: ["保留冻结的评估口径"],
+};
+async function interactiveFixture(approved = false) {
+  const fixture = await readyFixture();
+  const conversation = new ConversationService(
+    fixture.repo as unknown as Repository,
+  );
+  const initial = await conversation.acceptMessage(fixture.task.id, {
+    id: randomUUID(),
+    content: fixture.task.question,
+    priority: "immediate",
+  });
+  if (approved) {
+    await fixture.repo.saveEntity("conversation_messages", {
+      ...initial.message,
+      status: "handled",
+    });
+    await fixture.repo.saveEntity("research_plans", {
+      ...planContent,
+      id: randomUUID(),
+      taskId: fixture.task.id,
+      runId: null,
+      version: 1,
+      status: "approved",
+      createdAt: new Date().toISOString(),
+      approvedAt: new Date().toISOString(),
+      editedBy: "agent",
+    });
+  }
+  return { ...fixture, conversation };
+}
+function completed(args: TurnOptions, text = "已完成这轮回复") {
+  return {
+    threadId: args.threadId,
+    turnId: randomUUID(),
+    status: "completed" as const,
+    text,
+  };
+}
+
+describe("durable collaborative research", () => {
+  it.each(["startup", "turn-boundary"] as const)(
+    "preserves cancellation racing a waiting-state write at %s",
+    async (boundary) => {
+      const {
+        repo,
+        task,
+        conversation,
+        engine: running,
+        dispatch,
+      } = await interactiveFixture();
+      let armed = boundary === "startup",
+        blocked = false;
+      if (boundary === "startup") {
+        const messageIds = (await conversation.state(task.id)).messages
+          .filter((message) => message.role === "user")
+          .map((message) => message.id);
+        const run = await conversation.startRun(
+          task.id,
+          "clarification",
+          messageIds,
+        );
+        await conversation.ask(task.id, run.id, questions);
+        await conversation.finishRun(task.id, run.id, {
+          status: "waiting_user",
+        });
+      } else {
+        mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+          await conversation.ask(
+            task.id,
+            (await conversation.state(task.id)).activeRunId!,
+            questions,
+          );
+          armed = true;
+          return completed(args);
+        });
+      }
+      let announce!: () => void, release!: () => void;
+      const snapshotReady = new Promise<void>((resolve) => {
+        announce = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const original = ConversationService.prototype.state;
+      const spy = vi
+        .spyOn(ConversationService.prototype, "state")
+        .mockImplementation(async function (
+          this: ConversationService,
+          id: string,
+        ) {
+          const snapshot = await original.call(this, id);
+          if (
+            armed &&
+            !blocked &&
+            snapshot.stage === "awaiting_answers" &&
+            !snapshot.activeRunId
+          ) {
+            blocked = true;
+            announce();
+            await released;
+          }
+          return snapshot;
+        });
+      try {
+        const work = dispatch();
+        await snapshotReady;
+        await running.cancel(task.id);
+        release();
+        await work;
+        expect((await repo.getTask(task.id))!.status).toBe("cancelled");
+        if (boundary === "startup") expect(mock.start).not.toHaveBeenCalled();
+      } finally {
+        release();
+        spy.mockRestore();
+      }
+    },
+  );
+  it("starts a fresh repair allowance when a completed report discussion changes research evidence", async () => {
+    const { repo, task, conversation, dispatch } =
+      await interactiveFixture(true);
+    await repo.setSetting(`conversation-execution:${task.id}`, {
+      phase: "complete",
+      correction: 3,
+      finalStatus: "completed_with_gaps",
+      repairPrompt: "obsolete repair instruction",
+    });
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "更新这条证据的核验结果，再检查报告。",
+      priority: "immediate",
+    });
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      await repo.updateTask(task.id, {
+        revision: (await repo.getTask(task.id))!.revision + 1,
+      });
+      return completed(args);
+    });
+    mock.review.mockImplementation(async () => ({
+      threadId: randomUUID(),
+      turnId: randomUUID(),
+      model: "fixture-reviewer",
+      status: "completed",
+      text: "",
+      output: fixtureReview(await repo.getBundle(task.id), 2),
+    }));
+    await dispatch();
+    expect(mock.review).toHaveBeenCalledTimes(4);
+    expect(mock.run).toHaveBeenCalledTimes(4);
+    expect(
+      repo.events
+        .filter((event) => event.type === "assessment")
+        .map((event) => event.data.correction),
+    ).toEqual([0, 1, 2, 3]);
+    expect(
+      mock.run.mock.calls
+        .slice(1)
+        .every(
+          ([args]) => !args.prompt.includes("obsolete repair instruction"),
+        ),
+    ).toBe(true);
+  });
+  it("queues unfinished work on graceful shutdown and recovers it at the next startup", async () => {
+    const {
+      repo,
+      task,
+      engine: running,
+      dispatch,
+    } = await interactiveFixture(true);
+    await repo.setSetting(`conversation-execution:${task.id}`, {
+      phase: "research",
+      correction: 0,
+    });
+    let announce!: () => void;
+    const started = new Promise<void>((resolve) => {
+      announce = resolve;
+    });
+    mock.run.mockImplementationOnce(
+      (args: TurnOptions) =>
+        new Promise((resolve) => {
+          announce();
+          args.signal!.addEventListener(
+            "abort",
+            () => resolve({ ...completed(args), status: "interrupted" }),
+            { once: true },
+          );
+        }),
+    );
+    const work = dispatch();
+    await started;
+    await running.stop();
+    await work;
+    expect((await repo.getTask(task.id))!.status).toBe("queued");
+    engine = new ResearchEngine(repo as unknown as Repository, options);
+    await engine.start();
+    expect(mock.queue.send).toHaveBeenCalledWith(
+      "research",
+      { taskId: task.id },
+      expect.anything(),
+    );
+  });
+  it("removes active execution when runtime cleanup fails so later input can be scheduled", async () => {
+    const {
+      repo,
+      task,
+      conversation,
+      engine: running,
+      dispatch,
+    } = await interactiveFixture(true);
+    await repo.setSetting(`conversation-execution:${task.id}`, {
+      phase: "complete",
+      correction: 0,
+      finalStatus: "completed",
+    });
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "解释当前结论。",
+      priority: "immediate",
+    });
+    mock.stop.mockRejectedValueOnce(
+      new Error("runtime shutdown fixture failure"),
+    );
+    await expect(dispatch()).rejects.toThrow(
+      "runtime shutdown fixture failure",
+    );
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "继续检查相关证据。",
+      priority: "immediate",
+    });
+    await running.receive(task.id);
+    expect(mock.queue.send).toHaveBeenCalledTimes(1);
+  });
+  it("still stops native execution and clears active state when finishing a durable run fails", async () => {
+    const {
+      task,
+      conversation,
+      engine: running,
+      dispatch,
+    } = await interactiveFixture(true);
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "解释当前研究。",
+      priority: "immediate",
+    });
+    const spy = vi
+      .spyOn(ConversationService.prototype, "finishRun")
+      .mockRejectedValueOnce(new Error("finish transaction fixture failure"));
+    mock.run.mockRejectedValueOnce(new Error("provider quota unavailable"));
+    try {
+      await expect(dispatch()).rejects.toThrow(
+        "finish transaction fixture failure",
+      );
+      expect(mock.stop).toHaveBeenCalledTimes(1);
+      await running.receive(task.id);
+      expect(mock.queue.send).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it("starts a fresh author thread without resuming a nonexistent rollout", async () => {
+    const { repo, task, conversation, dispatch } = await interactiveFixture();
+    await repo.updateTask(task.id, { threadId: null, turnId: null });
+    mock.resume.mockRejectedValue(new Error("no rollout found for thread id"));
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      await conversation.ask(
+        task.id,
+        (await conversation.state(task.id)).activeRunId!,
+        questions,
+      );
+      return completed(args);
+    });
+    await dispatch();
+    expect(mock.resume).not.toHaveBeenCalled();
+    expect(mock.run).toHaveBeenCalledTimes(1);
+    expect((await repo.getTask(task.id))!.status).toBe("waiting_user");
+  });
+  it("recovers a saved question whose worker stopped before finishing the run", async () => {
+    const { task, conversation, dispatch } = await interactiveFixture();
+    const ids = (await conversation.state(task.id)).messages
+      .filter((message) => message.role === "user")
+      .map((message) => message.id);
+    const run = await conversation.startRun(task.id, "clarification", ids);
+    await conversation.ask(task.id, run.id, questions);
+    await dispatch();
+    const state = await conversation.state(task.id);
+    expect(state.activeRunId).toBeNull();
+    expect(state.runs.find((item) => item.id === run.id)!.status).toBe(
+      "waiting_user",
+    );
+    expect(
+      state.messages.find((message) => message.id === ids[0])!.status,
+    ).toBe("handled");
+    expect(mock.start).not.toHaveBeenCalled();
+    expect(mock.run).not.toHaveBeenCalled();
+  });
+  it("preserves an immediate wake arriving after a waiting-state snapshot was read", async () => {
+    const {
+      task,
+      conversation,
+      engine: running,
+      dispatch,
+    } = await interactiveFixture();
+    const originalState = ConversationService.prototype.state;
+    let armed = false,
+      blocked = false;
+    let announce!: () => void, release!: () => void;
+    const snapshotReady = new Promise<void>((resolve) => {
+      announce = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = vi
+      .spyOn(ConversationService.prototype, "state")
+      .mockImplementation(async function (
+        this: ConversationService,
+        id: string,
+      ) {
+        const snapshot = await originalState.call(this, id);
+        if (
+          armed &&
+          !blocked &&
+          snapshot.stage === "awaiting_answers" &&
+          !snapshot.activeRunId
+        ) {
+          blocked = true;
+          announce();
+          await released;
+        }
+        return snapshot;
+      });
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      await conversation.ask(
+        task.id,
+        (await conversation.state(task.id)).activeRunId!,
+        questions,
+      );
+      armed = true;
+      return completed(args);
+    });
+    try {
+      const work = dispatch();
+      await snapshotReady;
+      const accepted = await conversation.acceptMessage(task.id, {
+        id: randomUUID(),
+        content: "请先解释这组问题的选项。",
+        priority: "immediate",
+      });
+      await running.receive(task.id);
+      release();
+      await work;
+      expect(
+        (await conversation.state(task.id)).messages.find(
+          (message) => message.id === accepted.message.id,
+        )!.status,
+      ).toBe("handled");
+      expect(mock.run).toHaveBeenCalledTimes(2);
+    } finally {
+      release();
+      spy.mockRestore();
+    }
+  });
+  it("continues unfinished research after an interrupting reply changes research records", async () => {
+    const {
+      repo,
+      task,
+      conversation,
+      engine: running,
+      dispatch,
+    } = await interactiveFixture(true);
+    await repo.setSetting(`conversation-execution:${task.id}`, {
+      phase: "research",
+      correction: 0,
+    });
+    let announce!: () => void;
+    const started = new Promise<void>((resolve) => {
+      announce = resolve;
+    });
+    mock.run.mockImplementationOnce(
+      (args: TurnOptions) =>
+        new Promise((resolve) => {
+          announce();
+          args.signal!.addEventListener(
+            "abort",
+            () => resolve({ ...completed(args), status: "interrupted" }),
+            { once: true },
+          );
+        }),
+    );
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      const current = await repo.getTask(task.id);
+      await repo.updateTask(task.id, { revision: current!.revision + 1 });
+      return completed(args, "已更新所讨论的研究记录，继续原研究。");
+    });
+    const work = dispatch();
+    await started;
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "修正这条数据后继续研究。",
+      priority: "immediate",
+    });
+    await running.receive(task.id);
+    await work;
+    expect(mock.run).toHaveBeenCalledTimes(3);
+    expect(mock.run.mock.calls[2]![0].prompt).toContain(
+      "persistent finance and industry research agent",
+    );
+    expect((await repo.getTask(task.id))!.status).toBe("completed");
+  });
+  it("stops the runtime before rescheduling an unconfirmed priority interrupt", async () => {
+    const {
+      repo,
+      task,
+      conversation,
+      engine: running,
+      dispatch,
+    } = await interactiveFixture(true);
+    await repo.setSetting(`conversation-execution:${task.id}`, {
+      phase: "research",
+      correction: 0,
+    });
+    let announce!: () => void;
+    const started = new Promise<void>((resolve) => {
+      announce = resolve;
+    });
+    mock.run.mockImplementationOnce(
+      (args: TurnOptions) =>
+        new Promise((_resolve, reject) => {
+          announce();
+          args.signal!.addEventListener(
+            "abort",
+            () =>
+              reject(
+                Object.assign(new Error("Codex did not confirm cancellation"), {
+                  code: "INTERRUPT_TIMEOUT",
+                }),
+              ),
+            { once: true },
+          );
+        }),
+    );
+    const work = dispatch();
+    await started;
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "请立即解释当前结论。",
+      priority: "immediate",
+    });
+    await running.receive(task.id);
+    await work;
+    expect(mock.run).toHaveBeenCalledTimes(1);
+    expect(mock.stop).toHaveBeenCalledTimes(1);
+    expect(mock.queue.send).toHaveBeenCalledTimes(1);
+    expect(mock.stop.mock.invocationCallOrder[0]!).toBeLessThan(
+      mock.queue.send.mock.invocationCallOrder[0]!,
+    );
+    expect((await repo.getTask(task.id))!.status).toBe("queued");
+  });
+  it("releases the model turn as soon as a durable user question is presented", async () => {
+    const { repo, task, conversation, dispatch } = await interactiveFixture();
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      const state = await conversation.state(task.id);
+      await conversation.ask(task.id, state.activeRunId!, questions);
+      await args.onEvent!({
+        method: "item/completed",
+        params: {
+          item: {
+            id: randomUUID(),
+            type: "mcpToolCall",
+            tool: "ask_user",
+            status: "completed",
+          },
+        },
+      });
+      expect(args.signal!.aborted).toBe(true);
+      return { ...completed(args, ""), status: "interrupted" };
+    });
+    await dispatch();
+    const state = await conversation.state(task.id);
+    expect((await repo.getTask(task.id))!.status).toBe("waiting_user");
+    expect(state.runs[0]!.status).toBe("waiting_user");
+    expect(
+      state.messages.some(
+        (message) =>
+          message.role === "assistant" && message.content.includes("问题卡片"),
+      ),
+    ).toBe(true);
+    expect(mock.review).not.toHaveBeenCalled();
+  });
+  it("keeps fixed-budget evaluations preauthorized even when conversation records exist", async () => {
+    const { repo, task, dispatch } = await interactiveFixture();
+    await repo.setSetting(`evaluation-task:${task.id}`, {
+      model: "fixture-generator",
+      budget: { maxToolCalls: 10, maxTokens: 1000, maxRevisions: 3 },
+    });
+    await dispatch();
+    expect(mock.run).toHaveBeenCalledTimes(1);
+    expect(mock.review).toHaveBeenCalledTimes(1);
+    expect((await repo.getTask(task.id))!.status).toBe("completed");
+  });
+  it("stores assistant commentary and final messages exactly once", async () => {
+    const { repo, task, conversation, dispatch } =
+      await interactiveFixture(true);
+    await repo.setSetting(`conversation-execution:${task.id}`, {
+      phase: "complete",
+      correction: 0,
+      finalStatus: "completed",
+    });
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "解释已保存的研究报告。",
+      priority: "immediate",
+    });
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      for (const [phase, text] of [
+        ["commentary", "正在核对报告中的定义。"],
+        ["final_answer", "报告采用已披露的销量统计口径。"],
+      ]) {
+        await args.onEvent!({
+          method: "item/completed",
+          params: {
+            item: { id: randomUUID(), type: "agentMessage", text, phase },
+          },
+        });
+      }
+      return completed(args, "报告采用已披露的销量统计口径。");
+    });
+    await dispatch();
+    const assistants = (await conversation.state(task.id)).messages.filter(
+      (message) => message.role === "assistant",
+    );
+    expect(assistants.map((message) => message.phase)).toEqual([
+      "commentary",
+      "delivery",
+    ]);
+    expect(
+      repo.events.filter((event) => event.type === "message.assistant"),
+    ).toHaveLength(2);
+  });
+  it("persists questions without assessment and does not start a model while an answer is pending", async () => {
+    const { repo, task, conversation, dispatch } = await interactiveFixture();
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      const state = await conversation.state(task.id);
+      await conversation.ask(task.id, state.activeRunId!, questions);
+      return completed(
+        args,
+        "请在问题卡片中选择研究用途，也可以输入自己的要求。",
+      );
+    });
+    const assessmentsBefore = (await repo.getBundle(task.id)).assessments
+      .length;
+    await dispatch();
+    expect((await repo.getTask(task.id))!.status).toBe("waiting_user");
+    expect((await conversation.state(task.id)).stage).toBe("awaiting_answers");
+    expect((await repo.getBundle(task.id)).assessments).toHaveLength(
+      assessmentsBefore,
+    );
+    expect(mock.review).not.toHaveBeenCalled();
+    await dispatch();
+    expect(mock.run).toHaveBeenCalledTimes(1);
+    expect(mock.start).toHaveBeenCalledTimes(1);
+    expect((await conversation.state(task.id)).runs[0]!.status).toBe(
+      "waiting_user",
+    );
+  });
+  it("waits for explicit plan approval after collecting the answers", async () => {
+    const { repo, task, conversation, dispatch } = await interactiveFixture();
+    const run = await conversation.startRun(
+      task.id,
+      "clarification",
+      (await conversation.state(task.id)).messages
+        .filter((message) => message.role === "user")
+        .map((message) => message.id),
+    );
+    const saved = await conversation.ask(task.id, run.id, questions);
+    await conversation.finishRun(task.id, run.id, { status: "waiting_user" });
+    await repo.saveEntity("user_questions", {
+      ...saved,
+      status: "answered",
+      answers: { purpose: "行业判断" },
+      answeredAt: new Date().toISOString(),
+      submissionId: randomUUID(),
+    });
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      const state = await conversation.state(task.id);
+      await conversation.proposePlan(task.id, state.activeRunId!, planContent);
+      return completed(args, "研究计划已准备好，请查看并确认。");
+    });
+    await dispatch();
+    expect((await conversation.state(task.id)).stage).toBe("awaiting_plan");
+    expect(mock.review).not.toHaveBeenCalled();
+    expect(mock.run).toHaveBeenCalledTimes(1);
+    await dispatch();
+    expect(mock.run).toHaveBeenCalledTimes(1);
+  });
+  it("interrupts only the current research turn for immediate input and replies in the original author thread", async () => {
+    const {
+      repo,
+      task,
+      engine: running,
+      conversation,
+      dispatch,
+    } = await interactiveFixture(true);
+    await repo.setSetting(`conversation-execution:${task.id}`, {
+      phase: "research",
+      correction: 0,
+    });
+    let announce!: () => void;
+    const started = new Promise<void>((resolve) => {
+      announce = resolve;
+    });
+    mock.run.mockImplementationOnce(
+      (args: TurnOptions) =>
+        new Promise((resolve) => {
+          announce();
+          args.signal!.addEventListener(
+            "abort",
+            () => resolve({ ...completed(args), status: "interrupted" }),
+            { once: true },
+          );
+        }),
+    );
+    const work = dispatch();
+    await started;
+    const accepted = await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "请解释目前采用的需求口径。",
+      priority: "immediate",
+    });
+    await running.receive(task.id);
+    await work;
+    const state = await conversation.state(task.id);
+    expect(
+      state.messages.find((message) => message.id === accepted.message.id)!
+        .status,
+    ).toBe("handled");
+    expect(
+      state.runs.some(
+        (run) => run.kind === "research" && run.status === "interrupted",
+      ),
+    ).toBe(true);
+    expect(mock.run.mock.calls.map(([args]) => args.threadId)).toEqual([
+      task.threadId,
+      task.threadId,
+      task.threadId,
+    ]);
+    expect(mock.run.mock.calls[1]![0].prompt).toContain(
+      "请解释目前采用的需求口径。",
+    );
+    expect((await repo.getTask(task.id))!.status).toBe("completed");
+    expect(
+      repo.events
+        .filter((event) => event.type === "status")
+        .some((event) =>
+          ["failed", "cancelled", "interrupted"].includes(
+            String(event.data.status),
+          ),
+        ),
+    ).toBe(false);
+  });
+  it("handles queued input at the next turn boundary before independent review", async () => {
+    const {
+      repo,
+      task,
+      engine: running,
+      conversation,
+      dispatch,
+    } = await interactiveFixture(true);
+    await repo.setSetting(`conversation-execution:${task.id}`, {
+      phase: "research",
+      correction: 0,
+    });
+    let announce!: () => void;
+    let release!: () => void;
+    let originalSignal: AbortSignal | undefined;
+    const started = new Promise<void>((resolve) => {
+      announce = resolve;
+    });
+    mock.run.mockImplementationOnce(
+      (args: TurnOptions) =>
+        new Promise((resolve) => {
+          originalSignal = args.signal;
+          release = () => resolve(completed(args));
+          announce();
+        }),
+    );
+    const work = dispatch();
+    await started;
+    const accepted = await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "本轮完成后解释同比增长率的单位。",
+      priority: "queued",
+    });
+    await running.receive(task.id);
+    expect(originalSignal!.aborted).toBe(false);
+    release();
+    await work;
+    expect(mock.run.mock.calls[1]![0].prompt).toContain(
+      accepted.message.content,
+    );
+    expect(mock.run.mock.invocationCallOrder[1]!).toBeLessThan(
+      mock.review.mock.invocationCallOrder[0]!,
+    );
+    expect(mock.review.mock.calls[0]![0].prompt).not.toContain(
+      accepted.message.content,
+    );
+  });
+  it("interrupts isolated review for user input without adding that input to the reviewer prompt", async () => {
+    const {
+      task,
+      engine: running,
+      conversation,
+      dispatch,
+    } = await interactiveFixture(true);
+    let announce!: () => void;
+    const started = new Promise<void>((resolve) => {
+      announce = resolve;
+    });
+    mock.review.mockImplementationOnce(
+      (args: TurnOptions) =>
+        new Promise((resolve) => {
+          announce();
+          args.signal!.addEventListener(
+            "abort",
+            () =>
+              resolve({
+                ...completed(args),
+                status: "interrupted",
+                model: "fixture-reviewer",
+              }),
+            { once: true },
+          );
+        }),
+    );
+    const work = dispatch();
+    await started;
+    const content = "请解释这份报告中的增长率口径，不要修改研究数据。";
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content,
+      priority: "immediate",
+    });
+    await running.receive(task.id);
+    await work;
+    expect(mock.run.mock.calls[0]![0]).toMatchObject({
+      threadId: task.threadId,
+    });
+    expect(mock.run.mock.calls[0]![0].prompt).toContain(content);
+    expect(mock.review).toHaveBeenCalledTimes(2);
+    for (const [args] of mock.review.mock.calls)
+      expect(args.prompt).not.toContain(content);
+    expect(
+      (await conversation.state(task.id)).runs.some(
+        (run) => run.kind === "review" && run.status === "interrupted",
+      ),
+    ).toBe(true);
+  });
+  it("answers a completed report question without repeating research or review", async () => {
+    const { repo, task, conversation, dispatch } =
+      await interactiveFixture(true);
+    await repo.setSetting(`conversation-execution:${task.id}`, {
+      phase: "complete",
+      correction: 0,
+      finalStatus: "completed",
+    });
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "这份报告的主要局限是什么？",
+      priority: "immediate",
+    });
+    await dispatch();
+    expect(mock.run).toHaveBeenCalledTimes(1);
+    expect(mock.review).not.toHaveBeenCalled();
+    expect((await repo.getTask(task.id))!.status).toBe("completed");
   });
 });

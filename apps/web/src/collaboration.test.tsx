@@ -1,0 +1,642 @@
+// @vitest-environment jsdom
+import "./test/setup";
+import type {
+  ConversationMessage,
+  ConversationState,
+  ResearchBundle,
+  ResearchDelivery,
+  ResearchPlan,
+  ResearchTask,
+  UserQuestions,
+} from "@consensus/contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "./api";
+import { PlanEditor, QuestionsDialog } from "./CollaborationControls";
+import { Markdown, TechnicalFailure } from "./components";
+import { selectEndpoint } from "./connection";
+import { draftKey, useStoredDraft } from "./conversation";
+import { ResearchArtifacts } from "./ResearchArtifacts";
+import { ResearchProcess } from "./ResearchProcess";
+import { source } from "./test/fixtures";
+
+const time = "2026-11-28T00:00:00.000Z";
+const task: ResearchTask = {
+  id: source.taskId,
+  title: "电池需求研究",
+  question: "研究电池需求增长与销量的关系",
+  status: "running",
+  phase: "planning",
+  language: "zh",
+  asOf: time,
+  createdAt: time,
+  updatedAt: time,
+  model: null,
+  threadId: null,
+  turnId: null,
+  strategyVersion: "baseline",
+  revision: 1,
+  reportMarkdown: "",
+  error: null,
+};
+const state: ConversationState = {
+  mode: "interactive",
+  stage: "research",
+  messages: [],
+  runs: [],
+  questions: [],
+  plans: [],
+  deliveries: [],
+  activeRunId: null,
+  pendingQuestionId: null,
+  latestPlanId: null,
+};
+const plan: ResearchPlan = {
+  id: "33333333-3333-4333-8333-333333333333",
+  taskId: task.id,
+  runId: null,
+  version: 1,
+  status: "draft",
+  title: "电池需求计划",
+  objective: "检查需求增长",
+  scope: "全球市场",
+  steps: [{ id: "collect", title: "收集数据", description: "读取公开报告" }],
+  deliverables: ["研究报告"],
+  constraints: [],
+  createdAt: time,
+  approvedAt: null,
+  editedBy: "agent",
+};
+const questions: UserQuestions = {
+  id: "44444444-4444-4444-8444-444444444444",
+  taskId: task.id,
+  runId: null,
+  title: "明确研究范围",
+  reason: "不同市场的需求口径不同。",
+  status: "pending",
+  questions: [
+    {
+      id: "region",
+      prompt: "关注哪个市场？",
+      options: [
+        { label: "中国市场", description: "关注国内数据" },
+        { label: "全球市场", description: "比较各地区" },
+      ],
+    },
+  ],
+  answers: {},
+  createdAt: time,
+  answeredAt: null,
+  submissionId: null,
+};
+const delivery: ResearchDelivery = {
+  id: "55555555-5555-4555-8555-555555555555",
+  taskId: task.id,
+  runId: null,
+  kind: "report",
+  title: "需求研究报告",
+  summary: "需求口径存在差异",
+  version: 1,
+  contentMarkdown: "电池需求与销量存在差异。",
+  evidenceIds: [],
+  createdAt: time,
+  taskRevision: 3,
+};
+const bundle: ResearchBundle = {
+  task,
+  evidence: [],
+  claims: [],
+  consensus: [],
+  hypotheses: [],
+  assessments: [],
+  criteria: [],
+};
+function mount(content: ReactNode) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(content, {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>{children}</MemoryRouter>
+      </QueryClientProvider>
+    ),
+  });
+}
+function message(
+  status: ConversationMessage["status"] = "queued",
+): ConversationMessage {
+  return {
+    id: "66666666-6666-4666-8666-666666666666",
+    taskId: task.id,
+    role: "user",
+    content: "请重点查看欧洲市场",
+    phase: "delivery",
+    priority: "queued",
+    status,
+    runId: null,
+    createdAt: time,
+    updatedAt: time,
+    artifactIds: [],
+  };
+}
+const processProps = {
+  task,
+  evidence: [],
+  openEvidence: vi.fn(),
+  stream: { events: [], drafts: {}, connection: "connected" as const },
+  conversation: state,
+  pending: false,
+  retry: vi.fn(),
+  openArtifact: vi.fn(),
+  selectionRequest: null,
+  clearSelection: vi.fn(),
+  startFollowUp: vi.fn(),
+};
+function Draft({ taskId }: { taskId: string }) {
+  const [value, setValue] = useStoredDraft(draftKey(taskId, "test"), "");
+  return (
+    <input
+      aria-label="草稿"
+      value={value}
+      onChange={(event) => setValue(event.target.value)}
+    />
+  );
+}
+beforeEach(() => localStorage.clear());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+describe("collaborative research controls", () => {
+  it("retains submitted requirements and approved plans in chronological read-only records", async () => {
+    const runId = "77777777-7777-4777-8777-777777777777";
+    const answered = {
+      ...questions,
+      runId,
+      status: "answered" as const,
+      answeredAt: "2026-11-28T00:01:00.000Z",
+      answers: { region: "全球市场，重点比较欧洲" },
+    };
+    const approved = {
+      ...plan,
+      runId,
+      status: "approved" as const,
+      approvedAt: "2026-11-28T00:02:00.000Z",
+    };
+    mount(
+      <ResearchProcess
+        {...processProps}
+        conversation={{
+          ...state,
+          questions: [answered],
+          plans: [approved],
+          latestPlanId: approved.id,
+          runs: [
+            {
+              id: runId,
+              taskId: task.id,
+              kind: "planning",
+              status: "waiting_user",
+              messageIds: [],
+              startedAt: time,
+              endedAt: time,
+              updatedAt: time,
+              activity: "等待你确认后继续",
+              summary: "",
+            },
+          ],
+        }}
+      />,
+    );
+    const requirement = screen.getByText("已确认的需求");
+    const approvedPlan = screen.getByText("已批准的研究计划 · 版本 1");
+    expect(
+      requirement.compareDocumentPosition(approvedPlan) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /已完成工作/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("等待你确认后继续")).not.toBeInTheDocument();
+    await userEvent.click(requirement);
+    expect(screen.getByText("全球市场，重点比较欧洲")).toBeVisible();
+    await userEvent.click(approvedPlan);
+    expect(screen.getByText(plan.objective)).toBeVisible();
+    expect(screen.getByText(plan.steps[0]?.description ?? "")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "确认计划并开始" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the latest research commentary during work and folds it after completion", async () => {
+    const run = {
+      id: "77777777-7777-4777-8777-777777777777",
+      taskId: task.id,
+      kind: "research" as const,
+      status: "running" as const,
+      messageIds: [],
+      startedAt: time,
+      endedAt: null,
+      updatedAt: time,
+      activity: "正在检查行业资料",
+      summary: "",
+    };
+    const commentary = {
+      ...message("handled"),
+      role: "assistant" as const,
+      phase: "commentary" as const,
+      runId: run.id,
+      content: "已发现两项资料的统计口径不同，接下来核对它们覆盖的地区。",
+    };
+    const view = mount(
+      <ResearchProcess
+        {...processProps}
+        conversation={{
+          ...state,
+          activeRunId: run.id,
+          runs: [run],
+          messages: [commentary],
+        }}
+      />,
+    );
+    expect(screen.getByText(commentary.content)).toBeVisible();
+    expect(screen.getByRole("button", { name: /工作中/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    view.rerender(
+      <ResearchProcess
+        {...processProps}
+        conversation={{
+          ...state,
+          runs: [{ ...run, status: "completed", endedAt: time }],
+          messages: [commentary],
+        }}
+      />,
+    );
+    expect(screen.queryByText(commentary.content)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /已完成工作/ }));
+    expect(screen.getByText(commentary.content)).toBeVisible();
+  });
+  it("keeps technical failures collapsed while preserving the continue action", async () => {
+    const retry = vi.fn();
+    const detail =
+      "Runtime Error: thread 55555555-5555-4555-8555-555555555555 timed out";
+    mount(<TechnicalFailure detail={detail} retry={retry} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "本轮工作未完成，已保存的资料可以继续使用。",
+    );
+    expect(screen.getByText(detail)).not.toBeVisible();
+    await userEvent.click(screen.getByText("错误详情"));
+    expect(screen.getByText(detail)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "继续研究" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("does not replace a normal research gap description with a system error message", () => {
+    const gap = "尚未找到口径一致的独立数据，需要保留需求增长判断的不确定性。";
+    mount(
+      <ResearchProcess
+        {...processProps}
+        task={{ ...task, status: "failed" }}
+        conversation={{
+          ...state,
+          runs: [
+            {
+              id: "77777777-7777-4777-8777-777777777777",
+              taskId: task.id,
+              kind: "research",
+              status: "failed",
+              messageIds: [],
+              startedAt: time,
+              endedAt: time,
+              updatedAt: time,
+              activity: "检查数据",
+              summary: gap,
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText(gap)).toBeVisible();
+    expect(screen.queryByText("错误详情")).not.toBeInTheDocument();
+  });
+  it("keeps an unanswered question available after closing its dialog and refreshing", async () => {
+    const props = {
+      ...processProps,
+      conversation: {
+        ...state,
+        stage: "awaiting_answers" as const,
+        questions: [questions],
+        pendingQuestionId: questions.id,
+      },
+    };
+    const first = mount(<ResearchProcess {...props} />);
+    expect(
+      await screen.findByRole("dialog", { name: questions.title }),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "稍后回答" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "回答问题并继续" }),
+    ).toBeInTheDocument();
+    first.unmount();
+    mount(<ResearchProcess {...props} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "回答问题并继续" }),
+    );
+    expect(
+      screen.getByRole("dialog", { name: questions.title }),
+    ).toBeInTheDocument();
+  });
+  it("retains a free-text answer after closing and submits the saved answer with an idempotency key", async () => {
+    const answer = vi.spyOn(api, "answerQuestions").mockResolvedValue({
+      question: { ...questions, status: "answered" },
+      accepted: true,
+    });
+    const first = mount(
+      <QuestionsDialog question={questions} close={vi.fn()} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /全球市场/ }));
+    await userEvent.type(
+      screen.getByLabelText("你的回答或补充"),
+      "，重点比较欧洲",
+    );
+    first.unmount();
+    mount(<QuestionsDialog question={questions} close={vi.fn()} />);
+    expect(screen.getByLabelText("你的回答或补充")).toHaveValue(
+      "全球市场，重点比较欧洲",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    await waitFor(() =>
+      expect(answer).toHaveBeenCalledWith(task.id, questions.id, {
+        submissionId: expect.any(String),
+        answers: { region: "全球市场，重点比较欧洲" },
+      }),
+    );
+  });
+
+  it("saves edited plan content before approving the returned version", async () => {
+    const saved = {
+      ...plan,
+      version: 2,
+      objective: "验证储能需求",
+      editedBy: "user" as const,
+    };
+    const save = vi.spyOn(api, "savePlan").mockResolvedValue({ plan: saved });
+    const approve = vi.spyOn(api, "approvePlan").mockResolvedValue({
+      plan: { ...saved, status: "approved" },
+      accepted: true,
+    });
+    mount(<PlanEditor plan={plan} requestRevision={vi.fn()} />);
+    await userEvent.click(screen.getByText("编辑计划 · 版本 1"));
+    await userEvent.clear(screen.getByLabelText("研究目标"));
+    await userEvent.type(screen.getByLabelText("研究目标"), "验证储能需求");
+    await userEvent.click(
+      screen.getByRole("button", { name: "确认计划并开始" }),
+    );
+    await waitFor(() =>
+      expect(approve).toHaveBeenCalledWith(task.id, plan.id, 2),
+    );
+    expect(save).toHaveBeenCalledWith(
+      task.id,
+      plan.id,
+      1,
+      expect.objectContaining({ objective: "验证储能需求" }),
+    );
+    expect(save.mock.invocationCallOrder[0]).toBeLessThan(
+      approve.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("preserves an edited draft and refuses to approve after the server plan changes", async () => {
+    const view = mount(<PlanEditor plan={plan} requestRevision={vi.fn()} />);
+    await userEvent.click(screen.getByText("编辑计划 · 版本 1"));
+    await userEvent.type(screen.getByLabelText("研究目标"), "并检查欧洲");
+    view.rerender(
+      <PlanEditor
+        plan={{ ...plan, version: 2, objective: "新目标" }}
+        requestRevision={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText("研究目标")).toHaveValue(
+      "检查需求增长并检查欧洲",
+    );
+    expect(
+      screen.getByRole("button", { name: "确认计划并开始" }),
+    ).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "读取最新计划" }));
+    expect(screen.getByLabelText("研究目标")).toHaveValue("新目标");
+  });
+
+  it("shows the outgoing message immediately while the server has not replied", async () => {
+    vi.spyOn(api, "sendMessage").mockImplementation(
+      () => new Promise(() => {}),
+    );
+    mount(<ResearchProcess {...processProps} />);
+    await userEvent.type(
+      screen.getByLabelText("补充研究问题"),
+      "请核查欧洲数据",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    expect(
+      screen.getByText("正在发送", { selector: "span" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("请核查欧洲数据", { selector: "p" }),
+    ).toBeInTheDocument();
+    expect(api.sendMessage).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        priority: "immediate",
+        message: "请核查欧洲数据",
+      }),
+    );
+  });
+
+  it("withdraws or promotes queued messages through their persisted identity", async () => {
+    const queued = message();
+    const update = vi
+      .spyOn(api, "updateMessage")
+      .mockResolvedValue({ message: { ...queued, status: "withdrawn" } });
+    mount(
+      <ResearchProcess
+        {...processProps}
+        conversation={{ ...state, messages: [queued] }}
+      />,
+    );
+    await userEvent.click(screen.getByText("待处理补充 · 1 条"));
+    await userEvent.click(screen.getByRole("button", { name: "撤回" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(task.id, queued.id, {
+        status: "withdrawn",
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "立即处理" }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(task.id, queued.id, {
+        priority: "immediate",
+      }),
+    );
+  });
+
+  it("keeps the reading position when a new message arrives", () => {
+    const view = mount(
+      <ResearchProcess
+        {...processProps}
+        conversation={{ ...state, messages: [message("handled")] }}
+      />,
+    );
+    const scroll = view.container.querySelector(
+      ".conversation-scroll",
+    ) as HTMLDivElement;
+    Object.defineProperties(scroll, {
+      scrollHeight: { configurable: true, value: 1500 },
+      clientHeight: { configurable: true, value: 400 },
+    });
+    scroll.scrollTop = 30;
+    fireEvent.scroll(scroll);
+    view.rerender(
+      <ResearchProcess
+        {...processProps}
+        conversation={{
+          ...state,
+          messages: [
+            message("handled"),
+            { ...message("handled"), id: "new", content: "已完成核查" },
+          ],
+        }}
+      />,
+    );
+    expect(scroll.scrollTop).toBe(30);
+    expect(
+      screen.getByRole("button", { name: "查看最新进展" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("artifact versions and local drafts", () => {
+  it("uses a valid API path when generating same-origin draft keys through the real connection module", () => {
+    vi.stubEnv("VITE_DEPLOYMENT", "local");
+    expect(draftKey("task-one", "composer")).toBe(
+      "consensus:conversation:v1:/api/:task-one:composer",
+    );
+    expect(draftKey("task-two", "composer")).not.toBe(
+      draftKey("task-one", "composer"),
+    );
+  });
+
+  it("isolates Pages drafts by the selected service through the real connection module", () => {
+    vi.stubEnv("VITE_DEPLOYMENT", "pages");
+    vi.stubEnv("BASE_URL", "/consensus-agent-web/");
+    selectEndpoint("http://127.0.0.1:4311");
+    const first = draftKey("same-task", "composer");
+    expect(first).toContain("http://127.0.0.1:4311/api/");
+    selectEndpoint("https://another-workspace.example");
+    expect(draftKey("same-task", "composer")).not.toBe(first);
+    expect(draftKey("same-task", "composer")).toContain(
+      "https://another-workspace.example/api/",
+    );
+  });
+  it("opens artifact links without changing the HashRouter location", async () => {
+    const open = vi.fn();
+    mount(
+      <Markdown
+        text={`[阅读报告](#/research/${task.id}?artifact=${delivery.id})`}
+        onArtifact={open}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "阅读报告" }));
+    expect(open).toHaveBeenCalledWith(delivery.id);
+    expect(
+      screen.queryByRole("link", { name: "阅读报告" }),
+    ).not.toBeInTheDocument();
+  });
+  it("selects the exact current report snapshot and clears selection when changing artifact", async () => {
+    const select = vi.fn();
+    const props = {
+      bundle: {
+        ...bundle,
+        task: { ...task, reportMarkdown: delivery.contentMarkdown },
+      },
+      conversation: {
+        ...state,
+        deliveries: [
+          delivery,
+          {
+            ...delivery,
+            id: "77777777-7777-4777-8777-777777777777",
+            version: 2,
+            contentMarkdown: "另一份报告。",
+          },
+        ],
+      },
+      open: vi.fn(),
+      close: vi.fn(),
+      openEvidence: vi.fn(),
+      onSelection: select,
+    };
+    const view = mount(<ResearchArtifacts {...props} target="report" />);
+    const paragraph = screen.getByText(delivery.contentMarkdown);
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    act(() => {
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    await userEvent.click(screen.getByRole("button", { name: "核查" }));
+    expect(select).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selection: {
+          artifactId: delivery.id,
+          version: 1,
+          text: delivery.contentMarkdown,
+        },
+      }),
+    );
+    act(() => {
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    view.rerender(
+      <ResearchArtifacts
+        {...props}
+        target="delivery:77777777-7777-4777-8777-777777777777"
+      />,
+    );
+    expect(
+      screen.queryByRole("region", { name: "选中文字操作" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reads a different task draft without writing the previous task's content into it", async () => {
+    localStorage.setItem(
+      draftKey("second", "test"),
+      JSON.stringify("另一项研究"),
+    );
+    const view = mount(<Draft taskId="first" />);
+    await userEvent.type(screen.getByLabelText("草稿"), "第一项研究");
+    view.rerender(<Draft taskId="second" />);
+    expect(screen.getByLabelText("草稿")).toHaveValue("另一项研究");
+    expect(
+      JSON.parse(localStorage.getItem(draftKey("second", "test")) ?? "null"),
+    ).toBe("另一项研究");
+    view.rerender(<Draft taskId="first" />);
+    expect(screen.getByLabelText("草稿")).toHaveValue("第一项研究");
+  });
+});

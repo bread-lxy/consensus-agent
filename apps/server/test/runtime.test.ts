@@ -245,6 +245,59 @@ describe("Codex lifecycle orchestration (protocol fixtures, no model calls)", ()
       params: { config: { web_search: "live" } },
     });
   });
+  it("keeps clarification and planning free of web search and research writes", async () => {
+    await runtime.startThread({ planning: true });
+    const params = protocol.calls.find(
+      (call) => call.method === "thread/start",
+    )!.params;
+    expect(params.config).toMatchObject({
+      web_search: "disabled",
+      mcp_servers: {
+        consensus_research: {
+          enabled_tools: [
+            "research_state",
+            "ask_user",
+            "present_plan",
+            "progress",
+          ],
+        },
+      },
+    });
+    await runtime.resumeThread("thread-1", { planning: false });
+    const config = protocol.calls.at(-1)!.params.config as {
+      web_search: string;
+      mcp_servers: { consensus_research: { enabled_tools: string[] } };
+    };
+    expect(config.web_search).toBe("live");
+    expect(config.mcp_servers.consensus_research.enabled_tools).toContain(
+      "deliver",
+    );
+    expect(config.mcp_servers.consensus_research.enabled_tools).toContain(
+      "source_fetch",
+    );
+  });
+  it("emits review activity without exposing any author thread to the reviewer", async () => {
+    const onEvent = vi.fn();
+    const review = await runtime.review({
+      prompt: "Independent frozen evidence review",
+      onEvent,
+    });
+    expect(onEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "turn/started",
+        threadId: review.threadId,
+      }),
+    );
+    const input = protocol.calls.find((call) => call.method === "turn/start")!
+      .params.input;
+    expect(input).toEqual([
+      {
+        type: "text",
+        text: "Independent frozen evidence review",
+        text_elements: [],
+      },
+    ]);
+  });
   it("declines command execution permission requests", async () => {
     await expect(
       protocol.options!.onServerRequest!({

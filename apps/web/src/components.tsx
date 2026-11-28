@@ -45,6 +45,35 @@ export function ErrorNotice({
     </div>
   );
 }
+export function TechnicalFailure({
+  detail,
+  retry,
+  retrying = false,
+}: {
+  detail: string;
+  retry?: () => void;
+  retrying?: boolean;
+}) {
+  return (
+    <div className="technical-failure">
+      <p role="alert">本轮工作未完成，已保存的资料可以继续使用。</p>
+      <details>
+        <summary>错误详情</summary>
+        <pre>{detail}</pre>
+      </details>
+      {retry && (
+        <button
+          type="button"
+          className="button button-quiet"
+          onClick={retry}
+          disabled={retrying}
+        >
+          {retrying && <LoaderCircle size={14} className="spin" />}继续研究
+        </button>
+      )}
+    </div>
+  );
+}
 export function Empty({
   title,
   children,
@@ -83,6 +112,7 @@ export function safeExternalUrl(value: string | undefined): string | undefined {
 type MarkdownEvidence = {
   evidence: Evidence[];
   onEvidence?: (item: Evidence) => void;
+  onArtifact?: (id: string) => void;
 };
 const MarkdownEvidenceContext = createContext<MarkdownEvidence>({
   evidence: [],
@@ -91,7 +121,31 @@ const MarkdownEvidenceContext = createContext<MarkdownEvidence>({
 // Stable component types preserve table scrolling and citation focus during live updates.
 const markdownComponents: Components = {
   a: function CitationLink({ href, children }) {
-    const { evidence, onEvidence } = useContext(MarkdownEvidenceContext);
+    const { evidence, onEvidence, onArtifact } = useContext(
+      MarkdownEvidenceContext,
+    );
+    if (
+      onArtifact &&
+      href &&
+      (href.startsWith("#artifact=") ||
+        href.startsWith("?artifact=") ||
+        href.startsWith("#/research/"))
+    ) {
+      const query = href.startsWith("#/research/")
+        ? new URL(href.slice(1), "https://workspace.invalid").search
+        : href.slice(1);
+      const artifactId = new URLSearchParams(query).get("artifact");
+      if (artifactId)
+        return (
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => onArtifact(artifactId)}
+          >
+            {children}
+          </button>
+        );
+    }
     if (href?.startsWith("#evidence:")) {
       const id = href.slice("#evidence:".length);
       const item = evidence.find(
@@ -141,14 +195,18 @@ export function Markdown({
   className = "",
   evidence = [],
   onEvidence,
+  onArtifact,
 }: {
   text: string;
   className?: string;
   evidence?: Evidence[];
   onEvidence?: (item: Evidence) => void;
+  onArtifact?: (id: string) => void;
 }) {
   return (
-    <MarkdownEvidenceContext.Provider value={{ evidence, onEvidence }}>
+    <MarkdownEvidenceContext.Provider
+      value={{ evidence, onEvidence, onArtifact }}
+    >
       <div className={`markdown ${className}`}>
         <ReactMarkdown
           remarkPlugins={[

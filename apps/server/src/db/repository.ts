@@ -138,7 +138,15 @@ export class Repository implements ResearchRepository {
   async createTask(
     input: ResearchInput,
     initial: Partial<
-      Pick<ResearchTask, "status" | "phase" | "model" | "strategyVersion">
+      Pick<
+        ResearchTask,
+        | "status"
+        | "phase"
+        | "model"
+        | "strategyVersion"
+        | "interactionMode"
+        | "parentTaskId"
+      >
     > = {},
   ) {
     const now = new Date().toISOString();

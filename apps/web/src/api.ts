@@ -1,9 +1,17 @@
 import type {
+  ArtifactSelection,
+  ConversationMessage,
+  ConversationState,
+  MessagePriority,
+  PlanContent,
   ResearchBundle,
+  ResearchDelivery,
   ResearchInput,
+  ResearchPlan,
   ResearchTask,
   RuntimeStatus,
   StrategyVersion,
+  UserQuestions,
 } from "@consensus/contracts";
 
 import {
@@ -152,6 +160,11 @@ export const api = {
   tasks: () => request<{ tasks: ResearchTask[] }>("/api/research"),
   create: (input: ResearchInput) =>
     post<{ task: ResearchTask }>("/api/research", input),
+  followUp: (id: string, input: ResearchInput) =>
+    post<{ task: ResearchTask }>(
+      `/api/research/${encodeURIComponent(id)}/follow-up`,
+      input,
+    ),
   bundle: (id: string) =>
     request<ResearchBundle>(`/api/research/${encodeURIComponent(id)}`),
   evidence: (id: string, evidenceId: string) =>
@@ -162,10 +175,60 @@ export const api = {
     request<{ messages: ChatMessage[] }>(
       `/api/research/${encodeURIComponent(id)}/messages`,
     ),
-  sendMessage: (id: string, message: string) =>
-    post<unknown>(`/api/research/${encodeURIComponent(id)}/messages`, {
-      message,
-    }),
+  conversation: (id: string) =>
+    request<ConversationState>(
+      `/api/research/${encodeURIComponent(id)}/conversation`,
+    ),
+  sendMessage: (
+    id: string,
+    input: {
+      id: string;
+      message: string;
+      priority: MessagePriority;
+      selection?: ArtifactSelection;
+    },
+  ) =>
+    post<{ message: ConversationMessage; accepted: true }>(
+      `/api/research/${encodeURIComponent(id)}/messages`,
+      input,
+    ),
+  updateMessage: (
+    id: string,
+    messageId: string,
+    input: { priority?: MessagePriority; status?: "withdrawn" },
+  ) =>
+    request<{ message: ConversationMessage }>(
+      `/api/research/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}`,
+      { method: "PATCH", body: JSON.stringify(input) },
+    ),
+  answerQuestions: (
+    id: string,
+    questionId: string,
+    input: { submissionId: string; answers: Record<string, string> },
+  ) =>
+    post<{ question: UserQuestions; accepted: true }>(
+      `/api/research/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}/answers`,
+      input,
+    ),
+  savePlan: (
+    id: string,
+    planId: string,
+    version: number,
+    content: PlanContent,
+  ) =>
+    request<{ plan: ResearchPlan }>(
+      `/api/research/${encodeURIComponent(id)}/plans/${encodeURIComponent(planId)}`,
+      { method: "PUT", body: JSON.stringify({ version, content }) },
+    ),
+  approvePlan: (id: string, planId: string, version: number) =>
+    post<{ plan: ResearchPlan; accepted: true }>(
+      `/api/research/${encodeURIComponent(id)}/plans/${encodeURIComponent(planId)}/approve`,
+      { version },
+    ),
+  delivery: (id: string, deliveryId: string) =>
+    request<ResearchDelivery>(
+      `/api/research/${encodeURIComponent(id)}/deliveries/${encodeURIComponent(deliveryId)}`,
+    ),
   cancel: (id: string) =>
     post<unknown>(`/api/research/${encodeURIComponent(id)}/cancel`),
   resume: (id: string) =>

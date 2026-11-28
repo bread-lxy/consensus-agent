@@ -1,58 +1,65 @@
 import type { Evidence } from "@consensus/contracts";
-import * as Tabs from "@radix-ui/react-tabs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Download,
+  FileText,
   LoaderCircle,
   Play,
   RefreshCw,
   Square,
 } from "lucide-react";
-import { useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useCallback, useState } from "react";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { toast } from "sonner";
 import { api, downloadExport, type ExportFormat } from "./api";
 import {
-  Empty,
   ErrorNotice,
   EvidenceReader,
   Loading,
-  Markdown,
+  Modal,
   StatusTag,
+  TechnicalFailure,
 } from "./components";
 import {
   busyStatuses,
   formatDate,
   messageOf,
-  phaseLabel,
   resumableStatuses,
 } from "./model";
-import { ResearchProcess } from "./ResearchProcess";
 import {
-  ConsensusView,
-  EvidenceView,
-  HypothesesView,
-  RevisionsView,
-} from "./ResearchViews";
+  type ArtifactTarget,
+  ResearchArtifacts,
+  type SelectionRequest,
+} from "./ResearchArtifacts";
+import { ResearchProcess } from "./ResearchProcess";
 import { useResearchEvents } from "./useResearchEvents";
 
-const views = [
-  "process",
-  "evidence",
+const views = new Set([
+  "overview",
+  "report",
   "consensus",
   "hypotheses",
-  "report",
+  "evidence",
   "revisions",
-] as const;
+]);
 
 export function ResearchDetail() {
   const { id = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const client = useQueryClient();
+  const navigate = useNavigate();
   const [evidence, setEvidence] = useState<Evidence | null>(null);
   const [format, setFormat] = useState<ExportFormat>("markdown");
   const [downloading, setDownloading] = useState(false);
+  const [selection, setSelection] = useState<SelectionRequest | null>(null);
+  const [followUp, setFollowUp] = useState<string | null>(null);
+  const clearSelection = useCallback(() => setSelection(null), []);
   const task = useQuery({
     queryKey: ["research", id],
     queryFn: () => api.bundle(id),
@@ -65,16 +72,54 @@ export function ResearchDetail() {
         : false;
     },
   });
+  const conversation = useQuery({
+    queryKey: ["conversation", id],
+    queryFn: () => api.conversation(id),
+    enabled: Boolean(id),
+    refetchInterval:
+      task.data &&
+      (busyStatuses.has(task.data.task.status) ||
+        task.data.task.status.startsWith("waiting"))
+        ? 8_000
+        : false,
+  });
   const stream = useResearchEvents(id);
   const action = useMutation({
     mutationFn: (kind: "cancel" | "resume") =>
       kind === "cancel" ? api.cancel(id) : api.resume(id),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["research", id] });
+      void client.invalidateQueries({ queryKey: ["conversation", id] });
       void client.invalidateQueries({ queryKey: ["tasks"] });
     },
     onError: (error) => toast.error(messageOf(error)),
   });
+  const createRelated = useMutation({
+    mutationFn: () =>
+      api.followUp(id, {
+        question: followUp?.trim() ?? "",
+        language: task.data?.task.language ?? "zh",
+      }),
+    onSuccess: ({ task: created }) => {
+      setFollowUp(null);
+      void client.invalidateQueries({ queryKey: ["tasks"] });
+      navigate(`/research/${created.id}`);
+    },
+  });
+  const openArtifact = (target: ArtifactTarget) =>
+    setParams(
+      target.startsWith("delivery:")
+        ? { artifact: target.slice(9) }
+        : { view: target },
+      { replace: true },
+    );
+  const closeArtifact = () => setParams({}, { replace: true });
+  const selected = params.get("view");
+  const target: ArtifactTarget | null = params.get("artifact")
+    ? `delivery:${params.get("artifact")}`
+    : selected && views.has(selected)
+      ? (selected as ArtifactTarget)
+      : null;
   if (task.isPending)
     return (
       <div className="page">
@@ -96,10 +141,6 @@ export function ResearchDetail() {
     );
   const bundle = task.data;
   const research = bundle.task;
-  const selected = params.get("view") ?? "process";
-  const view = views.includes(selected as (typeof views)[number])
-    ? selected
-    : "process";
   const exportFile = async () => {
     setDownloading(true);
     try {
@@ -111,164 +152,213 @@ export function ResearchDetail() {
       setDownloading(false);
     }
   };
+  const waitingForUser =
+    conversation.data?.pendingQuestionId ||
+    conversation.data?.stage === "awaiting_plan";
   return (
-    <div className="research-detail">
+    <div className="research-detail collaboration-detail">
       <header className="detail-header">
-        <Link className="back-link" to="/research">
-          <ArrowLeft size={15} />
-          研究任务
-        </Link>
+        <div className="detail-navigation">
+          <Link className="back-link" to="/research">
+            <ArrowLeft size={15} />
+            研究任务
+          </Link>
+          {research.parentTaskId && (
+            <Link
+              className="back-link"
+              to={`/research/${research.parentTaskId}`}
+            >
+              查看原研究
+            </Link>
+          )}
+        </div>
         <div className="detail-title-row">
           <h1>{research.title}</h1>
           <StatusTag status={research.status} />
         </div>
-        <details className="research-question">
-          <summary>研究问题与范围</summary>
-          <p>{research.question}</p>
-        </details>
-        <div className="detail-meta">
-          <span>信息截止 {formatDate(research.asOf, true)}</span>
-          <span>版本 {research.revision}</span>
-          <span>{phaseLabel(research.phase)}</span>
-          <span>策略 {research.strategyVersion}</span>
-        </div>
         <div className="detail-actions">
-          <div>
-            {(busyStatuses.has(research.status) ||
-              research.status.startsWith("waiting")) && (
+          <details className="research-question">
+            <summary>研究范围与任务操作</summary>
+            <p>{research.question}</p>
+            <span>信息截止 {formatDate(research.asOf, true)}</span>
+            <div className="task-menu-actions">
+              {(busyStatuses.has(research.status) ||
+                research.status.startsWith("waiting")) && (
+                <button
+                  type="button"
+                  className="button button-quiet"
+                  disabled={action.isPending}
+                  onClick={() => action.mutate("cancel")}
+                >
+                  <Square size={14} />
+                  停止研究
+                </button>
+              )}
+              {resumableStatuses.has(research.status) && !waitingForUser && (
+                <button
+                  type="button"
+                  className="button button-primary"
+                  disabled={action.isPending}
+                  onClick={() => action.mutate("resume")}
+                >
+                  <Play size={15} />
+                  继续研究
+                </button>
+              )}
               <button
                 type="button"
                 className="button button-quiet"
-                disabled={action.isPending}
-                onClick={() => action.mutate("cancel")}
+                onClick={() => setFollowUp("")}
               >
-                <Square size={14} />
-                停止研究
+                创建关联研究
               </button>
-            )}
-            {resumableStatuses.has(research.status) && (
-              <button
-                type="button"
-                className="button button-primary"
-                disabled={action.isPending}
-                onClick={() => action.mutate("resume")}
-              >
-                {action.isPending ? (
-                  <LoaderCircle size={15} className="spin" />
-                ) : (
-                  <Play size={15} />
-                )}
-                继续研究
-              </button>
-            )}
+            </div>
+          </details>
+          <div>
             <button
               type="button"
               className="icon-button"
               title="刷新研究"
               aria-label="刷新研究"
-              onClick={() => void task.refetch()}
+              onClick={() => {
+                void task.refetch();
+                void conversation.refetch();
+              }}
             >
               <RefreshCw size={16} className={task.isFetching ? "spin" : ""} />
             </button>
-          </div>
-          <div className="export-control">
-            <label className="sr-only" htmlFor="export-format">
-              导出格式
-            </label>
-            <select
-              id="export-format"
-              value={format}
-              onChange={(event) =>
-                setFormat(event.target.value as ExportFormat)
-              }
-            >
-              <option value="markdown">Markdown</option>
-              <option value="json">完整 JSON</option>
-              <option value="csv">CSV</option>
-              <option value="pdf">PDF</option>
-            </select>
             <button
               type="button"
-              className="button button-quiet"
-              disabled={downloading}
-              onClick={() => void exportFile()}
+              className="button button-primary"
+              onClick={() => openArtifact("overview")}
             >
-              {downloading ? (
-                <LoaderCircle size={15} className="spin" />
-              ) : (
-                <Download size={15} />
-              )}
-              导出
+              <FileText size={15} />
+              查看成果
             </button>
+            <details className="export-menu">
+              <summary>
+                <Download size={15} />
+                <span>导出</span>
+              </summary>
+              <div className="export-control">
+                <label className="sr-only" htmlFor="export-format">
+                  导出格式
+                </label>
+                <select
+                  id="export-format"
+                  value={format}
+                  onChange={(event) =>
+                    setFormat(event.target.value as ExportFormat)
+                  }
+                >
+                  <option value="markdown">Markdown</option>
+                  <option value="json">完整 JSON</option>
+                  <option value="csv">CSV</option>
+                  <option value="pdf">PDF</option>
+                </select>
+                <button
+                  type="button"
+                  className="button button-quiet"
+                  disabled={downloading}
+                  onClick={() => void exportFile()}
+                >
+                  {downloading && <LoaderCircle size={15} className="spin" />}
+                  下载
+                </button>
+              </div>
+            </details>
           </div>
         </div>
-        {research.error && <ErrorNotice message={research.error} />}
-      </header>
-      <Tabs.Root
-        value={view}
-        onValueChange={(value) => setParams({ view: value }, { replace: true })}
-        className="research-tabs"
-      >
-        <Tabs.List className="tab-list" aria-label="研究内容">
-          <Tabs.Trigger value="process">研究过程</Tabs.Trigger>
-          <Tabs.Trigger value="evidence">
-            证据<span>{bundle.evidence.length}</span>
-          </Tabs.Trigger>
-          <Tabs.Trigger value="consensus">
-            共识<span>{bundle.consensus.length}</span>
-          </Tabs.Trigger>
-          <Tabs.Trigger value="hypotheses">
-            洞察<span>{bundle.hypotheses.length}</span>
-          </Tabs.Trigger>
-          <Tabs.Trigger value="report">研究报告</Tabs.Trigger>
-          <Tabs.Trigger value="revisions">
-            修订记录<span>{bundle.assessments.length}</span>
-          </Tabs.Trigger>
-        </Tabs.List>
-        <Tabs.Content value="process">
-          <ResearchProcess
-            key={id}
-            task={research}
-            evidence={bundle.evidence}
-            openEvidence={setEvidence}
-            stream={stream}
+        {research.error && (
+          <TechnicalFailure
+            detail={research.error}
+            retry={
+              resumableStatuses.has(research.status) && !waitingForUser
+                ? () => action.mutate("resume")
+                : undefined
+            }
+            retrying={action.isPending}
           />
-        </Tabs.Content>
-        <Tabs.Content value="evidence">
-          <EvidenceView bundle={bundle} openEvidence={setEvidence} />
-        </Tabs.Content>
-        <Tabs.Content value="consensus">
-          <ConsensusView bundle={bundle} openEvidence={setEvidence} />
-        </Tabs.Content>
-        <Tabs.Content value="hypotheses">
-          <HypothesesView bundle={bundle} openEvidence={setEvidence} />
-        </Tabs.Content>
-        <Tabs.Content value="report">
-          {research.reportMarkdown ? (
-            <article className="report-page">
-              <header className="report-meta">
-                <span>研究报告 · 版本 {research.revision}</span>
-                <time dateTime={research.updatedAt}>
-                  更新于 {formatDate(research.updatedAt, true)}
-                </time>
-              </header>
-              <Markdown
-                text={research.reportMarkdown}
-                evidence={bundle.evidence}
-                onEvidence={setEvidence}
-              />
-            </article>
-          ) : (
-            <Empty title="报告尚未生成">
-              研究结果形成后，报告将显示在这里，也可通过上方按钮导出。
-            </Empty>
-          )}
-        </Tabs.Content>
-        <Tabs.Content value="revisions">
-          <RevisionsView bundle={bundle} openEvidence={setEvidence} />
-        </Tabs.Content>
-      </Tabs.Root>
+        )}
+      </header>
+      <div
+        className={`collaboration-workspace ${target ? "with-artifact" : ""}`}
+      >
+        <ResearchProcess
+          key={id}
+          task={research}
+          evidence={bundle.evidence}
+          openEvidence={setEvidence}
+          stream={stream}
+          conversation={conversation.data}
+          pending={conversation.isPending}
+          error={conversation.error}
+          retry={() => void conversation.refetch()}
+          openArtifact={openArtifact}
+          selectionRequest={selection}
+          clearSelection={clearSelection}
+          startFollowUp={(question = "") => setFollowUp(question)}
+        />
+        {target && (
+          <ResearchArtifacts
+            key={`${id}:${target}`}
+            target={target}
+            bundle={bundle}
+            conversation={conversation.data}
+            open={openArtifact}
+            close={closeArtifact}
+            openEvidence={setEvidence}
+            onSelection={(request) => {
+              setSelection(request);
+              if (window.innerWidth < 1050) closeArtifact();
+            }}
+          />
+        )}
+      </div>
       <EvidenceReader evidence={evidence} close={() => setEvidence(null)} />
+      {followUp !== null && (
+        <Modal
+          open
+          onOpenChange={(open) => {
+            if (!open) setFollowUp(null);
+          }}
+          title="创建关联研究"
+          description="研究范围发生变化时，新建关联任务，并保留当前研究的共识和历史结论。"
+        >
+          <form
+            className="form-stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              createRelated.mutate();
+            }}
+          >
+            <label className="field">
+              新的研究问题
+              <textarea
+                value={followUp}
+                onChange={(event) => setFollowUp(event.target.value)}
+                rows={5}
+                required
+                minLength={5}
+                maxLength={12000}
+              />
+            </label>
+            {createRelated.isError && (
+              <ErrorNotice message={messageOf(createRelated.error)} />
+            )}
+            <button
+              className="button button-primary"
+              type="submit"
+              disabled={createRelated.isPending}
+            >
+              {createRelated.isPending && (
+                <LoaderCircle size={15} className="spin" />
+              )}
+              创建研究并讨论计划
+            </button>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 }
