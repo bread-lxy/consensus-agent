@@ -1,9 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Component, type ReactNode, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { BrowserRouter, HashRouter } from "react-router-dom";
 import { Toaster } from "sonner";
 import { App } from "./App";
+import { isPagesDeployment } from "./connection";
 import { createWorkspaceQueryClient } from "./queryClient";
 import "./styles.css";
 
@@ -33,15 +34,16 @@ class ErrorBoundary extends Component<
     return this.props.children;
   }
 }
+const Router = isPagesDeployment() ? HashRouter : BrowserRouter;
 const root = document.getElementById("root");
 if (!root) throw new Error("缺少应用挂载节点。");
 createRoot(root).render(
   <StrictMode>
     <ErrorBoundary>
       <QueryClientProvider client={createWorkspaceQueryClient()}>
-        <BrowserRouter>
+        <Router>
           <App />
-        </BrowserRouter>
+        </Router>
         <Toaster
           position="bottom-right"
           toastOptions={{ className: "workspace-toast" }}

@@ -11,7 +11,8 @@
     "typecheck": "pnpm -r typecheck",
     "start": "pnpm --filter @consensus/server start",
     "lint": "biome check .",
-    "ops": "node scripts/ops.mjs"
+    "ops": "node scripts/ops.mjs",
+    "build:pages": "pnpm --filter @consensus/web build:pages"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.0",

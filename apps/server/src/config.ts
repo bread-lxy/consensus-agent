@@ -6,6 +6,14 @@ dotenv({
   path: process.env.CONSENSUS_ENV_FILE ?? "D:/AgentData/consensus-agent/.env",
   quiet: true,
 });
+const webOrigin = z
+  .string()
+  .url()
+  .refine((value) => {
+    if (!URL.canParse(value)) return false;
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && url.origin === value;
+  }, "Expected an exact HTTP(S) origin without credentials, path or query");
 const Env = z.object({
   DATABASE_URL: z.string().min(1),
   DATA_DIR: z.string().default("D:/AgentData/consensus-agent"),
@@ -16,7 +24,17 @@ const Env = z.object({
     ),
   HOST: z.string().default("127.0.0.1"),
   PORT: z.coerce.number().default(4311),
-  WEB_ORIGIN: z.string().default("http://127.0.0.1:4310"),
+  WEB_ORIGIN: webOrigin.default("http://127.0.0.1:4310"),
+  WEB_ORIGINS: z
+    .string()
+    .default("")
+    .transform((value) =>
+      value
+        .split(",")
+        .map((origin) => origin.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(webOrigin)),
   COOKIE_SECURE: z
     .enum(["true", "false"])
     .default("false")

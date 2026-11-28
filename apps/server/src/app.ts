@@ -14,6 +14,7 @@ import { exportMarkdown } from "./report-markdown.js";
 export interface ApplicationServices {
   repo: Repository;
   origin: string;
+  additionalOrigins?: readonly string[];
   webRoot?: string;
   secureCookies?: boolean;
   runtimeStatus(): Promise<unknown>;
@@ -41,9 +42,25 @@ export async function createApp(services: ApplicationServices) {
     },
     bodyLimit: 1024 * 1024,
   });
+  const allowedOrigins = new Set([
+    services.origin,
+    "http://localhost:4310",
+    "http://127.0.0.1:4311",
+    ...(services.additionalOrigins ?? []),
+  ]);
+  // Reject untrusted browser requests before CORS handles preflight responses.
+  app.addHook("onRequest", async (request, reply) => {
+    if (
+      request.url.startsWith("/api/") &&
+      request.headers.origin &&
+      !allowedOrigins.has(request.headers.origin)
+    ) {
+      return reply.code(403).send({ error: "请求来源不受信任" });
+    }
+  });
   await app.register(cookie);
   await app.register(cors, {
-    origin: [services.origin, "http://localhost:4310", "http://127.0.0.1:4311"],
+    origin: [...allowedOrigins],
     credentials: true,
   });
   await app.register(rateLimit, { max: 200, timeWindow: "1 minute" });
@@ -68,19 +85,6 @@ export async function createApp(services: ApplicationServices) {
   app.addHook("onRequest", async (request, reply) => {
     const pathname = request.url.split("?")[0] ?? "";
     if (!pathname.startsWith("/api/")) return;
-    if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) {
-      const origin = request.headers.origin;
-      if (
-        origin &&
-        !new Set([
-          services.origin,
-          "http://localhost:4310",
-          "http://127.0.0.1:4311",
-        ]).has(origin)
-      ) {
-        return reply.code(403).send({ error: "请求来源不受信任" });
-      }
-    }
     if (
       [
         "/api/health",
@@ -99,28 +103,35 @@ export async function createApp(services: ApplicationServices) {
     authenticated: await auth.valid(request),
     setupRequired: !(await auth.configured()),
   }));
-  const passwordSchema = z.object({ password: z.string().min(12).max(128) });
+  const passwordSchema = z.object({
+    password: z.string().min(12).max(128),
+    transport: z.literal("bearer").optional(),
+  });
   app.post(
     "/api/auth/setup",
     { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } },
     async (request, reply) => {
-      const { password } = passwordSchema.parse(request.body);
+      const { password, transport } = passwordSchema.parse(request.body);
       if (await auth.configured())
         return reply.code(409).send({ error: "已完成账号设置" });
       await auth.setup(password);
-      await auth.issue(reply);
-      return { authenticated: true };
+      const token = await auth.issue(reply, transport !== "bearer");
+      return transport === "bearer"
+        ? { authenticated: true, token }
+        : { authenticated: true };
     },
   );
   app.post(
     "/api/auth/login",
     { config: { rateLimit: { max: 8, timeWindow: "1 minute" } } },
     async (request, reply) => {
-      const { password } = passwordSchema.parse(request.body);
+      const { password, transport } = passwordSchema.parse(request.body);
       if (!(await auth.verify(password)))
         return reply.code(401).send({ error: "密码不正确" });
-      await auth.issue(reply);
-      return { authenticated: true };
+      const token = await auth.issue(reply, transport !== "bearer");
+      return transport === "bearer"
+        ? { authenticated: true, token }
+        : { authenticated: true };
     },
   );
   app.post("/api/auth/logout", async (request, reply) => {
@@ -209,14 +220,15 @@ export async function createApp(services: ApplicationServices) {
       .parse(request.query);
     let cursor = after ?? Number(request.headers["last-event-id"] ?? 0);
     if (!Number.isSafeInteger(cursor) || cursor < 0) cursor = 0;
+    for (const [name, value] of Object.entries(reply.getHeaders())) {
+      if (value !== undefined) reply.raw.setHeader(name, value);
+    }
     reply.hijack();
     reply.raw.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
-      "Access-Control-Allow-Origin": services.origin,
-      "Access-Control-Allow-Credentials": "true",
     });
     let closed = false,
       replaying = true;

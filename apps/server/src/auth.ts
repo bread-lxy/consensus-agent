@@ -40,19 +40,21 @@ export class Auth {
       actual.length === expected.length && timingSafeEqual(actual, expected)
     );
   }
-  async issue(reply: FastifyReply) {
+  async issue(reply: FastifyReply, setCookie = true) {
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + 7 * 86400000);
     await this.repo.db
       .insert(sessions)
       .values({ hash: hash(token), expiresAt });
-    reply.setCookie("consensus_session", token, {
-      path: "/",
-      httpOnly: true,
-      sameSite: "strict",
-      secure: this.secureCookies,
-      expires: expiresAt,
-    });
+    reply.header("Cache-Control", "no-store");
+    if (setCookie)
+      reply.setCookie("consensus_session", token, {
+        path: "/",
+        httpOnly: true,
+        sameSite: "strict",
+        secure: this.secureCookies,
+        expires: expiresAt,
+      });
     return token;
   }
   async valid(request: FastifyRequest) {

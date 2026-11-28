@@ -6,6 +6,14 @@ import type {
   StrategyVersion,
 } from "@consensus/contracts";
 
+import {
+  clearToken,
+  isPagesDeployment,
+  requestOptions,
+  requestTarget,
+  saveToken,
+} from "./connection";
+
 export interface Session {
   authenticated: boolean;
   setupRequired: boolean;
@@ -87,19 +95,26 @@ async function responseError(response: Response): Promise<ApiError> {
   return new ApiError(message, response.status);
 }
 
+export async function apiFetch(
+  path: string,
+  options: RequestInit = {},
+): Promise<Response> {
+  const response = await fetch(requestTarget(path), requestOptions(options));
+  if (!response.ok) {
+    if (response.status === 401) clearToken();
+    throw await responseError(response);
+  }
+  return response;
+}
+
 export async function request<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(path, {
-    ...options,
-    credentials: "same-origin",
-    headers: {
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...options.headers,
-    },
-  });
-  if (!response.ok) throw await responseError(response);
+  const headers = new Headers(options.headers);
+  if (options.body && !headers.has("Content-Type"))
+    headers.set("Content-Type", "application/json");
+  const response = await apiFetch(path, { ...options, headers });
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
@@ -110,11 +125,28 @@ const post = <T>(path: string, data?: unknown) =>
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   });
 
+async function authenticate(
+  action: "setup" | "login",
+  password: string,
+): Promise<void> {
+  const data = await post<{ authenticated: boolean; token?: string }>(
+    `/api/auth/${action}`,
+    { password, ...(isPagesDeployment() ? { transport: "bearer" } : {}) },
+  );
+  if (isPagesDeployment()) {
+    if (!data.token) throw new Error("研究服务需要更新后才能从此网页登录。");
+    saveToken(data.token);
+  }
+}
+
 export const api = {
   session: () => request<Session>("/api/session"),
-  setup: (password: string) => post<unknown>("/api/auth/setup", { password }),
-  login: (password: string) => post<unknown>("/api/auth/login", { password }),
-  logout: () => post<unknown>("/api/auth/logout"),
+  setup: (password: string) => authenticate("setup", password),
+  login: (password: string) => authenticate("login", password),
+  logout: async () => {
+    await post<unknown>("/api/auth/logout");
+    clearToken();
+  },
   runtime: () => request<RuntimeStatus>("/api/runtime"),
   runtimeLogin: () => post<Record<string, unknown>>("/api/runtime/login"),
   tasks: () => request<{ tasks: ResearchTask[] }>("/api/research"),
@@ -164,11 +196,9 @@ export async function downloadExport(
   format: ExportFormat,
   title: string,
 ): Promise<void> {
-  const response = await fetch(
+  const response = await apiFetch(
     `/api/research/${encodeURIComponent(id)}/export?format=${format}`,
-    { credentials: "same-origin" },
   );
-  if (!response.ok) throw await responseError(response);
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");

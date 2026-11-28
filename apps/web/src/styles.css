@@ -2535,3 +2535,71 @@ select {
 .legacy-consensus-positions {
   margin-top: 28px;
 }
+
+.connection-help {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-top: 22px;
+}
+.connection-note {
+  margin: 0;
+  line-height: 1.7;
+}
+.usage-guide {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 40px 28px 80px;
+}
+.usage-guide > .text-button {
+  margin-bottom: 40px;
+}
+.usage-guide h1 {
+  font-size: clamp(28px, 5vw, 40px);
+  letter-spacing: -0.03em;
+  margin-bottom: 36px;
+}
+.usage-guide section {
+  margin: 32px 0;
+}
+.usage-guide h2 {
+  font-size: 20px;
+  margin-bottom: 16px;
+}
+.usage-guide p,
+.usage-guide td,
+.usage-guide th {
+  font-size: 14px;
+}
+.usage-guide code {
+  overflow-wrap: anywhere;
+}
+.usage-guide blockquote {
+  margin: 20px 0;
+  padding: 10px 20px;
+  border-left: 2px solid var(--accent);
+  background: var(--surface);
+  font-size: 14px;
+  line-height: 1.9;
+}
+.usage-guide table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 560px;
+  text-align: left;
+}
+.usage-guide td,
+.usage-guide th {
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  line-height: 1.7;
+}
+@media (max-width: 600px) {
+  .usage-guide {
+    padding: 24px 20px 60px;
+  }
+  .usage-guide > .text-button {
+    margin-bottom: 28px;
+  }
+}

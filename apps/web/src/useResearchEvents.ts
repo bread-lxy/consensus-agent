@@ -1,6 +1,8 @@
 import { ResearchEvent } from "@consensus/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import type { Session } from "./api";
+import { streamResearchEvents } from "./events";
 import { emptyStream, reduceStream } from "./model";
 
 export function useResearchEvents(id: string) {
@@ -12,10 +14,7 @@ export function useResearchEvents(id: string) {
   useEffect(() => {
     setStream(emptyStream());
     setConnection("connecting");
-    const source = new EventSource(
-      `/api/research/${encodeURIComponent(id)}/events`,
-      { withCredentials: true },
-    );
+    const controller = new AbortController();
     let refresh: ReturnType<typeof setTimeout> | undefined;
     const invalidate = () => {
       if (refresh) return;
@@ -25,40 +24,43 @@ export function useResearchEvents(id: string) {
         void queryClient.invalidateQueries({ queryKey: ["tasks"] });
       }, 500);
     };
-    const receive = (message: MessageEvent<string>) => {
-      try {
-        const parsed = ResearchEvent.safeParse(JSON.parse(message.data));
-        if (!parsed.success || parsed.data.taskId !== id) return;
-        setStream((current) => reduceStream(current, parsed.data));
-        invalidate();
-        if (
-          parsed.data.type === "message.user" ||
-          parsed.data.type === "message.assistant"
-        ) {
-          void queryClient.invalidateQueries({ queryKey: ["messages", id] });
-        }
-      } catch {
-        /* Ignore invalid/heartbeat frames; persisted state remains authoritative. */
-      }
-    };
-    source.onopen = () => setConnection("connected");
-    source.onerror = () => setConnection("reconnecting");
-    source.onmessage = receive;
-    const named = [
-      "research",
-      "message.user",
-      "message.assistant",
-      "agent.delta",
-      "phase",
-      "tool",
-      "assessment",
-      "status",
-      "report.updated",
-    ];
-    for (const name of named)
-      source.addEventListener(name, receive as EventListener);
+    void streamResearchEvents(
+      id,
+      {
+        open: () => setConnection("connected"),
+        reconnect: () => setConnection("reconnecting"),
+        unauthorized: () => {
+          queryClient.setQueryData<Session>(["session"], {
+            authenticated: false,
+            setupRequired: false,
+          });
+          queryClient.removeQueries({
+            predicate: (query) => query.queryKey[0] !== "session",
+          });
+        },
+        message: (data) => {
+          try {
+            const parsed = ResearchEvent.safeParse(JSON.parse(data));
+            if (!parsed.success || parsed.data.taskId !== id) return;
+            setStream((current) => reduceStream(current, parsed.data));
+            invalidate();
+            if (
+              parsed.data.type === "message.user" ||
+              parsed.data.type === "message.assistant"
+            ) {
+              void queryClient.invalidateQueries({
+                queryKey: ["messages", id],
+              });
+            }
+          } catch {
+            /* Invalid frames cannot alter the persisted research state. */
+          }
+        },
+      },
+      controller.signal,
+    );
     return () => {
-      source.close();
+      controller.abort();
       if (refresh) clearTimeout(refresh);
     };
   }, [id, queryClient]);

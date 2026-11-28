@@ -4,6 +4,7 @@ import { mkdir, rename, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
+import { manageService } from "./service.mjs";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -63,7 +64,17 @@ function run(args, { input, output } = {}) {
     });
   });
 }
-if (command === "backup") {
+if (
+  [
+    "start",
+    "status",
+    "install-startup",
+    "uninstall-startup",
+    "supervise",
+  ].includes(command)
+) {
+  await manageService(command, { dataDir, envPath });
+} else if (command === "backup") {
   const directory = join(dataDir, "backups");
   await mkdir(directory, { recursive: true });
   const file = join(
@@ -141,5 +152,5 @@ if (command === "backup") {
   console.log(JSON.stringify({ api: await response.json(), dataDir }));
 } else
   throw new Error(
-    "Commands: doctor | backup | restore --file PATH --database NEW_DATABASE",
+    "Commands: start | status | install-startup | uninstall-startup | doctor | backup | restore --file PATH --database NEW_DATABASE",
   );

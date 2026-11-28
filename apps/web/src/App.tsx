@@ -3,22 +3,57 @@ import {
   ArrowUpRight,
   BookOpen,
   CheckCircle2,
+  CircleHelp,
   GitBranch,
   LoaderCircle,
   LogOut,
   Plug,
+  Settings,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, Navigate, NavLink, Route, Routes } from "react-router-dom";
+import {
+  Link,
+  Navigate,
+  NavLink,
+  Route,
+  Routes,
+  useLocation,
+} from "react-router-dom";
 import { AuthPage } from "./AuthPage";
 import { api, type Session } from "./api";
+import { ConnectionPage } from "./ConnectionPage";
 import { ErrorNotice, Loading, Modal, safeExternalUrl } from "./components";
+import { getEndpoint, isPagesDeployment } from "./connection";
 import { messageOf } from "./model";
 import { ResearchDetail } from "./ResearchDetail";
 import { ResearchList } from "./ResearchList";
 import { Strategies } from "./Strategies";
+import { UsageGuide } from "./UsageGuide";
 
 export function App() {
+  const location = useLocation();
+  const [endpoint, setEndpoint] = useState(getEndpoint);
+  const [editing, setEditing] = useState(false);
+  if (location.pathname === "/guide") return <UsageGuide />;
+  if (isPagesDeployment() && (!endpoint || editing))
+    return (
+      <ConnectionPage
+        connected={Boolean(endpoint)}
+        onBack={() => setEditing(false)}
+        onConnected={() => {
+          setEndpoint(getEndpoint());
+          setEditing(false);
+        }}
+      />
+    );
+  return (
+    <ConnectedApp
+      onConnection={isPagesDeployment() ? () => setEditing(true) : undefined}
+    />
+  );
+}
+
+function ConnectedApp({ onConnection }: { onConnection?: () => void }) {
   const session = useQuery({
     queryKey: ["session"],
     queryFn: api.session,
@@ -40,16 +75,28 @@ export function App() {
           message={messageOf(session.error)}
           retry={() => void session.refetch()}
         />
+        {onConnection && (
+          <button
+            type="button"
+            className="button button-quiet"
+            onClick={onConnection}
+          >
+            修改服务地址
+          </button>
+        )}
+        <Link to="/guide" className="text-button">
+          使用与功能测试指南
+        </Link>
       </div>
     );
   return session.data.authenticated ? (
-    <Workspace />
+    <Workspace onConnection={onConnection} />
   ) : (
-    <AuthPage session={session.data} />
+    <AuthPage session={session.data} onConnection={onConnection} />
   );
 }
 
-function Workspace() {
+function Workspace({ onConnection }: { onConnection?: () => void }) {
   const client = useQueryClient();
   const runtime = useQuery({
     queryKey: ["runtime"],
@@ -113,8 +160,22 @@ function Workspace() {
             <GitBranch size={17} />
             策略版本
           </NavLink>
+          <NavLink to="/guide">
+            <CircleHelp size={17} />
+            使用与测试
+          </NavLink>
         </nav>
         <div className="sidebar-footer">
+          {onConnection && (
+            <button
+              type="button"
+              className="sidebar-action"
+              onClick={onConnection}
+            >
+              <Settings size={15} />
+              服务地址
+            </button>
+          )}
           <div className="runtime-summary">
             <span
               className={`runtime-dot ${!runtime.isError && runtime.data?.ready ? "is-ready" : ""}`}

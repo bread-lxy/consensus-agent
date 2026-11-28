@@ -27,8 +27,10 @@ const adminUrl = new URL(config.DATABASE_URL);
 adminUrl.pathname = "/postgres";
 const testSecret = "integration-test-mcp-secret-not-a-real-credential";
 const origin = "http://127.0.0.1:4310";
+const pagesOrigin = "https://bread-lxy.github.io";
 let repo: Repository, app: FastifyInstance, address: string;
 const enqueued: string[] = [];
+let setupClient = 1;
 async function emptyTestDatabase() {
   const result = await repo.pool.query("SELECT current_database() AS name");
   if (result.rows[0]?.name !== databaseName)
@@ -45,10 +47,13 @@ async function ownerCookie() {
   const response = await app.inject({
     method: "POST",
     url: "/api/auth/setup",
+    // The rate limiter outlives database resets; each test represents a new client.
+    remoteAddress: `127.0.0.${++setupClient}`,
     headers: { origin },
     payload: { password: "integration-password-only" },
   });
   expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({ authenticated: true });
   const header = response.headers["set-cookie"];
   if (typeof header !== "string")
     throw new Error("Expected one owner session cookie");
@@ -78,6 +83,7 @@ beforeAll(async () => {
   app = await createApp({
     repo,
     origin,
+    additionalOrigins: [pagesOrigin],
     runtimeStatus: async () => ({
       ready: true,
       authenticated: true,
@@ -380,6 +386,173 @@ describe("owner authentication and HTTP boundaries", () => {
     }
   });
 });
+describe("GitHub Pages cross-origin access", () => {
+  it("allows exact trusted preflights and rejects foreign origins before authentication", async () => {
+    const trusted = await app.inject({
+      method: "OPTIONS",
+      url: "/api/research",
+      headers: {
+        origin: pagesOrigin,
+        "access-control-request-method": "POST",
+        "access-control-request-headers":
+          "authorization,content-type,last-event-id",
+      },
+    });
+    expect(trusted.statusCode).toBe(204);
+    expect(trusted.headers["access-control-allow-origin"]).toBe(pagesOrigin);
+    expect(trusted.headers["access-control-allow-headers"]).toContain(
+      "authorization",
+    );
+    expect(trusted.headers["access-control-allow-headers"]).toContain(
+      "last-event-id",
+    );
+    for (const untrusted of [
+      "https://untrusted.example",
+      `${pagesOrigin}.evil.example`,
+      "null",
+    ]) {
+      for (const method of ["GET", "POST", "OPTIONS"] as const) {
+        const denied = await app.inject({
+          method,
+          url: "/api/session",
+          headers: { origin: untrusted },
+        });
+        expect(denied.statusCode).toBe(403);
+        expect(denied.headers["access-control-allow-origin"]).toBeUndefined();
+      }
+    }
+  });
+  it("uses bearer setup without cookies for protected research, export and logout", async () => {
+    const setup = await app.inject({
+      method: "POST",
+      url: "/api/auth/setup",
+      headers: { origin: pagesOrigin },
+      payload: { password: "integration-pages-password", transport: "bearer" },
+    });
+    expect(setup.statusCode).toBe(200);
+    expect(setup.headers["set-cookie"]).toBeUndefined();
+    expect(setup.headers["cache-control"]).toBe("no-store");
+    const token: unknown = setup.json().token;
+    expect(typeof token).toBe("string");
+    const headers = { origin: pagesOrigin, authorization: `Bearer ${token}` };
+    const session = await app.inject({
+      method: "GET",
+      url: "/api/session",
+      headers,
+    });
+    expect(session.json()).toEqual({
+      authenticated: true,
+      setupRequired: false,
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/research",
+      headers,
+      payload: { question: "从 GitHub Pages 提交的真实 HTTP 研究请求" },
+    });
+    expect(created.statusCode).toBe(201);
+    const taskId: string = created.json().task.id;
+    expect(enqueued).toEqual([taskId]);
+    const exported = await app.inject({
+      method: "GET",
+      url: `/api/research/${taskId}/export?format=json`,
+      headers,
+    });
+    expect(exported.statusCode).toBe(200);
+    expect(exported.headers["access-control-allow-origin"]).toBe(pagesOrigin);
+    expect(exported.json().task.id).toBe(taskId);
+    expect(
+      (await app.inject({ method: "POST", url: "/api/auth/logout", headers }))
+        .statusCode,
+    ).toBe(200);
+    expect(
+      (await app.inject({ method: "GET", url: "/api/research", headers }))
+        .statusCode,
+    ).toBe(401);
+  });
+  it("authenticates an existing owner without setting a third-party cookie", async () => {
+    await ownerCookie();
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { origin: pagesOrigin },
+      payload: { password: "integration-password-only", transport: "bearer" },
+    });
+    expect(login.statusCode).toBe(200);
+    expect(login.headers["set-cookie"]).toBeUndefined();
+    expect(login.headers["cache-control"]).toBe("no-store");
+    const accepted = await app.inject({
+      method: "GET",
+      url: "/api/research",
+      headers: {
+        origin: pagesOrigin,
+        authorization: `Bearer ${login.json().token}`,
+      },
+    });
+    expect(accepted.statusCode).toBe(200);
+    const denied = await app.inject({
+      method: "GET",
+      url: "/api/research",
+      headers: {
+        origin: "https://untrusted.example",
+        authorization: `Bearer ${login.json().token}`,
+      },
+    });
+    expect(denied.statusCode).toBe(403);
+  });
+  it("streams persisted events with the requesting origin and resumes after Last-Event-ID", async () => {
+    const cookie = await ownerCookie();
+    const issued = await app.inject({
+      method: "POST",
+      url: "/api/auth/token",
+      headers: { origin, cookie },
+    });
+    const task = await newTask();
+    const first = await repo.appendEvent(task.id, "test.pages.first", {
+      value: 1,
+    });
+    await repo.appendEvent(task.id, "test.pages.second", { value: 2 });
+    for (const requestOrigin of [pagesOrigin, origin]) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      try {
+        const response = await fetch(
+          `${address}/api/research/${task.id}/events`,
+          {
+            signal: controller.signal,
+            headers: {
+              origin: requestOrigin,
+              authorization: `Bearer ${issued.json().token}`,
+              "last-event-id": first.id,
+            },
+          },
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("access-control-allow-origin")).toBe(
+          requestOrigin,
+        );
+        expect(response.headers.get("content-type")).toContain(
+          "text/event-stream",
+        );
+        expect(response.headers.get("vary")).toContain("Origin");
+        const reader = response.body!.getReader();
+        let text = "";
+        while (!text.includes("test.pages.second")) {
+          const next = await reader.read();
+          if (next.done)
+            throw new Error("Expected the persisted event before stream end");
+          text += new TextDecoder().decode(next.value);
+        }
+        expect(text).not.toContain("test.pages.first");
+        await reader.cancel();
+      } finally {
+        clearTimeout(timeout);
+        controller.abort();
+      }
+    }
+  });
+});
+
 describe("MCP task authorization", () => {
   it("rejects invented tokens and valid tokens used against another task", async () => {
     const one = await newTask(),

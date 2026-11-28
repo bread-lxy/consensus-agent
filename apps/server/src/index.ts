@@ -29,6 +29,7 @@ engine.onTaskFinished = (taskId) => strategies.finished(taskId);
 const app = await createApp({
   repo,
   origin: config.WEB_ORIGIN,
+  additionalOrigins: config.WEB_ORIGINS,
   secureCookies: config.COOKIE_SECURE,
   webRoot: resolve(projectRoot, "apps/web/dist"),
   runtimeStatus: () => engine.runtimeStatus(),

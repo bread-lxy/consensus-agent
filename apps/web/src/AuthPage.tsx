@@ -1,11 +1,18 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, LoaderCircle, Lock } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, type Session } from "./api";
 import { ErrorNotice } from "./components";
 import { messageOf } from "./model";
 
-export function AuthPage({ session }: { session: Session }) {
+export function AuthPage({
+  session,
+  onConnection,
+}: {
+  session: Session;
+  onConnection?: () => void;
+}) {
   const client = useQueryClient();
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
@@ -102,6 +109,20 @@ export function AuthPage({ session }: { session: Session }) {
             {!mutation.isPending && <ArrowRight size={17} />}
           </button>
         </form>
+        <div className="connection-help">
+          {onConnection && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={onConnection}
+            >
+              修改服务地址
+            </button>
+          )}
+          <Link to="/guide" className="text-button">
+            使用与功能测试指南
+          </Link>
+        </div>
       </section>
       <p className="auth-footer">公开证据 · 共识画像 · 可验证判断</p>
     </main>
