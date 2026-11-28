@@ -2,6 +2,7 @@ import type { Evidence } from "@consensus/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  ChevronDown,
   Download,
   FileText,
   LoaderCircle,
@@ -26,6 +27,7 @@ import {
   StatusTag,
   TechnicalFailure,
 } from "./components";
+import { ResearchLayout } from "./layout";
 import {
   busyStatuses,
   formatDate,
@@ -157,132 +159,188 @@ export function ResearchDetail() {
     conversation.data?.stage === "awaiting_plan";
   return (
     <div className="research-detail collaboration-detail">
-      <header className="detail-header">
-        <div className="detail-navigation">
-          <Link className="back-link" to="/research">
-            <ArrowLeft size={15} />
-            研究任务
-          </Link>
-          {research.parentTaskId && (
-            <Link
-              className="back-link"
-              to={`/research/${research.parentTaskId}`}
-            >
-              查看原研究
-            </Link>
-          )}
-        </div>
-        <div className="detail-title-row">
-          <h1>{research.title}</h1>
-          <StatusTag status={research.status} />
-        </div>
-        <div className="detail-actions">
-          <details className="research-question">
-            <summary>研究范围与任务操作</summary>
-            <p>{research.question}</p>
-            <span>信息截止 {formatDate(research.asOf, true)}</span>
-            <div className="task-menu-actions">
-              {(busyStatuses.has(research.status) ||
-                research.status.startsWith("waiting")) && (
+      <ResearchLayout
+        toolbar={(expanded, toggle) => (
+          <header className="detail-header">
+            <div className="detail-navigation">
+              <Link className="back-link" to="/research">
+                <ArrowLeft size={15} />
+                研究任务
+              </Link>
+              {research.parentTaskId && (
+                <Link
+                  className="back-link"
+                  to={`/research/${research.parentTaskId}`}
+                >
+                  查看原研究
+                </Link>
+              )}
+            </div>
+            <div className="detail-title-row">
+              <h1>{research.title}</h1>
+              <StatusTag status={research.status} />
+            </div>
+            <div className="detail-actions">
+              <div className="detail-primary-actions">
                 <button
                   type="button"
-                  className="button button-quiet"
-                  disabled={action.isPending}
-                  onClick={() => action.mutate("cancel")}
+                  className="button button-quiet details-toggle"
+                  aria-expanded={expanded}
+                  aria-controls="research-details-content"
+                  onClick={toggle}
                 >
-                  <Square size={14} />
-                  停止研究
+                  <ChevronDown
+                    size={18}
+                    className={expanded ? "chevron-expanded" : ""}
+                  />
+                  研究详情
                 </button>
-              )}
-              {resumableStatuses.has(research.status) && !waitingForUser && (
+                <div className="task-menu-actions compact-task-actions">
+                  {(busyStatuses.has(research.status) ||
+                    research.status.startsWith("waiting")) && (
+                    <button
+                      type="button"
+                      className="button button-quiet"
+                      disabled={action.isPending}
+                      onClick={() => action.mutate("cancel")}
+                    >
+                      <Square size={14} />
+                      停止研究
+                    </button>
+                  )}
+                  {resumableStatuses.has(research.status) &&
+                    !conversation.isPending &&
+                    !waitingForUser && (
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        disabled={action.isPending}
+                        onClick={() => action.mutate("resume")}
+                      >
+                        <Play size={15} />
+                        继续研究
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    className="button button-quiet"
+                    onClick={() => setFollowUp("")}
+                  >
+                    创建关联研究
+                  </button>
+                </div>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  className="icon-button"
+                  title="刷新研究"
+                  aria-label="刷新研究"
+                  onClick={() => {
+                    void task.refetch();
+                    void conversation.refetch();
+                  }}
+                >
+                  <RefreshCw
+                    size={16}
+                    className={task.isFetching ? "spin" : ""}
+                  />
+                </button>
                 <button
                   type="button"
                   className="button button-primary"
-                  disabled={action.isPending}
-                  onClick={() => action.mutate("resume")}
+                  onClick={() => openArtifact("overview")}
                 >
-                  <Play size={15} />
-                  继续研究
+                  <FileText size={15} />
+                  查看成果
                 </button>
-              )}
-              <button
-                type="button"
-                className="button button-quiet"
-                onClick={() => setFollowUp("")}
-              >
-                创建关联研究
-              </button>
-            </div>
-          </details>
-          <div>
-            <button
-              type="button"
-              className="icon-button"
-              title="刷新研究"
-              aria-label="刷新研究"
-              onClick={() => {
-                void task.refetch();
-                void conversation.refetch();
-              }}
-            >
-              <RefreshCw size={16} className={task.isFetching ? "spin" : ""} />
-            </button>
-            <button
-              type="button"
-              className="button button-primary"
-              onClick={() => openArtifact("overview")}
-            >
-              <FileText size={15} />
-              查看成果
-            </button>
-            <details className="export-menu">
-              <summary>
-                <Download size={15} />
-                <span>导出</span>
-              </summary>
-              <div className="export-control">
-                <label className="sr-only" htmlFor="export-format">
-                  导出格式
-                </label>
-                <select
-                  id="export-format"
-                  value={format}
-                  onChange={(event) =>
-                    setFormat(event.target.value as ExportFormat)
-                  }
-                >
-                  <option value="markdown">Markdown</option>
-                  <option value="json">完整 JSON</option>
-                  <option value="csv">CSV</option>
-                  <option value="pdf">PDF</option>
-                </select>
-                <button
-                  type="button"
-                  className="button button-quiet"
-                  disabled={downloading}
-                  onClick={() => void exportFile()}
-                >
-                  {downloading && <LoaderCircle size={15} className="spin" />}
-                  下载
-                </button>
+                <details className="export-menu">
+                  <summary>
+                    <Download size={15} />
+                    <span>导出</span>
+                  </summary>
+                  <div className="export-control">
+                    <label className="sr-only" htmlFor="export-format">
+                      导出格式
+                    </label>
+                    <select
+                      id="export-format"
+                      value={format}
+                      onChange={(event) =>
+                        setFormat(event.target.value as ExportFormat)
+                      }
+                    >
+                      <option value="markdown">Markdown</option>
+                      <option value="json">完整 JSON</option>
+                      <option value="csv">CSV</option>
+                      <option value="pdf">PDF</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="button button-quiet"
+                      disabled={downloading}
+                      onClick={() => void exportFile()}
+                    >
+                      {downloading && (
+                        <LoaderCircle size={15} className="spin" />
+                      )}
+                      下载
+                    </button>
+                  </div>
+                </details>
               </div>
-            </details>
-          </div>
-        </div>
-        {research.error && (
-          <TechnicalFailure
-            detail={research.error}
-            retry={
-              resumableStatuses.has(research.status) && !waitingForUser
-                ? () => action.mutate("resume")
-                : undefined
-            }
-            retrying={action.isPending}
-          />
+            </div>
+            {research.error && (
+              <TechnicalFailure
+                detail={research.error}
+                retry={
+                  resumableStatuses.has(research.status) && !waitingForUser
+                    ? () => action.mutate("resume")
+                    : undefined
+                }
+                retrying={action.isPending}
+              />
+            )}
+          </header>
         )}
-      </header>
-      <div
-        className={`collaboration-workspace ${target ? "with-artifact" : ""}`}
+        details={
+          <>
+            <h2>研究问题与范围</h2>
+            <p>{research.question}</p>
+            <dl className="research-metadata">
+              <div>
+                <dt>信息截止</dt>
+                <dd>{formatDate(research.asOf, true)}</dd>
+              </div>
+              <div>
+                <dt>当前阶段</dt>
+                <dd>{research.phase}</dd>
+              </div>
+              <div>
+                <dt>检索与研究策略</dt>
+                <dd>{research.strategyVersion}</dd>
+              </div>
+            </dl>
+          </>
+        }
+        artifact={
+          target ? (
+            <ResearchArtifacts
+              key={`${id}:${target}`}
+              target={target}
+              bundle={bundle}
+              conversation={conversation.data}
+              open={openArtifact}
+              close={closeArtifact}
+              openEvidence={setEvidence}
+              onSelection={(request) => {
+                setSelection(request);
+                if (document.querySelector(".artifact-overlay"))
+                  closeArtifact();
+              }}
+            />
+          ) : null
+        }
       >
         <ResearchProcess
           key={id}
@@ -299,22 +357,7 @@ export function ResearchDetail() {
           clearSelection={clearSelection}
           startFollowUp={(question = "") => setFollowUp(question)}
         />
-        {target && (
-          <ResearchArtifacts
-            key={`${id}:${target}`}
-            target={target}
-            bundle={bundle}
-            conversation={conversation.data}
-            open={openArtifact}
-            close={closeArtifact}
-            openEvidence={setEvidence}
-            onSelection={(request) => {
-              setSelection(request);
-              if (window.innerWidth < 1050) closeArtifact();
-            }}
-          />
-        )}
-      </div>
+      </ResearchLayout>
       <EvidenceReader evidence={evidence} close={() => setEvidence(null)} />
       {followUp !== null && (
         <Modal

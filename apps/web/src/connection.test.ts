@@ -106,12 +106,13 @@ describe("authenticated remote requests", () => {
         json({ authenticated: true, token: "issued-session" }),
       );
     vi.stubGlobal("fetch", fetcher);
-    await api.login("test-password-value");
+    await api.login("研究员", "test-password-value");
     expect(fetcher).toHaveBeenCalledWith(
       "https://agent.example.com/api/auth/login",
       expect.objectContaining({
         credentials: "omit",
         body: JSON.stringify({
+          username: "研究员",
           password: "test-password-value",
           transport: "bearer",
         }),
@@ -126,7 +127,9 @@ describe("authenticated remote requests", () => {
       "fetch",
       vi.fn().mockResolvedValue(json({ authenticated: true })),
     );
-    await expect(api.login("test-password-value")).rejects.toThrow("需要更新");
+    await expect(api.login("研究员", "test-password-value")).rejects.toThrow(
+      "需要更新",
+    );
     expect(getToken()).toBeNull();
   });
 

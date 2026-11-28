@@ -22,7 +22,14 @@ import {
   saveToken,
 } from "./connection";
 
+export interface Account {
+  id: string;
+  username: string | null;
+  legacy: boolean;
+}
 export interface Session {
+  user?: Account | null;
+  legacyAvailable?: boolean;
   authenticated: boolean;
   setupRequired: boolean;
 }
@@ -134,12 +141,17 @@ const post = <T>(path: string, data?: unknown) =>
   });
 
 async function authenticate(
-  action: "setup" | "login",
+  action: "register" | "login" | "claim",
+  username: string,
   password: string,
 ): Promise<void> {
   const data = await post<{ authenticated: boolean; token?: string }>(
     `/api/auth/${action}`,
-    { password, ...(isPagesDeployment() ? { transport: "bearer" } : {}) },
+    {
+      username,
+      password,
+      ...(isPagesDeployment() ? { transport: "bearer" } : {}),
+    },
   );
   if (isPagesDeployment()) {
     if (!data.token) throw new Error("研究服务需要更新后才能从此网页登录。");
@@ -149,8 +161,12 @@ async function authenticate(
 
 export const api = {
   session: () => request<Session>("/api/session"),
-  setup: (password: string) => authenticate("setup", password),
-  login: (password: string) => authenticate("login", password),
+  register: (username: string, password: string) =>
+    authenticate("register", username, password),
+  login: (username: string, password: string) =>
+    authenticate("login", username, password),
+  claim: (username: string, password: string) =>
+    authenticate("claim", username, password),
   logout: async () => {
     await post<unknown>("/api/auth/logout");
     clearToken();

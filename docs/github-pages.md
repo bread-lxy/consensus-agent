@@ -27,7 +27,7 @@ pnpm ops status
 
 ## 浏览器连接
 
-首次从 GitHub.io 网页连接本机服务时，浏览器可能显示本地网络访问授权。这个授权允许网页向当前电脑上的研究服务发送请求。需要点击允许，之后使用工作区密码登录。Chrome 的本地网络权限适用于访问 `127.0.0.1`、`localhost` 等本机地址的网页请求。[Chrome 本地网络访问说明](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
+首次从 GitHub.io 网页连接本机服务时，浏览器可能显示本地网络访问授权。这个授权允许网页向当前电脑上的研究服务发送请求。需要点击允许，之后使用用户名和密码登录。Chrome 的本地网络权限适用于访问 `127.0.0.1`、`localhost` 等本机地址的网页请求。[Chrome 本地网络访问说明](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
 
 后端只接受明确登记的网页来源。当前 Pages 来源配置为：
 
@@ -57,7 +57,7 @@ VITE_BASE_PATH=/consensus-agent-web/
 发布后应通过实际 GitHub.io 地址检查以下内容：
 
 1. 首次访问能显示连接入口，刷新页面能正确加载脚本、样式和图标。
-2. 连接本机服务后，可以设置密码或登录，并查看已有任务。
+2. 连接本机服务后，可以注册账号、为原工作区密码补充用户名或登录，并查看已有任务。
 3. 任务详情地址可以直接打开和刷新，浏览器前进与后退正常。
 4. 实时事件能够更新；刷新后能够读到已经保存的进度和研究结果。
 5. 报告引用能打开保存的原文，四种文件格式都能通过页面下载。

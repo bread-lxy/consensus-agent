@@ -6,7 +6,6 @@ import {
   CircleHelp,
   GitBranch,
   LoaderCircle,
-  LogOut,
   Plug,
   Settings,
 } from "lucide-react";
@@ -19,11 +18,14 @@ import {
   Routes,
   useLocation,
 } from "react-router-dom";
+import { AccountMenu } from "./AccountMenu";
 import { AuthPage } from "./AuthPage";
-import { api, type Session } from "./api";
+import { AccountContext } from "./account";
+import { api } from "./api";
 import { ConnectionPage } from "./ConnectionPage";
 import { ErrorNotice, Loading, Modal, safeExternalUrl } from "./components";
 import { getEndpoint, isPagesDeployment } from "./connection";
+import { ShellLayout } from "./layout";
 import { messageOf } from "./model";
 import { ResearchDetail } from "./ResearchDetail";
 import { ResearchList } from "./ResearchList";
@@ -89,8 +91,13 @@ function ConnectedApp({ onConnection }: { onConnection?: () => void }) {
         </Link>
       </div>
     );
-  return session.data.authenticated ? (
-    <Workspace onConnection={onConnection} />
+  return session.data.authenticated && session.data.user?.username ? (
+    <AccountContext.Provider
+      key={session.data.user.id}
+      value={session.data.user}
+    >
+      <Workspace onConnection={onConnection} />
+    </AccountContext.Provider>
   ) : (
     <AuthPage session={session.data} onConnection={onConnection} />
   );
@@ -118,19 +125,6 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
   useEffect(() => {
     if (runtime.data?.ready) setConnecting(false);
   }, [runtime.data?.ready]);
-  const logout = useMutation({
-    mutationFn: api.logout,
-    onSuccess: async () => {
-      await client.cancelQueries();
-      client.setQueryData<Session>(["session"], {
-        authenticated: false,
-        setupRequired: false,
-      });
-      client.removeQueries({
-        predicate: (query) => query.queryKey[0] !== "session",
-      });
-    },
-  });
   const connect = () => {
     setAuthUrl(undefined);
     setConnecting(true);
@@ -142,107 +136,107 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
       <a href="#workspace-main" className="skip-link">
         跳至内容
       </a>
-      <aside className="sidebar">
-        <Link to="/research" className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            c<span>·</span>
-          </span>
-          <span>
-            Consensus<small>研究工作台</small>
-          </span>
-        </Link>
-        <nav className="main-nav" aria-label="主要导航">
-          <NavLink to="/research">
-            <BookOpen size={17} />
-            研究任务
-          </NavLink>
-          <NavLink to="/strategies">
-            <GitBranch size={17} />
-            策略版本
-          </NavLink>
-          <NavLink to="/guide">
-            <CircleHelp size={17} />
-            使用与测试
-          </NavLink>
-        </nav>
-        <div className="sidebar-footer">
-          {onConnection && (
-            <button
-              type="button"
-              className="sidebar-action"
-              onClick={onConnection}
-            >
-              <Settings size={15} />
-              服务地址
-            </button>
+      <ShellLayout
+        sidebar={
+          <aside className="sidebar">
+            <Link to="/research" className="brand">
+              <span className="brand-mark" aria-hidden="true">
+                c<span>·</span>
+              </span>
+              <span>
+                Consensus<small>研究工作台</small>
+              </span>
+            </Link>
+            <nav className="main-nav" aria-label="主要导航">
+              <NavLink to="/research">
+                <BookOpen size={17} />
+                研究任务
+              </NavLink>
+              <NavLink to="/strategies">
+                <GitBranch size={17} />
+                策略版本
+              </NavLink>
+              <NavLink to="/guide">
+                <CircleHelp size={17} />
+                使用与测试
+              </NavLink>
+            </nav>
+            <div className="sidebar-footer">
+              {onConnection && (
+                <button
+                  type="button"
+                  className="sidebar-action"
+                  onClick={onConnection}
+                >
+                  <Settings size={15} />
+                  服务地址
+                </button>
+              )}
+              <div className="runtime-summary">
+                <span
+                  className={`runtime-dot ${!runtime.isError && runtime.data?.ready ? "is-ready" : ""}`}
+                />
+                <span>
+                  {runtime.isPending
+                    ? "读取服务状态…"
+                    : runtime.isError
+                      ? "服务状态暂不可用"
+                      : runtime.data?.ready
+                        ? "研究服务已连接"
+                        : "研究服务待连接"}
+                </span>
+                {!runtime.isError && runtime.data?.ready && (
+                  <CheckCircle2 size={13} />
+                )}
+              </div>
+              {runtime.data?.model && (
+                <p className="runtime-model">{runtime.data.model}</p>
+              )}
+              <button
+                type="button"
+                className="sidebar-action"
+                onClick={connect}
+              >
+                <Plug size={15} />
+                {runtime.data?.authenticated ? "查看连接" : "连接 Codex"}
+              </button>
+            </div>
+          </aside>
+        }
+      >
+        <main id="workspace-main" className="workspace-main" tabIndex={-1}>
+          {(runtime.isError || (runtime.data && !runtime.data.ready)) && (
+            <div className="runtime-banner">
+              <Plug size={16} />
+              <p>
+                {runtime.isError
+                  ? "暂时无法读取研究服务状态。"
+                  : runtime.data?.message || "研究服务尚未就绪。"}
+              </p>
+              <button
+                type="button"
+                className="text-button"
+                onClick={
+                  runtime.data?.authenticated
+                    ? () => void runtime.refetch()
+                    : connect
+                }
+              >
+                {runtime.data?.authenticated ? "刷新状态" : "连接 Codex"}
+              </button>
+            </div>
           )}
-          <div className="runtime-summary">
-            <span
-              className={`runtime-dot ${!runtime.isError && runtime.data?.ready ? "is-ready" : ""}`}
-            />
-            <span>
-              {runtime.isPending
-                ? "读取服务状态…"
-                : runtime.isError
-                  ? "服务状态暂不可用"
-                  : runtime.data?.ready
-                    ? "研究服务已连接"
-                    : "研究服务待连接"}
-            </span>
-            {!runtime.isError && runtime.data?.ready && (
-              <CheckCircle2 size={13} />
-            )}
-          </div>
-          {runtime.data?.model && (
-            <p className="runtime-model">{runtime.data.model}</p>
-          )}
-          <button type="button" className="sidebar-action" onClick={connect}>
-            <Plug size={15} />
-            {runtime.data?.authenticated ? "查看连接" : "连接 Codex"}
-          </button>
-          <button
-            type="button"
-            className="sidebar-action logout-button"
-            onClick={() => logout.mutate()}
-            disabled={logout.isPending}
-          >
-            <LogOut size={15} />
-            退出工作区
-          </button>
-          {logout.isError && (
-            <p className="small-error">{messageOf(logout.error)}</p>
-          )}
-        </div>
-      </aside>
-      <main id="workspace-main" className="workspace-main" tabIndex={-1}>
-        {(runtime.isError || (runtime.data && !runtime.data.ready)) && (
-          <div className="runtime-banner">
-            <Plug size={16} />
-            <p>
-              {runtime.isError
-                ? "暂时无法读取研究服务状态。"
-                : runtime.data?.message || "研究服务尚未就绪。"}
-            </p>
-            <button
-              type="button"
-              className="text-button"
-              onClick={
-                runtime.data?.authenticated
-                  ? () => void runtime.refetch()
-                  : connect
-              }
-            >
-              {runtime.data?.authenticated ? "刷新状态" : "连接 Codex"}
-            </button>
-          </div>
-        )}
-        <Routes>
-          <Route path="/research" element={<ResearchList />} />
-          <Route path="/research/:id" element={<ResearchDetail />} />
-          <Route path="/strategies" element={<Strategies />} />
-          <Route path="*" element={<Navigate to="/research" replace />} />
-        </Routes>
-      </main>
+          <Routes>
+            <Route path="/research" element={<ResearchList />} />
+            <Route path="/research/:id" element={<ResearchDetail />} />
+            <Route path="/strategies" element={<Strategies />} />
+            <Route path="*" element={<Navigate to="/research" replace />} />
+          </Routes>
+        </main>
+      </ShellLayout>
+      <div className="account-position">
+        <AccountMenu />
+      </div>
       <Modal
         open={connecting}
         onOpenChange={setConnecting}

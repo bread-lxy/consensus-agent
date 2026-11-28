@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import type { ResearchBundle } from "@consensus/contracts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -6,13 +7,23 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { FastifyInstance } from "fastify";
 import MarkdownIt from "markdown-it";
 import { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { createApp } from "../src/app.js";
 import { Auth } from "../src/auth.js";
 import { config } from "../src/config.js";
 import { ConversationService } from "../src/conversation.js";
 import { Repository } from "../src/db/repository.js";
 import { DomainError, ResearchService } from "../src/domain/index.js";
+import { contextHash } from "../src/domain/integrity.js";
+import { TitleService } from "../src/titles.js";
 import { createMcpHandler, taskToken } from "../src/tools.js";
 import {
   claimInput,
@@ -39,7 +50,7 @@ async function emptyTestDatabase() {
       "Refusing to modify a database other than consensus_agent_test",
     );
   await repo.pool.query(
-    "TRUNCATE research_events,research_entities,research_tasks,strategy_versions,strategy_evaluation_runs,app_sessions,app_settings RESTART IDENTITY CASCADE",
+    "TRUNCATE research_events,research_entities,research_tasks,strategy_versions,strategy_evaluation_runs,app_sessions,app_users,app_settings RESTART IDENTITY CASCADE",
   );
   await repo.initialize();
   enqueued.length = 0;
@@ -51,10 +62,13 @@ async function ownerCookie() {
     // The rate limiter outlives database resets; each test represents a new client.
     remoteAddress: `127.0.0.${++setupClient}`,
     headers: { origin },
-    payload: { password: "integration-password-only" },
+    payload: { username: "研究员", password: "integration-password-only" },
   });
   expect(response.statusCode).toBe(200);
-  expect(response.json()).toEqual({ authenticated: true });
+  expect(response.json()).toMatchObject({
+    authenticated: true,
+    user: { username: "研究员" },
+  });
   const header = response.headers["set-cookie"];
   if (typeof header !== "string")
     throw new Error("Expected one owner session cookie");
@@ -297,15 +311,17 @@ describe("owner authentication and HTTP boundaries", () => {
     const auth = new Auth(repo),
       passwords = ["integration-first-password", "integration-second-password"];
     const results = await Promise.allSettled(
-      passwords.map((password) => auth.setup(password)),
+      passwords.map((password) => auth.register("研究员", password)),
     );
     expect(
       results.filter((result) => result.status === "fulfilled"),
     ).toHaveLength(1);
     const winner = results.findIndex((result) => result.status === "fulfilled"),
       loser = winner === 0 ? 1 : 0;
-    expect(await auth.verify(passwords[winner]!)).toBe(true);
-    expect(await auth.verify(passwords[loser]!)).toBe(false);
+    expect(await auth.verify("研究员", passwords[winner]!)).toMatchObject({
+      username: "研究员",
+    });
+    expect(await auth.verify("研究员", passwords[loser]!)).toBeNull();
     expect(await auth.configured()).toBe(true);
   });
   it("requires authentication and rejects untrusted cross-origin writes", async () => {
@@ -347,7 +363,10 @@ describe("owner authentication and HTTP boundaries", () => {
           method: "POST",
           url: "/api/auth/login",
           headers: { origin },
-          payload: { password: "integration-wrong-password" },
+          payload: {
+            username: "研究员",
+            password: "integration-wrong-password",
+          },
         })
       ).statusCode,
     ).toBe(401);
@@ -428,7 +447,11 @@ describe("GitHub Pages cross-origin access", () => {
       method: "POST",
       url: "/api/auth/setup",
       headers: { origin: pagesOrigin },
-      payload: { password: "integration-pages-password", transport: "bearer" },
+      payload: {
+        username: "研究员",
+        password: "integration-pages-password",
+        transport: "bearer",
+      },
     });
     expect(setup.statusCode).toBe(200);
     expect(setup.headers["set-cookie"]).toBeUndefined();
@@ -441,7 +464,7 @@ describe("GitHub Pages cross-origin access", () => {
       url: "/api/session",
       headers,
     });
-    expect(session.json()).toEqual({
+    expect(session.json()).toMatchObject({
       authenticated: true,
       setupRequired: false,
     });
@@ -477,7 +500,11 @@ describe("GitHub Pages cross-origin access", () => {
       method: "POST",
       url: "/api/auth/login",
       headers: { origin: pagesOrigin },
-      payload: { password: "integration-password-only", transport: "bearer" },
+      payload: {
+        username: "研究员",
+        password: "integration-password-only",
+        transport: "bearer",
+      },
     });
     expect(login.statusCode).toBe(200);
     expect(login.headers["set-cookie"]).toBeUndefined();
@@ -997,5 +1024,263 @@ describe("MCP collaboration approval boundary", () => {
     } finally {
       await client.close();
     }
+  });
+});
+
+describe("independent accounts in the shared workspace", () => {
+  it("normalizes usernames, prevents duplicate registration, and preserves shared research", async () => {
+    const first = await ownerCookie();
+    const task = await newTask();
+    const registered = await app.inject({
+      method: "POST",
+      url: "/api/auth/register",
+      headers: { origin: pagesOrigin },
+      remoteAddress: "127.1.0.1",
+      payload: {
+        username: "Ａlice",
+        password: "second-user-password",
+        transport: "bearer",
+      },
+    });
+    expect(registered.statusCode).toBe(200);
+    expect(registered.json().user.username).toBe("Alice");
+    const second = {
+      origin: pagesOrigin,
+      authorization: `Bearer ${registered.json().token}`,
+    };
+    expect(
+      (await app.inject({ url: "/api/research", headers: second })).json()
+        .tasks[0].id,
+    ).toBe(task.id);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/auth/register",
+          remoteAddress: "127.1.0.2",
+          payload: { username: "alice", password: "duplicate-password" },
+        })
+      ).statusCode,
+    ).toBe(409);
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      remoteAddress: "127.1.0.3",
+      payload: {
+        username: "ALICE",
+        password: "second-user-password",
+        transport: "bearer",
+      },
+    });
+    expect(login.json().user.id).toBe(registered.json().user.id);
+    await app.inject({
+      method: "POST",
+      url: "/api/auth/logout",
+      headers: second,
+    });
+    expect(
+      (await app.inject({ url: "/api/research", headers: second })).statusCode,
+    ).toBe(401);
+    expect(
+      (await app.inject({ url: "/api/research", headers: { cookie: first } }))
+        .statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/auth/login",
+          remoteAddress: "127.1.0.4",
+          payload: { password: "second-user-password" },
+        })
+      ).statusCode,
+    ).toBe(400);
+  });
+  it("migrates the original password and live sessions, and claims the username once", async () => {
+    const auth = new Auth(repo);
+    await auth.register("temporary", "original-owner-password");
+    const {
+      rows: [old],
+    } = await repo.pool.query(
+      "SELECT password_salt, password_hash FROM app_users LIMIT 1",
+    );
+    const token = "original-session-token";
+    const sessionHash = createHash("sha256").update(token).digest("hex");
+    await repo.pool.query(
+      "ALTER TABLE app_sessions DROP COLUMN user_id; DROP TABLE app_users",
+    );
+    await repo.pool.query(
+      "INSERT INTO app_settings(key,value) VALUES ('owner',$1)",
+      [JSON.stringify({ salt: old.password_salt, hash: old.password_hash })],
+    );
+    await repo.pool.query(
+      "INSERT INTO app_sessions(hash,expires_at) VALUES ($1,now()+interval '1 day')",
+      [sessionHash],
+    );
+    // Run the exact additive migration against the old schema, including an existing session.
+    await repo.pool.query(
+      await readFile(
+        new URL("../src/db/migrations/0001_accounts.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    const headers = { cookie: `consensus_session=${token}` };
+    const before = (await app.inject({ url: "/api/session", headers })).json();
+    expect(before).toMatchObject({
+      authenticated: true,
+      legacyAvailable: true,
+      user: { username: null, legacy: true },
+    });
+    const wrong = await app.inject({
+      method: "POST",
+      url: "/api/auth/claim",
+      remoteAddress: "127.2.0.1",
+      payload: { username: "原研究员", password: "wrong-owner-password" },
+    });
+    expect(wrong.statusCode).toBe(401);
+    const claims = await Promise.all(
+      ["原研究员", "另一名称"].map((username, index) =>
+        app.inject({
+          method: "POST",
+          url: "/api/auth/claim",
+          remoteAddress: `127.2.0.${index + 2}`,
+          payload: { username, password: "original-owner-password" },
+        }),
+      ),
+    );
+    expect(
+      claims.filter((response) => response.statusCode === 200),
+    ).toHaveLength(1);
+    const after = (await app.inject({ url: "/api/session", headers })).json();
+    expect(after.authenticated).toBe(true);
+    expect(after.user.id).toBe(before.user.id);
+    expect(after.legacyAvailable).toBe(false);
+    expect(
+      await auth.verify(after.user.username, "original-owner-password"),
+    ).toMatchObject({ id: before.user.id });
+  });
+});
+
+describe("research title metadata", () => {
+  it("generates a title without changing research state, plans, deliveries, or review inputs", async () => {
+    const task = await repo.createTask(
+      { question: "研究电动汽车销量和动力电池需求的关系", language: "zh" },
+      { interactionMode: "interactive" },
+    );
+    const before = await repo.getBundle(task.id);
+    const conversation = await new ConversationService(repo).state(task.id);
+    const service = new TitleService(
+      repo,
+      testUrl.toString(),
+      async () => "动力电池需求与电动车销量关系",
+    );
+    await service.process(task.id);
+    const after = await repo.getBundle(task.id);
+    expect(after.task).toMatchObject({
+      title: "动力电池需求与电动车销量关系",
+      titleSource: "automatic",
+      titleStatus: "ready",
+    });
+    expect({
+      ...after.task,
+      title: before.task.title,
+      titleStatus: before.task.titleStatus,
+    }).toEqual(before.task);
+    expect(contextHash(after)).toBe(contextHash(before));
+    expect(await new ConversationService(repo).state(task.id)).toEqual(
+      conversation,
+    );
+    expect(enqueued).toHaveLength(0);
+  });
+  it("repairs legacy defaults, records their originals, and preserves existing manual names", async () => {
+    const legacy = await repo.createTask(
+      { question: "研究一下具身智能行业", language: "zh" },
+      { status: "waiting_user" },
+    );
+    const manual = await repo.createTask({
+      question: "用户指定名称的历史研究问题",
+      title: "已有人工标题",
+      language: "zh",
+    });
+    await repo.pool.query(
+      "UPDATE research_tasks SET payload = payload - 'titleSource' - 'titleStatus' WHERE id=ANY($1::uuid[])",
+      [[legacy.id, manual.id]],
+    );
+    await repo.pool.query(
+      "UPDATE research_tasks SET payload=jsonb_set(payload,'{title}',to_jsonb(payload->>'question')) WHERE id=$1",
+      [legacy.id],
+    );
+    const service = new TitleService(
+      repo,
+      testUrl.toString(),
+      async () => "具身智能产业格局与发展路径",
+    );
+    const enqueue = vi.spyOn(service, "enqueue").mockResolvedValue();
+    await service.recover();
+    expect(enqueue).toHaveBeenCalledWith(legacy.id);
+    await service.process(legacy.id);
+    await service.process(manual.id);
+    expect(await repo.getTask(legacy.id)).toMatchObject({
+      title: "具身智能产业格局与发展路径",
+      originalTitle: legacy.question,
+      status: "waiting_user",
+      revision: 0,
+    });
+    expect(await repo.getTask(manual.id)).toMatchObject({
+      title: "已有人工标题",
+      titleSource: "manual",
+    });
+  });
+  it("keeps explicit names and protects a manual name chosen during generation", async () => {
+    const manual = await repo.createTask({
+      question: "用户指定名称的研究问题",
+      title: "指定名称",
+      language: "zh",
+    });
+    let calls = 0;
+    const service = new TitleService(repo, testUrl.toString(), async (task) => {
+      calls++;
+      await repo.updateTask(task.id, {
+        title: "用户后来命名",
+        titleSource: "manual",
+        titleStatus: "ready",
+      });
+      return "模型生成名称";
+    });
+    await service.process(manual.id);
+    expect(calls).toBe(0);
+    const automatic = await repo.createTask({
+      question: "自动名称研究问题",
+      language: "zh",
+    });
+    await service.process(automatic.id);
+    expect((await repo.getTask(automatic.id))?.title).toBe("用户后来命名");
+  });
+  it("bounds failed work to title metadata and can retry without starting research", async () => {
+    const task = await repo.createTask(
+      { question: "标题生成失败场景研究", language: "zh" },
+      { status: "waiting_user" },
+    );
+    const before = await repo.getBundle(task.id);
+    const failing = new TitleService(repo, testUrl.toString(), async () => {
+      throw new Error("provider unavailable");
+    });
+    await expect(failing.process(task.id)).rejects.toThrow(
+      "provider unavailable",
+    );
+    const failed = await repo.getBundle(task.id);
+    expect(failed.task).toMatchObject({
+      status: "waiting_user",
+      titleStatus: "failed",
+      error: null,
+    });
+    expect(contextHash(failed)).toBe(contextHash(before));
+    await new TitleService(
+      repo,
+      testUrl.toString(),
+      async () => "标题任务恢复验证",
+    ).process(task.id);
+    expect((await repo.getTask(task.id))?.titleStatus).toBe("ready");
+    expect(enqueued).toHaveLength(0);
   });
 });

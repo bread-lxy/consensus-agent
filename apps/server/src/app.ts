@@ -14,7 +14,7 @@ import rateLimit from "@fastify/rate-limit";
 import staticFiles from "@fastify/static";
 import Fastify from "fastify";
 import { ZodError, z } from "zod";
-import { Auth } from "./auth.js";
+import { Auth, Username } from "./auth.js";
 import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
 import { exportMarkdown } from "./report-markdown.js";
@@ -28,6 +28,7 @@ export interface ApplicationServices {
   runtimeStatus(): Promise<unknown>;
   loginRuntime(): Promise<unknown>;
   enqueue(taskId: string, message?: string): Promise<void>;
+  enqueueTitle?(taskId: string): Promise<void>;
   receive?(taskId: string): Promise<void>;
   cancel(taskId: string): Promise<void>;
   proposeStrategy(rationale: string): Promise<unknown>;
@@ -102,6 +103,8 @@ export async function createApp(services: ApplicationServices) {
         "/api/health",
         "/api/session",
         "/api/auth/setup",
+        "/api/auth/register",
+        "/api/auth/claim",
         "/api/auth/login",
       ].includes(pathname) ||
       request.method === "OPTIONS"
@@ -111,48 +114,58 @@ export async function createApp(services: ApplicationServices) {
       return reply.code(401).send({ error: "请先登录" });
   });
   app.get("/api/health", async () => ({ status: "ok" }));
-  app.get("/api/session", async (request) => ({
-    authenticated: await auth.valid(request),
-    setupRequired: !(await auth.configured()),
-  }));
-  const passwordSchema = z.object({
+  app.get("/api/session", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    const user = await auth.user(request);
+    return {
+      authenticated: Boolean(user),
+      user,
+      setupRequired: !(await auth.configured()),
+      legacyAvailable: await auth.legacyAvailable(),
+    };
+  });
+  const credentialsSchema = z.object({
+    username: Username,
     password: z.string().min(12).max(128),
     transport: z.literal("bearer").optional(),
   });
-  app.post(
-    "/api/auth/setup",
-    { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } },
-    async (request, reply) => {
-      const { password, transport } = passwordSchema.parse(request.body);
-      if (await auth.configured())
-        return reply.code(409).send({ error: "已完成账号设置" });
-      await auth.setup(password);
-      const token = await auth.issue(reply, transport !== "bearer");
-      return transport === "bearer"
-        ? { authenticated: true, token }
-        : { authenticated: true };
-    },
-  );
-  app.post(
-    "/api/auth/login",
-    { config: { rateLimit: { max: 8, timeWindow: "1 minute" } } },
-    async (request, reply) => {
-      const { password, transport } = passwordSchema.parse(request.body);
-      if (!(await auth.verify(password)))
-        return reply.code(401).send({ error: "密码不正确" });
-      const token = await auth.issue(reply, transport !== "bearer");
-      return transport === "bearer"
-        ? { authenticated: true, token }
-        : { authenticated: true };
-    },
-  );
+  for (const action of ["register", "setup", "login", "claim"] as const) {
+    app.post(
+      `/api/auth/${action}`,
+      { config: { rateLimit: { max: 8, timeWindow: "1 minute" } } },
+      async (request, reply) => {
+        const { username, password, transport } = credentialsSchema.parse(
+          request.body,
+        );
+        if (action === "setup" && (await auth.configured()))
+          return reply
+            .code(409)
+            .send({ error: "已有账号，请登录或注册新账号" });
+        const user =
+          action === "login"
+            ? await auth.verify(username, password)
+            : action === "claim"
+              ? await auth.claimLegacy(username, password)
+              : await auth.register(username, password);
+        if (!user) return reply.code(401).send({ error: "用户名或密码不正确" });
+        const token = await auth.issue(reply, user.id, transport !== "bearer");
+        return {
+          authenticated: true,
+          user,
+          ...(transport === "bearer" ? { token } : {}),
+        };
+      },
+    );
+  }
   app.post("/api/auth/logout", async (request, reply) => {
     await auth.logout(request, reply);
     return { authenticated: false };
   });
-  app.post("/api/auth/token", async (_request, reply) => ({
-    token: await auth.issue(reply),
-  }));
+  app.post("/api/auth/token", async (request, reply) => {
+    const user = await auth.user(request);
+    if (!user) return reply.code(401).send({ error: "请先登录" });
+    return { token: await auth.issue(reply, user.id) };
+  });
   app.get("/api/runtime", async () => services.runtimeStatus());
   app.post("/api/runtime/login", async () => services.loginRuntime());
   app.get("/api/research", async () => ({
@@ -169,6 +182,10 @@ export async function createApp(services: ApplicationServices) {
       priority: "immediate",
     });
     await services.enqueue(task.id);
+    // Title recovery also covers a transient queue failure, without failing task creation.
+    void services
+      .enqueueTitle?.(task.id)
+      .catch((error: unknown) => app.log.error(error));
     return reply.code(201).send({ task });
   });
   app.get("/api/research/:id", async (request, reply) => {
@@ -311,6 +328,10 @@ export async function createApp(services: ApplicationServices) {
       title: task.title,
     });
     await services.enqueue(task.id);
+    // Title recovery also covers a transient queue failure, without failing task creation.
+    void services
+      .enqueueTitle?.(task.id)
+      .catch((error: unknown) => app.log.error(error));
     return reply.code(201).send({ task });
   });
   app.post("/api/research/:id/cancel", async (request) => {

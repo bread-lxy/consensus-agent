@@ -1,6 +1,7 @@
 import type { ResearchTask, StrategyVersion } from "@consensus/contracts";
 import {
   bigserial,
+  boolean,
   index,
   jsonb,
   pgTable,
@@ -50,7 +51,21 @@ export const settings = pgTable("app_settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").notNull(),
 });
+export const users = pgTable("app_users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  username: text("username"),
+  normalizedUsername: text("normalized_username").unique(),
+  passwordSalt: text("password_salt").notNull(),
+  passwordHash: text("password_hash").notNull(),
+  legacy: boolean("legacy").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
 export const sessions = pgTable("app_sessions", {
   hash: text("hash").primaryKey(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });

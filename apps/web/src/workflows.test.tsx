@@ -157,17 +157,13 @@ describe("workspace forms", () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
     mount(<AuthPage session={{ authenticated: false, setupRequired: true }} />);
-    await userEvent.type(
-      screen.getByLabelText("登录密码"),
-      "local-test-password",
-    );
+    await userEvent.type(screen.getByLabelText("用户名"), "研究员");
+    await userEvent.type(screen.getByLabelText("密码"), "local-test-password");
     await userEvent.type(
       screen.getByLabelText("确认密码"),
       "different-password",
     );
-    await userEvent.click(
-      screen.getByRole("button", { name: "创建工作区密码" }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: "注册并登录" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "两次输入的密码不一致",
     );

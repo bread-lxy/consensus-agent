@@ -532,13 +532,18 @@ describe("artifact versions and local drafts", () => {
   it("uses a valid API path when generating same-origin draft keys through the real connection module", () => {
     vi.stubEnv("VITE_DEPLOYMENT", "local");
     expect(draftKey("task-one", "composer")).toBe(
-      "consensus:conversation:v1:/api/:task-one:composer",
+      "consensus:account:v1:/api/:anonymous:conversation:task-one:composer",
     );
     expect(draftKey("task-two", "composer")).not.toBe(
       draftKey("task-one", "composer"),
     );
   });
 
+  it("separates drafts belonging to different accounts in the same service", () => {
+    expect(draftKey("same-task", "composer", "account-one")).not.toBe(
+      draftKey("same-task", "composer", "account-two"),
+    );
+  });
   it("isolates Pages drafts by the selected service through the real connection module", () => {
     vi.stubEnv("VITE_DEPLOYMENT", "pages");
     vi.stubEnv("BASE_URL", "/consensus-agent-web/");

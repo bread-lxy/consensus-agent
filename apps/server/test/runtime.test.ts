@@ -166,6 +166,26 @@ describe("Codex lifecycle orchestration (protocol fixtures, no model calls)", ()
       protocol.calls.some((call) => call.method === "config/value/write"),
     ).toBe(false);
   });
+  it("runs title generation in an ephemeral thread with every research tool disabled", async () => {
+    await runtime.startThread({ metadata: true });
+    const params = protocol.calls.find(
+      (call) => call.method === "thread/start",
+    )?.params;
+    expect(params).toMatchObject({
+      ephemeral: true,
+      config: {
+        web_search: "disabled",
+        model_reasoning_effort: "low",
+        mcp_servers: { unrelated: { enabled: false } },
+        plugins: { unrelatedPlugin: { enabled: false } },
+      },
+    });
+    if (!params) throw new Error("Missing thread parameters");
+    expect(
+      (params.config as { mcp_servers: Record<string, unknown> }).mcp_servers
+        .consensus_research,
+    ).toBeUndefined();
+  });
   it("resumes the existing thread and accepts completion arriving before the start response", async () => {
     await runtime.resumeThread("existing-thread");
     expect(protocol.calls.at(-1)).toMatchObject({

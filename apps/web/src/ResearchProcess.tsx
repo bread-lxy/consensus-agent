@@ -26,10 +26,10 @@ import {
 } from "./CollaborationControls";
 import { ErrorNotice, Loading, Markdown, TechnicalFailure } from "./components";
 import {
-  draftKey,
   elapsedTime,
   isTechnicalFailure,
   runLabels,
+  useDraftKey,
   useStoredDraft,
 } from "./conversation";
 import { busyStatuses, eventSummary, formatDate, messageOf } from "./model";
@@ -236,6 +236,7 @@ export function ResearchProcess({
   clearSelection: () => void;
   startFollowUp: (question?: string) => void;
 }) {
+  const draftKey = useDraftKey();
   const client = useQueryClient();
   const [message, setMessage] = useStoredDraft(
     draftKey(task.id, "composer"),

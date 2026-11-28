@@ -39,3 +39,11 @@ Collaboration release complete: private source commit 9a4d29a, public Pages comm
 Real staging verification completed clarification, browser question draft close/reload/submit, plan edit and approval, immediate interruption, queued-message withdrawal, report delivery, original citation reading and versioned paragraph editing. Report delivery version 2 differs from version 1; original version 1 remains byte-identical. A real isolated review saved six findings and triggered a repair. This bounded interaction task was then cancelled deliberately after verification, its temporary sessions revoked, and port 4312 staging server stopped. Do not resume it as unfinished user research. No benchmark performance claim was made.
 
 Actual HTTPS Pages with the production service passed old-research access, 232 citation entries, source text, all four exports, refresh, 390px layouts and logout/token revocation. See docs/interaction-validation.md. Browser evidence: apps/web/output/playwright/collaboration/production; isolated exercise evidence: D:/AgentData/consensus-agent/verification/collaboration. Existing production research and owner authentication were preserved. No cloud service or model training was added.
+
+## 2026-11-28 账号、标题与布局
+
+基于 main 62f951f，在 codex/accounts-titles-layout 分支实施已确认的方案。独立账号共享研究，原密码迁移；独立短任务生成标题；保留最新对话/成果布局，添加详情折叠及面板调整。验证数据库与生产数据库分开，部署前备份。
+
+
+- 已完成账号迁移、注册登录、右上角账户菜单、独立标题队列、研究详情折叠和三个可调整区域。
+- 验证结果：类型检查通过；完整 Vitest 回归 292 项通过；独立 PostgreSQL UI 服务的真实 Chrome 检查通过，包含账号切换、草稿隔离、拖动和键盘调整、刷新恢复、390px 窄屏、需求回答、报告滚动和 JSON 导出；真实 Codex 标题任务生成“具身智能产业现状与发展趋势”，研究状态仍为 queued、revision 仍为 0。

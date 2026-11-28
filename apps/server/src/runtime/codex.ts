@@ -58,6 +58,8 @@ export interface ThreadOptions {
   review?: boolean;
   /** Restrict initial clarification and planning to conversation tools. */
   planning?: boolean;
+  /** Short, tool-free metadata generation, excluded from persistent research threads. */
+  metadata?: boolean;
 }
 export interface TurnOptions {
   threadId: string;
@@ -487,7 +489,9 @@ export class CodexRuntime {
   private threadParams(options: ThreadOptions): ThreadStartParams {
     const cwd = dataPath(options.cwd ?? this.options.cwd);
     const webSearch: WebSearchMode =
-      options.review || options.planning ? "disabled" : "live";
+      options.review || options.planning || options.metadata
+        ? "disabled"
+        : "live";
     const allowedTools = options.review
       ? REVIEW_TOOLS
       : options.planning
@@ -511,7 +515,7 @@ export class CodexRuntime {
         enabled: false,
       };
     if (Object.keys(plugins).length) config.plugins = plugins;
-    if (this.options.mcp) {
+    if (this.options.mcp && !options.metadata) {
       servers.consensus_research = {
         url: this.options.mcp.url,
         bearer_token_env_var: "CONSENSUS_RESEARCH_MCP_TOKEN",
@@ -527,8 +531,10 @@ export class CodexRuntime {
       };
     }
     config.mcp_servers = servers;
+    if (options.metadata) config.model_reasoning_effort = "low";
     return {
       cwd,
+      ...(options.metadata ? { ephemeral: true } : {}),
       approvalPolicy: "never",
       sandbox: "read-only",
       ...((this.options.model ?? this.defaultModel)

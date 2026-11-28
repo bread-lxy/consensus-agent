@@ -1,0 +1,63 @@
+import * as Dropdown from "@radix-ui/react-dropdown-menu";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { LogOut } from "lucide-react";
+import { toast } from "sonner";
+import { accountInitial, useAccount } from "./account";
+import { api, type Session } from "./api";
+import { messageOf } from "./model";
+
+export function AccountMenu() {
+  const account = useAccount();
+  const client = useQueryClient();
+  const logout = useMutation({
+    mutationFn: api.logout,
+    onSuccess: async () => {
+      await client.cancelQueries();
+      client.setQueryData<Session>(["session"], {
+        authenticated: false,
+        setupRequired: false,
+        user: null,
+      });
+      client.removeQueries({
+        predicate: (query) => query.queryKey[0] !== "session",
+      });
+    },
+    onError: (error) => toast.error(messageOf(error)),
+  });
+  if (!account?.username) return null;
+  return (
+    <Dropdown.Root>
+      <Dropdown.Trigger asChild>
+        <button
+          className="account-avatar icon-button"
+          type="button"
+          aria-label={`账户：${account.username}`}
+          title={account.username}
+        >
+          {accountInitial(account.username)}
+        </button>
+      </Dropdown.Trigger>
+      <Dropdown.Portal>
+        <Dropdown.Content
+          className="account-menu"
+          align="end"
+          sideOffset={8}
+          collisionPadding={12}
+        >
+          <Dropdown.Label className="account-menu-name">
+            {account.username}
+          </Dropdown.Label>
+          <Dropdown.Separator className="account-menu-divider" />
+          <Dropdown.Item
+            className="account-menu-item"
+            disabled={logout.isPending}
+            onSelect={() => logout.mutate()}
+          >
+            <LogOut size={16} />
+            {logout.isPending ? "正在退出…" : "退出登录"}
+          </Dropdown.Item>
+        </Dropdown.Content>
+      </Dropdown.Portal>
+    </Dropdown.Root>
+  );
+}

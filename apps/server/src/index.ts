@@ -6,6 +6,7 @@ import { Repository } from "./db/repository.js";
 import { ResearchEngine } from "./engine.js";
 import { exportReportPdf } from "./export.js";
 import { StrategyService } from "./strategies.js";
+import { codexTitleGenerator, TitleService } from "./titles.js";
 import { createMcpHandler } from "./tools.js";
 
 const temporaryDirectory = join(config.DATA_DIR, "runtime", "tmp");
@@ -24,6 +25,11 @@ const options = {
   concurrency: config.MAX_CONCURRENT_RESEARCH,
 };
 const engine = new ResearchEngine(repo, options);
+const titles = new TitleService(
+  repo,
+  config.DATABASE_URL,
+  codexTitleGenerator(options),
+);
 const strategies = new StrategyService(repo, engine, options);
 engine.onTaskFinished = (taskId) => strategies.finished(taskId);
 const app = await createApp({
@@ -35,6 +41,7 @@ const app = await createApp({
   runtimeStatus: () => engine.runtimeStatus(),
   loginRuntime: () => engine.loginRuntime(),
   enqueue: (id, message) => engine.enqueue(id, message),
+  enqueueTitle: (id) => titles.enqueue(id),
   receive: (id) => engine.receive(id),
   cancel: (id) => engine.cancel(id),
   proposeStrategy: (rationale) => strategies.propose(rationale),
@@ -51,6 +58,7 @@ const app = await createApp({
 });
 await app.listen({ host: config.HOST, port: config.PORT });
 await engine.start();
+await titles.start();
 await strategies.recoverPreparedTasks();
 app.log.info(
   { url: "http://" + config.HOST + ":" + config.PORT },
@@ -60,6 +68,7 @@ let closing = false;
 async function shutdown() {
   if (closing) return;
   closing = true;
+  await titles.stop();
   await engine.stop();
   await app.close();
   await repo.close();

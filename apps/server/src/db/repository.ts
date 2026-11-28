@@ -155,7 +155,11 @@ export class Repository implements ResearchRepository {
     );
     const task: ResearchTask = {
       id: randomUUID(),
-      title: input.title || input.question.slice(0, 70),
+      title:
+        input.title?.trim() ||
+        (input.language === "en" ? "Untitled research" : "未命名研究"),
+      titleSource: input.title?.trim() ? "manual" : "automatic",
+      titleStatus: input.title?.trim() ? "ready" : "pending",
       question: input.question,
       status: "queued",
       phase: "等待研究",
@@ -206,6 +210,44 @@ export class Repository implements ResearchRepository {
     if (!row)
       throw Object.assign(new Error("研究任务不存在"), { statusCode: 404 });
     return row.payload;
+  }
+  async pendingTitles() {
+    const rows = await this.db
+      .select()
+      .from(schema.tasks)
+      .where(sql`
+      ${schema.tasks.payload}->>'titleSource' IS NULL OR
+      ${schema.tasks.payload}->>'titleStatus' = 'pending'`);
+    return rows.map((row) => row.payload);
+  }
+  async updateTitle(
+    task: ResearchTask,
+    patch: Pick<
+      Partial<ResearchTask>,
+      "title" | "titleSource" | "titleStatus" | "originalTitle"
+    >,
+  ) {
+    // Compare-and-set protects a manual name chosen while the model is running.
+    // Title metadata deliberately leaves revision, timestamps and research state untouched.
+    const [row] = await this.db
+      .update(schema.tasks)
+      .set({
+        payload: sql`${schema.tasks.payload} || ${JSON.stringify(patch)}::jsonb`,
+      })
+      .where(
+        and(
+          eq(schema.tasks.id, task.id),
+          sql`${schema.tasks.payload}->>'title' = ${task.title}`,
+          sql`COALESCE(${schema.tasks.payload}->>'titleSource','') = ${task.titleSource ?? ""}`,
+          sql`COALESCE(${schema.tasks.payload}->>'titleStatus','') = ${task.titleStatus ?? ""}`,
+        ),
+      )
+      .returning();
+    if (row)
+      await this.appendEvent(task.id, "research.title", {
+        title: row.payload.title,
+      });
+    return row?.payload ?? null;
   }
   async listEntities<T>(taskId: string, kind: EntityKind): Promise<T[]> {
     return (

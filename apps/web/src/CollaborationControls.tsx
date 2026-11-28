@@ -7,7 +7,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { ErrorNotice, Modal } from "./components";
-import { draftKey, planContent, useStoredDraft } from "./conversation";
+import { planContent, useDraftKey, useStoredDraft } from "./conversation";
 import { formatDate, messageOf } from "./model";
 
 export function ConfirmedResearchContext({
@@ -86,6 +86,7 @@ export function QuestionsDialog({
   question: UserQuestions;
   close: () => void;
 }) {
+  const draftKey = useDraftKey();
   const client = useQueryClient();
   const [answers, setAnswers] = useStoredDraft<Record<string, string>>(
     draftKey(question.taskId, `answers:${question.id}`),
@@ -199,6 +200,7 @@ export function PlanEditor({
   plan: ResearchPlan;
   requestRevision: () => void;
 }) {
+  const draftKey = useDraftKey();
   const client = useQueryClient();
   const [draft, setDraft] = useStoredDraft(
     draftKey(plan.taskId, `plan:${plan.id}`),

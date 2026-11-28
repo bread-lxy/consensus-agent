@@ -6,19 +6,34 @@ import {
   useRef,
   useState,
 } from "react";
+import { accountStorageKey, useAccount } from "./account";
 import { requestTarget } from "./connection";
 
-// Include the service address so two connected workspaces never share drafts.
-export function draftKey(taskId: string, kind: string) {
-  return `consensus:conversation:v1:${requestTarget("/api/")}:${taskId}:${kind}`;
+export function draftKey(taskId: string, kind: string, userId = "anonymous") {
+  return accountStorageKey(userId, `conversation:${taskId}:${kind}`);
+}
+export function useDraftKey() {
+  const account = useAccount();
+  return (taskId: string, kind: string) => draftKey(taskId, kind, account?.id);
 }
 
 export function useStoredDraft<T>(key: string, initial: T) {
+  const account = useAccount();
   const initialValue = useRef(initial);
   initialValue.current = initial;
   const read = (storageKey: string): T => {
     try {
-      const saved = localStorage.getItem(storageKey);
+      let saved = localStorage.getItem(storageKey);
+      const prefix = account
+        ? accountStorageKey(account.id, "conversation:")
+        : "";
+      // Only the original account can inherit drafts from the former password-only workspace.
+      // The existing persistence effect saves this value under the account's own key.
+      if (saved === null && account?.legacy && storageKey.startsWith(prefix)) {
+        saved = localStorage.getItem(
+          `consensus:conversation:v1:${requestTarget("/api/")}:${storageKey.slice(prefix.length)}`,
+        );
+      }
       return saved ? (JSON.parse(saved) as T) : initialValue.current;
     } catch {
       return initialValue.current;
