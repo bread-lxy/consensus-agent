@@ -152,13 +152,15 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
                 <BookOpen size={17} />
                 研究任务
               </NavLink>
+            </nav>
+            <nav className="secondary-nav" aria-label="工作台设置">
               <NavLink to="/strategies">
-                <GitBranch size={17} />
-                策略版本
+                <GitBranch size={16} />
+                研究方法与评估
               </NavLink>
               <NavLink to="/guide">
-                <CircleHelp size={17} />
-                使用与测试
+                <CircleHelp size={16} />
+                帮助
               </NavLink>
             </nav>
             <div className="sidebar-footer">

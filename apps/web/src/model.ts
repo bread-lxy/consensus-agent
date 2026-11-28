@@ -102,11 +102,21 @@ export function researchInput(values: {
   };
 }
 
+export interface StreamDraft {
+  text: string;
+  itemId: string | null;
+  messageId: string | null;
+  runId: string | null;
+  createdAt: string;
+  finalized: boolean;
+}
 export interface StreamState {
   events: ResearchEvent[];
-  drafts: Record<string, string>;
+  drafts: Record<string, StreamDraft>;
 }
 export const emptyStream = (): StreamState => ({ events: [], drafts: {} });
+const stringValue = (value: unknown): string | null =>
+  typeof value === "string" && value.length > 0 ? value : null;
 export function reduceStream(
   state: StreamState,
   event: ResearchEvent,
@@ -115,25 +125,87 @@ export function reduceStream(
     return state;
   let drafts = state.drafts;
   if (event.type === "agent.delta" && typeof event.data.text === "string") {
+    const itemId = stringValue(event.data.itemId);
+    const key = itemId ?? "current";
+    const previous = drafts[key];
+    drafts = {
+      ...drafts,
+      [key]: {
+        text: (previous?.text ?? "") + event.data.text,
+        itemId: itemId ?? previous?.itemId ?? null,
+        messageId: previous?.messageId ?? null,
+        runId: stringValue(event.data.runId) ?? previous?.runId ?? null,
+        createdAt: previous?.createdAt ?? event.timestamp,
+        finalized: false,
+      },
+    };
+  }
+  if (event.type === "message.assistant") {
+    const itemId = stringValue(event.data.itemId);
+    const messageId = stringValue(event.data.messageId);
     const key =
-      typeof event.data.itemId === "string" ? event.data.itemId : "current";
-    drafts = { ...drafts, [key]: (drafts[key] ?? "") + event.data.text };
+      itemId ??
+      (messageId && drafts[messageId] ? messageId : undefined) ??
+      Object.keys(drafts).find((candidate) => !drafts[candidate]?.finalized) ??
+      "current";
+    const previous = drafts[key];
+    const text = stringValue(event.data.text) ?? previous?.text ?? "";
+    if (text) {
+      drafts = {
+        ...drafts,
+        [key]: {
+          text,
+          itemId: itemId ?? previous?.itemId ?? null,
+          messageId: messageId ?? previous?.messageId ?? null,
+          runId: stringValue(event.data.runId) ?? previous?.runId ?? null,
+          createdAt: previous?.createdAt ?? event.timestamp,
+          finalized: true,
+        },
+      };
+    }
   }
   if (
-    event.type === "message.assistant" ||
-    (event.type === "status" &&
-      [
-        "completed",
-        "completed_with_gaps",
-        "failed",
-        "cancelled",
-        "interrupted",
-        "waiting_provider",
-        "waiting_user",
-      ].includes(String(event.data.status)))
-  )
-    drafts = {};
+    event.type === "status" &&
+    [
+      "completed",
+      "completed_with_gaps",
+      "failed",
+      "cancelled",
+      "interrupted",
+      "waiting_provider",
+      "waiting_user",
+    ].includes(String(event.data.status))
+  ) {
+    // Keep a completed draft until the persisted message arrives. This makes
+    // the streaming and saved states one continuous assistant bubble.
+    drafts = Object.fromEntries(
+      Object.entries(drafts).filter(([, draft]) => draft.finalized),
+    );
+  }
   return { events: [...state.events, event].slice(-300), drafts };
+}
+export function visibleStreamDrafts(
+  drafts: Record<string, StreamDraft>,
+  messages: Array<{
+    id: string;
+    role: "user" | "assistant";
+    content: string;
+    itemId?: string | null;
+    runId: string | null;
+  }>,
+): Array<[string, StreamDraft]> {
+  return Object.entries(drafts).filter(
+    ([, draft]) =>
+      !messages.some(
+        (message) =>
+          message.role === "assistant" &&
+          ((draft.messageId && message.id === draft.messageId) ||
+            (draft.itemId && message.itemId === draft.itemId) ||
+            (draft.finalized &&
+              message.content === draft.text &&
+              (!draft.runId || message.runId === draft.runId))),
+      ),
+  );
 }
 export function eventSummary(event: ResearchEvent): {
   label: string;

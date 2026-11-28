@@ -238,7 +238,7 @@ try {
   await page.getByRole("tab", { name: /洞察/ }).click();
   await page.getByText(hypothesis.counterEvidenceSearch).waitFor();
   await save("hypothesis-desktop");
-  await page.getByRole("tab", { name: "研究报告", exact: true }).click();
+  await page.getByRole("tab", { name: "报告与版本", exact: true }).click();
   await page.getByRole("heading", { name: "界面测试研究报告" }).waitFor();
   await save("report-desktop");
   await page.getByRole("button", { name: "证据 1", exact: true }).click();
@@ -265,7 +265,7 @@ try {
     dimensions.contentWidth <= dimensions.width,
     "Research details must fit a narrow screen",
   );
-  await page.getByRole("link", { name: "策略版本", exact: true }).click();
+  await page.getByRole("link", { name: "研究方法与评估", exact: true }).click();
   await page.getByText("存在缺失的真实任务成绩，不能启用策略。").waitFor();
   assert.equal(
     await page.getByRole("button", { name: "启用此候选策略" }).isEnabled(),

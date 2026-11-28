@@ -1,4 +1,9 @@
-import type { Evidence } from "@consensus/contracts";
+import type {
+  ConversationState,
+  Evidence,
+  ResearchBundle,
+  ResearchTask,
+} from "@consensus/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -32,6 +37,7 @@ import {
   busyStatuses,
   formatDate,
   messageOf,
+  phaseLabel,
   resumableStatuses,
 } from "./model";
 import {
@@ -50,6 +56,93 @@ const views = new Set([
   "evidence",
   "revisions",
 ]);
+
+const researchStages = [
+  { id: "scope", label: "研究范围", target: null },
+  { id: "evidence", label: "证据资料", target: "evidence" },
+  { id: "consensus", label: "共识与分歧", target: "consensus" },
+  { id: "hypotheses", label: "待验证判断", target: "hypotheses" },
+  { id: "report", label: "报告与核查", target: "report" },
+] as const;
+
+function currentResearchStage(
+  task: ResearchTask,
+  bundle: ResearchBundle,
+  conversation?: ConversationState,
+) {
+  const phase = `${task.phase} ${conversation?.stage ?? ""}`.toLowerCase();
+  if (
+    task.reportMarkdown.trim() ||
+    bundle.assessments.length > 0 ||
+    task.status === "completed" ||
+    task.status === "completed_with_gaps"
+  )
+    return 4;
+  if (
+    bundle.hypotheses.length > 0 ||
+    phase.includes("复核") ||
+    phase.includes("判断")
+  )
+    return 3;
+  if (bundle.consensus.length > 0 || phase.includes("共识")) return 2;
+  if (
+    bundle.evidence.length > 0 ||
+    phase.includes("采集") ||
+    phase.includes("研究") ||
+    conversation?.stage === "research"
+  )
+    return 1;
+  return 0;
+}
+
+function ResearchStageBar({
+  task,
+  bundle,
+  conversation,
+  openArtifact,
+}: {
+  task: ResearchTask;
+  bundle: ResearchBundle;
+  conversation?: ConversationState;
+  openArtifact: (target: ArtifactTarget) => void;
+}) {
+  const activeStage = currentResearchStage(task, bundle, conversation);
+  return (
+    <nav className="research-stage-bar" aria-label="研究阶段">
+      {researchStages.map((stage, index) => {
+        const state =
+          index < activeStage
+            ? "complete"
+            : index === activeStage
+              ? "active"
+              : "upcoming";
+        const content = (
+          <>
+            <span className="research-stage-index">
+              {index < activeStage ? "✓" : index + 1}
+            </span>
+            <span>{stage.label}</span>
+          </>
+        );
+        return stage.target ? (
+          <button
+            type="button"
+            key={stage.id}
+            className="research-stage"
+            data-state={state}
+            onClick={() => openArtifact(stage.target as ArtifactTarget)}
+          >
+            {content}
+          </button>
+        ) : (
+          <span key={stage.id} className="research-stage" data-state={state}>
+            {content}
+          </span>
+        );
+      })}
+    </nav>
+  );
+}
 
 export function ResearchDetail() {
   const { id = "" } = useParams();
@@ -290,6 +383,12 @@ export function ResearchDetail() {
                 </details>
               </div>
             </div>
+            <ResearchStageBar
+              task={research}
+              bundle={bundle}
+              conversation={conversation.data}
+              openArtifact={openArtifact}
+            />
             {research.error && (
               <TechnicalFailure
                 detail={research.error}
@@ -314,7 +413,7 @@ export function ResearchDetail() {
               </div>
               <div>
                 <dt>当前阶段</dt>
-                <dd>{research.phase}</dd>
+                <dd>{phaseLabel(research.phase)}</dd>
               </div>
               <div>
                 <dt>检索与研究策略</dt>

@@ -346,6 +346,7 @@ export class ResearchEngine {
           await this.conversation.reply(taskId, context.runId, {
             content: item.text,
             phase: item.phase === "final_answer" ? "delivery" : "commentary",
+            itemId: typeof item.id === "string" ? item.id : null,
           });
         else
           await this.repo.appendEvent(taskId, "message.assistant", {

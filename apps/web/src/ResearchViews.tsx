@@ -226,14 +226,28 @@ export function HypothesesView({ bundle, openEvidence }: ViewProps) {
 }
 
 export function RevisionsView({ bundle, openEvidence }: ViewProps) {
+  const latestAssessment = [...bundle.assessments].sort(
+    (left, right) =>
+      right.revision - left.revision ||
+      Date.parse(right.createdAt) - Date.parse(left.createdAt),
+  )[0];
+  const totalScore = latestAssessment
+    ? latestAssessment.dimensions.reduce(
+        (sum, dimension) => sum + dimension.score,
+        0,
+      )
+    : null;
+  const maxScore = latestAssessment
+    ? latestAssessment.dimensions.length * 4
+    : 0;
   return (
     <div className="tab-page">
       <header className="content-heading">
         <div>
-          <h2>研究修订</h2>
+          <h2>研究质量指标（RSI）</h2>
           <p>
-            当前版本 {bundle.task.revision} · 使用策略{" "}
-            {bundle.task.strategyVersion}
+            RSI
+            检查研究中的证据、共识、判断、时间口径、引用和独立评审是否满足当前研究标准。
           </p>
         </div>
       </header>
@@ -276,6 +290,33 @@ export function RevisionsView({ bundle, openEvidence }: ViewProps) {
         </Empty>
       ) : (
         <div className="assessment-list">
+          {latestAssessment && (
+            <section className="assessment-summary">
+              <div>
+                <span className="eyebrow">当前总分</span>
+                <strong>
+                  {totalScore} / {maxScore}
+                </strong>
+              </div>
+              <div>
+                <span className="eyebrow">最新检查</span>
+                <strong>{latestAssessment.passed ? "通过" : "需要修改"}</strong>
+              </div>
+              <div>
+                <span className="eyebrow">检查方式</span>
+                <strong>
+                  {latestAssessment.kind === "independent"
+                    ? "独立评审"
+                    : "程序检查"}
+                </strong>
+              </div>
+              <div>
+                <span className="eyebrow">标准版本</span>
+                <strong>{latestAssessment.rubricVersion}</strong>
+              </div>
+            </section>
+          )}
+          <h3 className="assessment-history-title">历史检查记录</h3>
           {[...bundle.assessments]
             .sort(
               (a, b) =>

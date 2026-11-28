@@ -628,6 +628,140 @@ describe("artifact versions and local drafts", () => {
       screen.queryByRole("region", { name: "选中文字操作" }),
     ).not.toBeInTheDocument();
   });
+  it("presents research outputs as a readable overview with traceable sections", () => {
+    const claimId = "88888888-8888-4888-8888-888888888888";
+    const consensusId = "99999999-9999-4999-8999-999999999999";
+    const hypothesisId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const assessmentId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const richBundle: ResearchBundle = {
+      ...bundle,
+      task: {
+        ...task,
+        reportMarkdown: "# 结论\n\n销量增长不能直接代表电池需求同步增长。",
+      },
+      evidence: [source],
+      claims: [
+        {
+          id: claimId,
+          taskId: task.id,
+          actor: "测试发布者",
+          statement: "销量与电池需求的变化存在时间差。",
+          subject: "需求判断",
+          stance: "supports",
+          evidenceIds: [source.id],
+          quote: source.excerpt,
+          period: "2026",
+          metric: null,
+          value: null,
+          unit: null,
+          createdAt: time,
+        },
+      ],
+      consensus: [
+        {
+          id: consensusId,
+          taskId: task.id,
+          asOf: time,
+          createdAt: time,
+          question: task.question,
+          samplingRules: "公开资料与独立来源",
+          evidenceIds: [source.id],
+          claimIds: [claimId],
+          summary: "公开资料普遍关注销量，需求口径仍有分歧。",
+          limitations: [],
+          positions: [
+            {
+              subject: "需求判断",
+              label: "销量是重要参考",
+              stance: "supports",
+              actors: ["测试发布者"],
+              claimIds: [claimId],
+            },
+          ],
+        },
+      ],
+      hypotheses: [
+        {
+          id: hypothesisId,
+          taskId: task.id,
+          consensusId,
+          title: "需求增长可能滞后于销量",
+          statement: "电池需求的增长会滞后于销量增长。",
+          divergence: "区别于销量与需求同步增长的主流假设。",
+          mechanism: "车型结构变化带来单车容量差异。",
+          evidenceIds: [source.id],
+          counterEvidenceIds: [],
+          counterEvidenceSearch: "尚未发现直接反证。",
+          falsifier: "连续两个季度单车容量与销量同步。",
+          resolutionDate: "2027-01-01T00:00:00.000Z",
+          prediction: "需求增速将低于销量增速。",
+          probability: null,
+          status: "pending",
+          outcome: null,
+          createdAt: time,
+          updatedAt: time,
+        },
+      ],
+      assessments: [
+        {
+          id: assessmentId,
+          taskId: task.id,
+          revision: 1,
+          createdAt: time,
+          rubricVersion: "test-rubric",
+          kind: "programmatic",
+          passed: true,
+          dimensions: [
+            {
+              key: "evidence",
+              label: "证据完整性",
+              score: 3,
+              reason: "测试用核查结果",
+            },
+          ],
+          findings: [],
+          criteria: [],
+          suggestedActions: [],
+        },
+      ],
+    };
+    mount(
+      <ResearchArtifacts
+        target="overview"
+        bundle={richBundle}
+        conversation={{ ...state, deliveries: [delivery] }}
+        open={vi.fn()}
+        close={vi.fn()}
+        openEvidence={vi.fn()}
+        onSelection={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "研究总览" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "当前结论" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "证据与来源" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "主要观点与分歧" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "待验证判断" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "核查结果" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "最新产物" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("需求研究报告")).toBeInTheDocument();
+    expect(
+      screen.getByText(/销量增长不能直接代表电池需求同步增长/),
+    ).toBeInTheDocument();
+  });
 
   it("reads a different task draft without writing the previous task's content into it", async () => {
     localStorage.setItem(

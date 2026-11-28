@@ -56,8 +56,10 @@ try {
     .fill("浏览器验证输入，仅打开表单，不发起研究。");
   await save("new-research-desktop");
   await page.getByRole("button", { name: "取消", exact: true }).click();
-  await page.getByRole("link", { name: "策略版本", exact: true }).click();
-  await page.getByRole("heading", { name: "策略版本", exact: true }).waitFor();
+  await page.getByRole("link", { name: "研究方法与评估", exact: true }).click();
+  await page
+    .getByRole("heading", { name: "研究方法与评估", exact: true })
+    .waitFor();
   await save("strategies-desktop");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("http://localhost:4310/research", {

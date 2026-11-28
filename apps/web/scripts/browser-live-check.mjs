@@ -91,7 +91,7 @@ try {
     externalRequests,
   };
   if (bundle.task.reportMarkdown) {
-    await page.getByRole("tab", { name: "研究报告", exact: true }).click();
+    await page.getByRole("tab", { name: "报告与版本", exact: true }).click();
     await page.locator(".report-page .markdown").waitFor();
     await screenshot("live-report");
     const citations = page.locator(".report-page .reference-button");
@@ -155,7 +155,7 @@ try {
     }
     await page.setViewportSize({ width: 390, height: 844 });
     const tabs = [
-      ["report", "研究报告"],
+      ["report", "报告与版本"],
       ["evidence", /^证据/],
       ["consensus", /^共识/],
       ["hypotheses", /^洞察/],
@@ -177,7 +177,7 @@ try {
       );
       checks.mobile.push({ view: name, ...dimensions });
     }
-    await page.getByRole("tab", { name: "研究报告", exact: true }).click();
+    await page.getByRole("tab", { name: "报告与版本", exact: true }).click();
     await resetPanel();
     const firstTable = page.locator(".report-page .markdown-table").first();
     if (await firstTable.count()) {

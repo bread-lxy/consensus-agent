@@ -32,7 +32,13 @@ import {
   useDraftKey,
   useStoredDraft,
 } from "./conversation";
-import { busyStatuses, eventSummary, formatDate, messageOf } from "./model";
+import {
+  busyStatuses,
+  eventSummary,
+  formatDate,
+  messageOf,
+  visibleStreamDrafts,
+} from "./model";
 import {
   type ArtifactTarget,
   DeliveryLink,
@@ -340,7 +346,9 @@ export function ResearchProcess({
     input.current?.focus();
     clearSelection();
   }, [selectionRequest, setMessage, setSelection, clearSelection]);
-  const draftText = Object.values(stream.drafts).join("\n\n");
+  const messages = conversation?.messages ?? [];
+  const liveDrafts = visibleStreamDrafts(stream.drafts, messages);
+  const draftText = liveDrafts.map(([, draft]) => draft.text).join("\n\n");
   const activityVersion = `${conversation?.messages.length}:${conversation?.runs.map((run) => `${run.id}:${run.updatedAt}`).join()}:${conversation?.questions.map((question) => question.answeredAt).join()}:${conversation?.plans.map((approved) => approved.approvedAt).join()}:${draftText}:${send.isPending}:${pendingQuestion?.id}:${plan?.version}`;
   useEffect(() => {
     if (!activityVersion || !scroller.current) return;
@@ -353,7 +361,6 @@ export function ResearchProcess({
       setDismissed((current) => [...new Set([...current, questionId])]);
     setQuestionId(null);
   };
-  const messages = conversation?.messages ?? [];
   const runs = conversation?.runs ?? [];
   const entries = [
     ...messages
@@ -444,15 +451,18 @@ export function ResearchProcess({
         ) : error ? (
           <ErrorNotice message={messageOf(error)} retry={retry} />
         ) : null}
-        {!pending && !error && entries.length === 0 && (
-          <div className="conversation-empty">
-            <span className="eyebrow">开始协作研究</span>
-            <h2>研究问题已收到</h2>
-            <p>
-              助手将先询问影响研究方向的关键问题，然后提供可编辑的计划。你确认计划后，研究开始。
-            </p>
-          </div>
-        )}
+        {!pending &&
+          !error &&
+          entries.length === 0 &&
+          liveDrafts.length === 0 && (
+            <div className="conversation-empty">
+              <span className="eyebrow">开始协作研究</span>
+              <h2>研究问题已收到</h2>
+              <p>
+                助手将先询问影响研究方向的关键问题，然后提供可编辑的计划。你确认计划后，研究开始。
+              </p>
+            </div>
+          )}
         {conversation?.mode === "legacy" && (
           <p className="legacy-notice">
             历史研究记录。已有报告和资料保存在“查看成果”中；你可以继续提出问题。
@@ -544,19 +554,28 @@ export function ResearchProcess({
             <p>{send.variables.message}</p>
           </article>
         )}
-        {draftText && (
-          <div className="streaming-preview">
-            <span className="streaming-label">
-              <LoaderCircle className="spin" size={13} />
-              助手正在回复
-            </span>
+        {liveDrafts.map(([key, draft]) => (
+          <article
+            className="chat-message chat-assistant streaming-message"
+            key={`stream:${key}`}
+          >
+            <header>
+              <span className="message-author">研究助手</span>
+              {!draft.finalized && (
+                <span className="streaming-label">
+                  <LoaderCircle className="spin" size={12} />
+                  正在回复
+                </span>
+              )}
+            </header>
             <Markdown
-              text={draftText}
+              text={draft.text}
               evidence={evidence}
               onEvidence={openEvidence}
+              onArtifact={(id) => openArtifact(`delivery:${id}`)}
             />
-          </div>
-        )}
+          </article>
+        ))}
         {!activeRun &&
           !draftText &&
           !pendingQuestion &&

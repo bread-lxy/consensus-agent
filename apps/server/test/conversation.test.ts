@@ -393,8 +393,14 @@ describe("durable research conversation", () => {
       content: "报告已更新。",
       phase: "delivery",
       artifactIds: [second.id],
+      itemId: "agent-item-1",
     });
     expect(reply.artifactIds).toEqual([second.id]);
+    expect(reply.itemId).toBe("agent-item-1");
+    expect(repo.events.at(-1)).toMatchObject({
+      type: "message.assistant",
+      data: { messageId: reply.id, itemId: "agent-item-1" },
+    });
     expect(
       (await service.state(task.id)).messages.filter(
         (message) => message.id === reply.id,

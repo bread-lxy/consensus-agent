@@ -117,6 +117,9 @@ export class ConversationService {
         taskId: task.id,
         role: event.type === "message.user" ? "user" : "assistant",
         content: String(event.data.text ?? event.data.content ?? ""),
+        ...(typeof event.data.itemId === "string"
+          ? { itemId: event.data.itemId }
+          : {}),
         phase: "legacy",
         priority: "immediate",
         status: "handled",
@@ -240,6 +243,7 @@ export class ConversationService {
       await repo.appendEvent(taskId, "message.user", {
         text: message.content,
         messageId: message.id,
+        ...(message.itemId ? { itemId: message.itemId } : {}),
         phase: message.phase,
         priority: message.priority,
         status: message.status,
@@ -453,6 +457,7 @@ export class ConversationService {
       content: string;
       phase: "commentary" | "delivery";
       artifactIds?: string[];
+      itemId?: string | null;
     },
   ): Promise<ConversationMessage> {
     const value = z
@@ -460,6 +465,7 @@ export class ConversationService {
         content: z.string().trim().min(1).max(100000),
         phase: z.enum(["commentary", "delivery"]),
         artifactIds: z.array(idSchema).max(20).default([]),
+        itemId: z.string().trim().min(1).max(300).nullable().optional(),
       })
       .parse(input);
     return this.serial(taskId, async (repo) => {
@@ -495,6 +501,7 @@ export class ConversationService {
       await repo.appendEvent(taskId, "message.assistant", {
         text: message.content,
         messageId: message.id,
+        ...(message.itemId ? { itemId: message.itemId } : {}),
         phase: message.phase,
         runId,
         artifactIds: message.artifactIds,

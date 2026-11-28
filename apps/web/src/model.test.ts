@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { emptyStream, reduceStream, researchInput } from "./model";
+import {
+  emptyStream,
+  reduceStream,
+  researchInput,
+  visibleStreamDrafts,
+} from "./model";
 import { event } from "./test/fixtures";
 
 describe("research event reconstruction", () => {
@@ -12,19 +17,75 @@ describe("research event reconstruction", () => {
     expect(reduceStream(state, delta)).toBe(state);
     expect(
       reduceStream(state, event("2", "status", { status: "running" })).drafts,
-    ).toEqual({ "answer-1": "研究内容" });
+    ).toEqual({
+      "answer-1": expect.objectContaining({
+        text: "研究内容",
+        itemId: "answer-1",
+        finalized: false,
+      }),
+    });
   });
-  it("replaces live text with the persisted assistant message and clears interrupted output", () => {
+  it("keeps the finalized draft until the persisted assistant message can replace it", () => {
     const state = reduceStream(
       emptyStream(),
-      event("1", "agent.delta", { text: "尚未完成" }),
+      event("1", "agent.delta", { itemId: "answer-1", text: "尚未完成" }),
     );
     expect(
-      reduceStream(state, event("2", "message.assistant", { text: "已经完成" }))
-        .drafts,
-    ).toEqual({});
+      reduceStream(
+        state,
+        event("2", "message.assistant", {
+          itemId: "answer-1",
+          messageId: "message-1",
+          text: "已经完成",
+        }),
+      ).drafts,
+    ).toEqual({
+      "answer-1": expect.objectContaining({
+        text: "已经完成",
+        messageId: "message-1",
+        finalized: true,
+      }),
+    });
     expect(
-      reduceStream(state, event("3", "status", { status: "waiting_provider" }))
+      reduceStream(
+        reduceStream(
+          state,
+          event("2", "message.assistant", {
+            itemId: "answer-1",
+            messageId: "message-1",
+            text: "已经完成",
+          }),
+        ),
+        event("3", "status", { status: "completed" }),
+      ).drafts,
+    ).not.toEqual({});
+  });
+
+  it("hides a stream draft once the saved message has the same item id", () => {
+    const state = reduceStream(
+      emptyStream(),
+      event("1", "agent.delta", { itemId: "answer-1", text: "已保存的回答" }),
+    );
+    expect(
+      visibleStreamDrafts(state.drafts, [
+        {
+          id: "message-1",
+          role: "assistant",
+          content: "已保存的回答",
+          itemId: "answer-1",
+          runId: null,
+        },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("clears an unfinished draft when the run ends without an assistant message", () => {
+    const state = reduceStream(
+      emptyStream(),
+      event("1", "agent.delta", { itemId: "answer-1", text: "尚未完成" }),
+    );
+    expect(
+      reduceStream(state, event("2", "status", { status: "waiting_provider" }))
         .drafts,
     ).toEqual({});
   });

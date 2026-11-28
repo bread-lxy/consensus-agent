@@ -20,6 +20,8 @@ export const ConversationMessage = z.object({
   taskId: z.string(),
   role: z.enum(["user", "assistant"]),
   content: z.string(),
+  // Runtime agent message item id. Older persisted messages do not have it.
+  itemId: z.string().nullable().optional(),
   phase: z.enum(["commentary", "delivery", "legacy"]),
   priority: MessagePriority,
   status: z.enum(["received", "queued", "processing", "handled", "withdrawn"]),
