@@ -149,6 +149,60 @@ const bundle = {
   assessments: [assessment],
   criteria: [criteria],
 };
+const conversation = {
+  mode: "interactive",
+  stage: "research",
+  messages: [
+    {
+      id: "message-user",
+      taskId: task.id,
+      role: "user",
+      content: task.question,
+      phase: "delivery",
+      priority: "immediate",
+      status: "handled",
+      runId: null,
+      createdAt: now,
+      updatedAt: now,
+      artifactIds: [],
+    },
+    {
+      id: "message-assistant",
+      taskId: task.id,
+      role: "assistant",
+      content: "已整理公开样本。[evidence:" + source.id + "]",
+      phase: "delivery",
+      priority: "immediate",
+      status: "handled",
+      runId: null,
+      createdAt: now,
+      updatedAt: now,
+      artifactIds: ["delivery-test"],
+      itemId: "fixture-answer",
+    },
+  ],
+  runs: [],
+  questions: [],
+  plans: [],
+  deliveries: [
+    {
+      id: "delivery-test",
+      taskId: task.id,
+      runId: null,
+      kind: "report",
+      title: "界面测试研究报告",
+      summary: "测试报告摘要。",
+      version: 1,
+      contentMarkdown: task.reportMarkdown,
+      evidenceIds: [source.id],
+      createdAt: now,
+      taskRevision: 1,
+    },
+  ],
+  activeRunId: null,
+  pendingQuestionId: null,
+  latestPlanId: null,
+};
 const inspection = evaluation();
 const artifactDir = new URL("../output/playwright/", import.meta.url);
 await mkdir(artifactDir, { recursive: true });
@@ -173,7 +227,11 @@ await page.route("**/api/**", async (route) => {
       body: JSON.stringify(body),
     });
   if (path === "/api/session")
-    return respond({ authenticated: true, setupRequired: false });
+    return respond({
+      authenticated: true,
+      setupRequired: false,
+      user: { id: "fixture-user", username: "fixture", legacy: false },
+    });
   if (path === "/api/runtime")
     return respond({
       ready: true,
@@ -194,6 +252,8 @@ await page.route("**/api/**", async (route) => {
         },
       ],
     });
+  if (path === "/api/research/" + task.id + "/conversation")
+    return respond(conversation);
   if (path.endsWith("/events"))
     return route.fulfill({
       contentType: "text/event-stream",
@@ -232,16 +292,33 @@ try {
   await page.getByRole("heading", { name: task.title, exact: true }).waitFor();
   await page.getByText("已整理公开样本。", { exact: false }).waitFor();
   await save("process-desktop");
-  await page.getByRole("tab", { name: /共识/ }).click();
+  await page.getByRole("button", { name: "查看成果", exact: true }).click();
+  await page.getByRole("heading", { name: "研究总览", exact: true }).waitFor();
+  await page
+    .getByRole("button", { name: "主要观点与分歧", exact: true })
+    .first()
+    .click();
   await page.getByRole("heading", { name: consensus.question }).waitFor();
   await save("consensus-desktop");
-  await page.getByRole("tab", { name: /洞察/ }).click();
+  await page
+    .getByRole("button", { name: "待验证判断", exact: true })
+    .first()
+    .click();
   await page.getByText(hypothesis.counterEvidenceSearch).waitFor();
   await save("hypothesis-desktop");
-  await page.getByRole("tab", { name: "报告与版本", exact: true }).click();
-  await page.getByRole("heading", { name: "界面测试研究报告" }).waitFor();
+  await page
+    .getByRole("button", { name: "报告与版本", exact: true })
+    .first()
+    .click();
+  await page
+    .getByRole("heading", { name: "界面测试研究报告" })
+    .last()
+    .waitFor();
   await save("report-desktop");
-  await page.getByRole("button", { name: "证据 1", exact: true }).click();
+  await page
+    .getByRole("button", { name: "证据 1", exact: true })
+    .last()
+    .click();
   await page
     .getByText(
       "浏览器测试保存的完整原文。这里只验证全文来自独立接口，内容不会写入研究数据库。",
@@ -249,12 +326,15 @@ try {
     .waitFor();
   await save("evidence-desktop");
   await page.getByRole("button", { name: "关闭证据" }).click();
-  await page.getByRole("tab", { name: /修订记录/ }).click();
+  await page
+    .getByRole("button", { name: "核查结果", exact: true })
+    .first()
+    .click();
   await page.getByText("查看 1 项标准").click();
   await page.getByText("每条判断提供原始证据。").waitFor();
   await save("revisions-desktop");
+  await page.getByRole("button", { name: "关闭成果面板" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("tab", { name: "研究过程", exact: true }).click();
 
   await save("process-mobile");
   const dimensions = await page.evaluate(() => ({
