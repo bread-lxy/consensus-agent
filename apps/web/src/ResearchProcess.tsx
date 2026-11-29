@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { AgentActivityNetwork } from "./AgentActivityNetwork";
 import { ApiError, api } from "./api";
 import {
   ConfirmedResearchContext,
@@ -568,6 +569,15 @@ export function ResearchProcess({
       className="conversation-panel collaborative-conversation"
       aria-label="研究对话"
     >
+      {!pending && !error && (
+        <AgentActivityNetwork
+          task={task}
+          events={stream.events}
+          runs={runs}
+          stage={conversation?.stage ?? "clarification"}
+          onOpenEvent={openEvent}
+        />
+      )}
       <div
         className="conversation-scroll"
         ref={scroller}
