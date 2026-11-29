@@ -352,6 +352,19 @@ export async function createApp(services: ApplicationServices) {
     await services.enqueue(id);
     return { accepted: true };
   });
+  app.get("/api/research/:id/events/:eventId", async (request, reply) => {
+    const { id, eventId } = z
+      .object({
+        id: identifier,
+        eventId: z.coerce.number().int().positive(),
+      })
+      .parse(request.params);
+    if (!(await services.repo.getTask(id)))
+      return reply.code(404).send({ error: "研究任务不存在" });
+    const events = await services.repo.listEvents(id, Math.max(0, eventId - 1));
+    const event = events.find((item) => Number(item.id) === eventId);
+    return event ?? reply.code(404).send({ error: "事件不存在" });
+  });
   app.get("/api/research/:id/events", async (request, reply) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
     if (!(await services.repo.getTask(id)))

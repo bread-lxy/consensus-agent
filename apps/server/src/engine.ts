@@ -6,6 +6,7 @@ import type {
   ResearchTask,
   RuntimeStatus,
   StrategyVersion,
+  WorkRunFailure,
   WorkRunKind,
 } from "@consensus/contracts";
 import { type Job, PgBoss } from "pg-boss";
@@ -43,6 +44,10 @@ interface ActiveResearch {
   wakeRequested: boolean;
   runId?: string;
   review?: boolean;
+  currentOperationId?: string;
+  currentOperationLabel?: string;
+  lastSuccessfulOperation?: string;
+  failure?: WorkRunFailure;
 }
 interface ConversationExecution {
   phase: "research" | "review" | "complete";
@@ -62,6 +67,82 @@ const record = (value: unknown): Record<string, unknown> =>
     : {};
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+const MAX_EVENT_VALUE_LENGTH = 16_384;
+const sensitiveKey =
+  /(authorization|bearer|cookie|password|secret|token|api[-_]?key)/i;
+function boundedValue(value: unknown): unknown {
+  if (value === undefined || value === null) return value;
+  if (typeof value === "string") {
+    return value.length > MAX_EVENT_VALUE_LENGTH
+      ? { value: value.slice(0, MAX_EVENT_VALUE_LENGTH), truncated: true }
+      : value;
+  }
+  if (Array.isArray(value))
+    return value.slice(0, 200).map((item) => boundedValue(item));
+  if (typeof value === "object") {
+    const source = value as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(source).map(([key, item]) => [
+        key,
+        sensitiveKey.test(key) ? "[REDACTED]" : boundedValue(item),
+      ]),
+    );
+  }
+  return value;
+}
+function timestampFromMs(value: unknown): string | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? new Date(value).toISOString()
+    : undefined;
+}
+function operationFields(item: Record<string, unknown>, status?: string) {
+  const fields: Record<string, unknown> = {
+    operationId: typeof item.id === "string" ? item.id : undefined,
+    name: item.type,
+    itemId: item.id,
+    status,
+    ...(timestampFromMs(item.startedAtMs)
+      ? { startedAt: timestampFromMs(item.startedAtMs) }
+      : {}),
+    ...(timestampFromMs(item.completedAtMs)
+      ? { endedAt: timestampFromMs(item.completedAtMs) }
+      : {}),
+  };
+  if (typeof item.durationMs === "number") fields.durationMs = item.durationMs;
+  if (typeof item.tool === "string") fields.tool = item.tool;
+  if (typeof item.server === "string") fields.server = item.server;
+  if (typeof item.query === "string") fields.query = boundedValue(item.query);
+  if (typeof item.action === "string")
+    fields.action = boundedValue(item.action);
+  if (typeof item.command === "string")
+    fields.command = boundedValue(item.command);
+  if (typeof item.cwd === "string") fields.cwd = boundedValue(item.cwd);
+  if (typeof item.exitCode === "number" || item.exitCode === null)
+    fields.exitCode = item.exitCode;
+  if (item.arguments !== undefined) fields.input = boundedValue(item.arguments);
+  if (item.result !== undefined) fields.output = boundedValue(item.result);
+  if (item.aggregatedOutput !== undefined)
+    fields.output = boundedValue(item.aggregatedOutput);
+  if (item.error !== undefined) fields.error = boundedValue(item.error);
+  return Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => value !== undefined),
+  );
+}
+function failureCode(error: unknown): string {
+  const code = record(error).code;
+  if (typeof code === "string" && code) return code;
+  const message = messageOf(error);
+  if (/timeout|timed out|no progress/i.test(message)) return "TIMEOUT";
+  if (/abort|interrupt|cancel/i.test(message)) return "INTERRUPTED";
+  if (/connect|socket|transport|network|stream/i.test(message))
+    return "CONNECTION_ERROR";
+  return "EXECUTION_ERROR";
+}
+function retryableFailure(error: unknown): boolean {
+  return /timeout|timed out|no progress|abort|interrupt|cancel|connect|socket|transport|network|stream|rate.?limit|capacity|provider/i.test(
+    messageOf(error),
+  );
+}
 
 export class ResearchEngine {
   private readonly boss: PgBoss;
@@ -304,6 +385,7 @@ export class ResearchEngine {
     context: { runId?: string; review?: boolean },
   ) {
     const params = record(event.params);
+    const active = this.active.get(taskId);
     if (event.method === "turn/started" && !context.review) {
       const turn = record(params.turn);
       await this.repo.updateTask(taskId, {
@@ -325,7 +407,6 @@ export class ResearchEngine {
         !item.error
       ) {
         const state = await this.conversation.state(taskId);
-        const active = this.active.get(taskId);
         if (
           active?.runId === context.runId &&
           ["awaiting_answers", "awaiting_plan"].includes(state.stage)
@@ -355,20 +436,30 @@ export class ResearchEngine {
             itemId: item.id,
             runId: context.runId ?? null,
           });
-      } else if (!["reasoning", "userMessage"].includes(String(item.type)))
+      } else if (!["reasoning", "userMessage"].includes(String(item.type))) {
+        const operation = operationFields(
+          item,
+          item.error ? "failed" : String(item.status ?? "completed"),
+        );
+        if (active && typeof item.id === "string") {
+          active.currentOperationId = item.id;
+          active.currentOperationLabel = String(
+            item.type === "commandExecution"
+              ? `运行命令 ${item.command ?? ""}`
+              : item.type === "mcpToolCall"
+                ? `${item.server ?? "mcp"}.${item.tool ?? "unknown"}`
+                : item.type === "webSearch"
+                  ? `检索 ${item.query ?? "公开资料"}`
+                  : (item.tool ?? item.type),
+          ).trim();
+          if (!item.error && item.status !== "failed")
+            active.lastSuccessfulOperation = active.currentOperationLabel;
+        }
         await this.repo.appendEvent(taskId, "tool", {
-          name: item.type,
-          itemId: item.id,
+          ...operation,
           runId: context.runId ?? null,
-          status: item.status ?? (item.error ? "failed" : "completed"),
-          ...(item.error ? { error: item.error } : {}),
-          ...(item.type === "mcpToolCall"
-            ? { tool: item.tool, server: item.server }
-            : {}),
-          ...(item.type === "webSearch"
-            ? { query: item.query, action: item.action }
-            : {}),
         });
+      }
     } else if (event.method === "item/started") {
       const item = record(params.item);
       if (
@@ -394,29 +485,64 @@ export class ResearchEngine {
           };
           const activity =
             item.type === "webSearch"
-              ? "正在检索公开资料"
-              : activities[String(item.tool)];
+              ? `正在检索公开资料${item.query ? `：${item.query}` : ""}`
+              : item.type === "commandExecution"
+                ? `正在运行命令${item.command ? `：${item.command}` : ""}`
+                : (activities[String(item.tool)] ??
+                  (item.type === "mcpToolCall" && item.tool
+                    ? `正在调用 ${item.server ?? "mcp"}.${item.tool}`
+                    : undefined));
           if (activity)
             await this.conversation.activity(taskId, context.runId, activity);
         }
+        const operation = operationFields(item, "running");
+        if (active && typeof item.id === "string") {
+          active.currentOperationId = item.id;
+          active.currentOperationLabel = String(
+            item.type === "commandExecution"
+              ? `运行命令 ${item.command ?? ""}`
+              : item.type === "mcpToolCall"
+                ? `${item.server ?? "mcp"}.${item.tool ?? "unknown"}`
+                : item.type === "webSearch"
+                  ? `检索 ${item.query ?? "公开资料"}`
+                  : (item.tool ?? item.type),
+          ).trim();
+        }
         await this.repo.appendEvent(taskId, "tool", {
-          name: item.type,
-          itemId: item.id,
+          ...operation,
           runId: context.runId ?? null,
-          status: "running",
         });
       }
     } else if (event.method === "thread/tokenUsage/updated") {
       await this.repo.appendEvent(taskId, "usage", {
-        tokenUsage: params.tokenUsage,
+        tokenUsage: boundedValue(params.tokenUsage),
       });
     } else if (
       event.method === "error" ||
       event.method.startsWith("runtime/")
     ) {
+      const details = record(params);
+      const itemId =
+        typeof details.itemId === "string" ? details.itemId : undefined;
+      const command =
+        typeof details.command === "string" ? details.command : undefined;
+      const cwd = typeof details.cwd === "string" ? details.cwd : undefined;
+      const status =
+        event.method === "runtime/requestDenied"
+          ? "failed"
+          : event.method === "runtime/requestApproval"
+            ? details.autoApproved === true
+              ? "completed"
+              : "running"
+            : undefined;
       await this.repo.appendEvent(taskId, "runtime", {
         method: event.method,
-        details: params,
+        runId: context.runId ?? null,
+        ...(itemId ? { operationId: itemId, itemId } : {}),
+        ...(command ? { command } : {}),
+        ...(cwd ? { cwd } : {}),
+        ...(status ? { status } : {}),
+        details: boundedValue(params),
       });
     }
   }
@@ -1077,6 +1203,24 @@ export class ResearchEngine {
                     )
                   ? "waiting_provider"
                   : "failed";
+        const activeRun = this.active.get(taskId);
+        const failure = ["waiting_user", "queued"].includes(status)
+          ? undefined
+          : ({
+              code: failureCode(error),
+              phase: latest?.phase ?? "研究执行",
+              operationId: activeRun?.currentOperationId ?? null,
+              operationLabel: activeRun?.currentOperationLabel ?? null,
+              lastSuccessfulOperation:
+                activeRun?.lastSuccessfulOperation ?? null,
+              message: messageOf(error),
+              retryable: retryableFailure(error),
+              occurredAt: new Date().toISOString(),
+              details: {
+                signalReason: messageOf(controller.signal.reason),
+              },
+            } satisfies WorkRunFailure);
+        if (activeRun && failure) activeRun.failure = failure;
         const updated = await this.updateExecutionState(taskId, {
           status,
           phase:
@@ -1095,6 +1239,7 @@ export class ResearchEngine {
           await this.repo.appendEvent(taskId, "status", {
             status,
             error: messageOf(error),
+            ...(failure ? { failure } : {}),
           });
       }
     } finally {
@@ -1127,6 +1272,7 @@ export class ResearchEngine {
                     ? "failed"
                     : "interrupted",
               summary: current?.error ?? "执行已中断，已保存的研究可以继续",
+              failure: active.failure ?? null,
             });
           });
       } finally {

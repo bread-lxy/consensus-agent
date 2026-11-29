@@ -14,6 +14,7 @@ import {
   type ResearchTask,
   type UserQuestions,
   type WorkRun,
+  WorkRunFailure,
   WorkRunKind,
 } from "@consensus/contracts";
 import { z } from "zod";
@@ -378,6 +379,7 @@ export class ConversationService {
       status: Exclude<WorkRun["status"], "running">;
       summary?: string;
       activity?: string;
+      failure?: WorkRunFailure | null;
     },
   ): Promise<WorkRun> {
     const patch = z
@@ -385,6 +387,7 @@ export class ConversationService {
         status: z.enum(["completed", "waiting_user", "interrupted", "failed"]),
         summary: z.string().max(12000).optional(),
         activity: z.string().max(1500).optional(),
+        failure: WorkRunFailure.nullable().optional(),
       })
       .parse(input);
     return this.serial(taskId, async (repo) => {
@@ -430,6 +433,7 @@ export class ConversationService {
         summary: updated.summary,
         activity: updated.activity,
         endedAt: timestamp,
+        ...(updated.failure ? { failure: updated.failure } : {}),
       });
       return updated;
     });

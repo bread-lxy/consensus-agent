@@ -40,6 +40,18 @@ export const WorkRunKind = z.enum([
   "reply",
 ]);
 export type WorkRunKind = z.infer<typeof WorkRunKind>;
+export const WorkRunFailure = z.object({
+  code: z.string().min(1).max(120),
+  phase: z.string().max(300),
+  operationId: z.string().nullable().optional(),
+  operationLabel: z.string().nullable().optional(),
+  lastSuccessfulOperation: z.string().nullable().optional(),
+  message: z.string().max(4000),
+  retryable: z.boolean(),
+  occurredAt: z.string(),
+  details: z.record(z.unknown()).optional(),
+});
+export type WorkRunFailure = z.infer<typeof WorkRunFailure>;
 export const WorkRun = z.object({
   id: z.string().uuid(),
   taskId: z.string().uuid(),
@@ -57,6 +69,7 @@ export const WorkRun = z.object({
   updatedAt: z.string(),
   activity: z.string(),
   summary: z.string(),
+  failure: WorkRunFailure.nullable().optional(),
 });
 export type WorkRun = z.infer<typeof WorkRun>;
 export const QuestionInput = z.object({

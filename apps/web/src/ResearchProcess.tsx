@@ -1,5 +1,4 @@
 import type {
-  ConversationMessage,
   ConversationState,
   Evidence,
   MessagePriority,
@@ -46,26 +45,87 @@ import {
 } from "./ResearchArtifacts";
 import type { useResearchEvents } from "./useResearchEvents";
 
+function OperationDisclosure({
+  event,
+  openEvent,
+}: {
+  event: ResearchEvent;
+  openEvent: (eventId: string) => void;
+}) {
+  const summary = eventSummary(event);
+  const status = String(event.data.status ?? "");
+  return (
+    <details className="operation-row timeline-operation">
+      <summary>
+        <span className={`operation-status operation-${status}`}>
+          {status === "running" ? (
+            <LoaderCircle size={13} className="spin" />
+          ) : status === "failed" ? (
+            "!"
+          ) : (
+            "✓"
+          )}
+        </span>
+        <span className="operation-title">{summary.label}</span>
+        <span className="operation-detail">{summary.detail}</span>
+      </summary>
+      <div className="operation-inspector">
+        <dl>
+          <div>
+            <dt>时间</dt>
+            <dd>{formatDate(event.timestamp, true)}</dd>
+          </div>
+          {typeof event.data.durationMs === "number" && (
+            <div>
+              <dt>耗时</dt>
+              <dd>{event.data.durationMs} 毫秒</dd>
+            </div>
+          )}
+          {typeof event.data.status === "string" && (
+            <div>
+              <dt>状态</dt>
+              <dd>{event.data.status}</dd>
+            </div>
+          )}
+          {typeof event.data.error === "string" && (
+            <div>
+              <dt>错误</dt>
+              <dd>{event.data.error}</dd>
+            </div>
+          )}
+          {typeof event.data.exitCode === "number" && (
+            <div>
+              <dt>退出码</dt>
+              <dd>{event.data.exitCode}</dd>
+            </div>
+          )}
+        </dl>
+        <pre>{JSON.stringify(event.data, null, 2)}</pre>
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => openEvent(event.id)}
+        >
+          查看完整事件
+        </button>
+      </div>
+    </details>
+  );
+}
+
 function WorkActivity({
   run,
-  messages,
   events,
-  evidence,
-  openEvidence,
   waitingForInput,
+  openEvent = () => undefined,
 }: {
   run: WorkRun;
-  messages: ConversationMessage[];
   events: ResearchEvent[];
-  evidence: Evidence[];
-  openEvidence: (item: Evidence) => void;
   waitingForInput: boolean;
+  openEvent?: (eventId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [now, setNow] = useState(Date.now);
-  const [expandedCommentId, setExpandedCommentId] = useState<string | null>(
-    null,
-  );
   useEffect(() => {
     if (run.status !== "running") return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -74,7 +134,6 @@ function WorkActivity({
   const active = run.status === "running";
   const confirmationReceived =
     run.status === "waiting_user" && !waitingForInput;
-  const latestComment = messages.at(-1);
   const description = active
     ? run.activity || runLabels[run.kind]
     : confirmationReceived
@@ -82,13 +141,35 @@ function WorkActivity({
       : run.summary || run.activity || runLabels[run.kind];
   const technicalFailure =
     (run.status === "failed" || run.status === "interrupted") &&
-    isTechnicalFailure(description);
+    (Boolean(run.failure) || isTechnicalFailure(description));
   const progress = events.filter(
     (event) =>
-      ["phase", "tool", "assessment", "report.updated"].includes(event.type) &&
+      ["phase", "tool", "assessment", "report.updated", "runtime"].includes(event.type) &&
       event.timestamp >= run.startedAt &&
       (!run.endedAt || event.timestamp <= run.endedAt),
   );
+  const operations = new Map<string, ResearchEvent>();
+  for (const event of progress) {
+    const operationId = String(
+      event.data.operationId ?? event.data.itemId ?? event.id,
+    );
+    const previous = operations.get(operationId);
+    operations.set(operationId, {
+      ...(previous ?? event),
+      id: event.id,
+      timestamp: previous?.timestamp ?? event.timestamp,
+      data: { ...(previous?.data ?? {}), ...event.data },
+    });
+  }
+  const orderedOperations = [...operations.values()].sort((left, right) =>
+    left.timestamp.localeCompare(right.timestamp),
+  );
+  const visibleOperations = expanded ? orderedOperations : [];
+  const currentOperation = active
+    ? [...orderedOperations]
+        .reverse()
+        .find((event) => event.data.status === "running")
+    : undefined;
   return (
     <section
       className={`work-activity ${active ? "working" : ""}`}
@@ -125,46 +206,22 @@ function WorkActivity({
         <ChevronDown size={14} className={expanded ? "expanded" : ""} />
       </button>
       {technicalFailure ? (
-        <TechnicalFailure detail={description} />
+        <TechnicalFailure
+          detail={
+            run.failure
+              ? JSON.stringify(run.failure, null, 2)
+              : description
+          }
+        />
       ) : (
         <p className="work-current" role={active ? "status" : undefined}>
           {description}
         </p>
       )}
-      {active && !expanded && latestComment && (
-        <div className="work-latest-comment">
-          <div
-            className={
-              latestComment.content.length > 1600 &&
-              expandedCommentId !== latestComment.id
-                ? "work-comment-preview"
-                : ""
-            }
-          >
-            <Markdown
-              text={latestComment.content}
-              evidence={evidence}
-              onEvidence={openEvidence}
-            />
-          </div>
-          {latestComment.content.length > 1600 && (
-            <button
-              className="text-button"
-              type="button"
-              aria-expanded={expandedCommentId === latestComment.id}
-              onClick={() =>
-                setExpandedCommentId(
-                  expandedCommentId === latestComment.id
-                    ? null
-                    : latestComment.id,
-                )
-              }
-            >
-              {expandedCommentId === latestComment.id
-                ? "收起完整进展"
-                : "展开完整进展"}
-            </button>
-          )}
+      {currentOperation && (
+        <div className="work-current-operation" role="status">
+          <LoaderCircle size={14} className="spin" />
+          <span>{eventSummary(currentOperation).detail || eventSummary(currentOperation).label}</span>
         </div>
       )}
       {active && (
@@ -175,41 +232,32 @@ function WorkActivity({
             : ""}
         </p>
       )}
-      {expanded && (
+      {visibleOperations.length > 0 && (
         <div className="work-details">
-          {messages.map((message) => (
-            <div className="work-comment" key={message.id}>
-              <time dateTime={message.createdAt}>
-                {formatDate(message.createdAt, true)}
-              </time>
-              <Markdown
-                text={message.content}
-                evidence={evidence}
-                onEvidence={openEvidence}
+          <div className="operation-list">
+            {visibleOperations.map((event) => (
+              <OperationDisclosure
+                key={event.id}
+                event={event}
+                openEvent={openEvent}
               />
-            </div>
-          ))}
-          {progress.length > 0 && (
-            <details className="operation-details">
-              <summary>执行明细</summary>
-              <ol>
-                {progress.slice(-60).map((event) => {
-                  const summary = eventSummary(event);
-                  return (
-                    <li key={event.id}>
-                      <span>{summary.label}</span> {summary.detail}
-                    </li>
-                  );
-                })}
-              </ol>
-            </details>
-          )}
-          {messages.length === 0 && progress.length === 0 && (
-            <p className="muted">
-              已开始{runLabels[run.kind]}，后续进展将在这里更新。
-            </p>
-          )}
+            ))}
+          </div>
         </div>
+      )}
+      {!expanded && orderedOperations.length > 0 && (
+        <button
+          className="text-button operation-more"
+          type="button"
+          onClick={() => setExpanded(true)}
+        >
+          查看全部执行记录（{orderedOperations.length} 项）
+        </button>
+      )}
+      {expanded && orderedOperations.length === 0 && (
+        <p className="muted">
+          已开始{runLabels[run.kind]}，后续进展将在这里更新。
+        </p>
       )}
     </section>
   );
@@ -228,6 +276,7 @@ export function ResearchProcess({
   selectionRequest,
   clearSelection,
   startFollowUp,
+  openEvent = () => undefined,
 }: {
   task: ResearchTask;
   evidence: Evidence[];
@@ -241,6 +290,7 @@ export function ResearchProcess({
   selectionRequest: SelectionRequest | null;
   clearSelection: () => void;
   startFollowUp: (question?: string) => void;
+  openEvent?: (eventId: string) => void;
 }) {
   const draftKey = useDraftKey();
   const client = useQueryClient();
@@ -362,31 +412,29 @@ export function ResearchProcess({
     setQuestionId(null);
   };
   const runs = conversation?.runs ?? [];
-  const entries = [
+  const entries: Array<
+    | { at: string; id: string; kind: "message"; message: (typeof messages)[number] }
+    | { at: string; id: string; kind: "run"; run: WorkRun }
+    | { at: string; id: string; kind: "context"; context: NonNullable<ConversationState["questions"]>[number] | NonNullable<ConversationState["plans"]>[number] }
+    | { at: string; id: string; kind: "draft"; draft: (typeof liveDrafts)[number][1] }
+    | { at: string; id: string; kind: "operation"; event: ResearchEvent }
+  > = [
     ...messages
-      .filter(
-        (item) =>
-          item.status !== "withdrawn" &&
-          !(
-            item.role === "assistant" &&
-            item.phase === "commentary" &&
-            item.runId &&
-            runs.some((run) => run.id === item.runId)
-          ),
-      )
+      .filter((item) => item.status !== "withdrawn")
       .map((message) => ({
         at: message.createdAt,
-        id: message.id,
+        id:
+          message.role === "assistant" && message.itemId
+            ? `stream:${message.itemId}`
+            : message.id,
+        kind: "message" as const,
         message,
-        run: null,
-        context: null,
       })),
     ...runs.map((run) => ({
       at: run.startedAt,
       id: run.id,
+      kind: "run" as const,
       run,
-      message: null,
-      context: null,
     })),
     ...(conversation?.questions ?? []).flatMap((question) =>
       question.status === "answered" && question.answeredAt
@@ -394,9 +442,8 @@ export function ResearchProcess({
             {
               at: question.answeredAt,
               id: question.id,
+              kind: "context" as const,
               context: question,
-              message: null,
-              run: null,
             },
           ]
         : [],
@@ -407,13 +454,51 @@ export function ResearchProcess({
             {
               at: approved.approvedAt,
               id: `${approved.id}:${approved.version}`,
+              kind: "context" as const,
               context: approved,
-              message: null,
-              run: null,
             },
           ]
         : [],
     ),
+    ...liveDrafts.map(([key, draft]) => ({
+      at: draft.createdAt,
+      id: `stream:${key}`,
+      kind: "draft" as const,
+      draft,
+    })),
+    ...runs.flatMap((run) => {
+      if (run.status !== "running") return [];
+      const operations = new Map<string, ResearchEvent>();
+      for (const event of stream.events) {
+        if (
+          !["phase", "tool", "assessment", "report.updated", "runtime"].includes(
+            event.type,
+          ) ||
+          String(event.data.runId ?? "") !== run.id ||
+          event.timestamp < run.startedAt
+        )
+          continue;
+        const operationId = String(
+          event.data.operationId ?? event.data.itemId ?? event.id,
+        );
+        const previous = operations.get(operationId);
+        operations.set(operationId, {
+          ...(previous ?? event),
+          id: event.id,
+          timestamp: event.timestamp,
+          data: { ...(previous?.data ?? {}), ...event.data },
+        });
+      }
+      return [...operations.values()]
+        .sort((left, right) => left.timestamp.localeCompare(right.timestamp))
+        .slice(-5)
+        .map((event) => ({
+          at: event.timestamp,
+          id: `${run.id}:operation:${event.id}`,
+          kind: "operation" as const,
+          event,
+        }));
+    }),
   ].sort((a, b) => a.at.localeCompare(b.at));
   const queued = messages.filter(
     (item) => item.role === "user" && item.status === "queued",
@@ -469,26 +554,48 @@ export function ResearchProcess({
           </p>
         )}
         {entries.map((entry) =>
-          entry.run ? (
+          entry.kind === "run" ? (
             <WorkActivity
               key={entry.id}
               run={entry.run}
-              messages={messages.filter(
-                (item) =>
-                  item.runId === entry.run?.id &&
-                  item.role === "assistant" &&
-                  item.phase === "commentary",
-              )}
               events={stream.events}
-              evidence={evidence}
-              openEvidence={openEvidence}
+              openEvent={openEvent}
               waitingForInput={
                 pendingQuestion?.runId === entry.run.id ||
                 plan?.runId === entry.run.id
               }
             />
-          ) : entry.context ? (
+          ) : entry.kind === "context" ? (
             <ConfirmedResearchContext key={entry.id} context={entry.context} />
+          ) : entry.kind === "draft" ? (
+            <article
+              className="chat-message chat-assistant streaming-message"
+              key={entry.id}
+            >
+              <header>
+                <span className="message-author">研究助手</span>
+                {!entry.draft.finalized && (
+                  <span className="streaming-label">
+                    <LoaderCircle className="spin" size={12} />
+                    正在回复
+                  </span>
+                )}
+              </header>
+              <Markdown
+                text={entry.draft.text}
+                evidence={evidence}
+                onEvidence={openEvidence}
+                onArtifact={(artifactId) =>
+                  openArtifact(`delivery:${artifactId}`)
+                }
+              />
+            </article>
+          ) : entry.kind === "operation" ? (
+            <OperationDisclosure
+              key={entry.id}
+              event={entry.event}
+              openEvent={openEvent}
+            />
           ) : (
             entry.message && (
               <article
@@ -554,28 +661,6 @@ export function ResearchProcess({
             <p>{send.variables.message}</p>
           </article>
         )}
-        {liveDrafts.map(([key, draft]) => (
-          <article
-            className="chat-message chat-assistant streaming-message"
-            key={`stream:${key}`}
-          >
-            <header>
-              <span className="message-author">研究助手</span>
-              {!draft.finalized && (
-                <span className="streaming-label">
-                  <LoaderCircle className="spin" size={12} />
-                  正在回复
-                </span>
-              )}
-            </header>
-            <Markdown
-              text={draft.text}
-              evidence={evidence}
-              onEvidence={openEvidence}
-              onArtifact={(id) => openArtifact(`delivery:${id}`)}
-            />
-          </article>
-        ))}
         {!activeRun &&
           !draftText &&
           !pendingQuestion &&

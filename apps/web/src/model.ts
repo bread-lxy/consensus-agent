@@ -213,6 +213,20 @@ export function eventSummary(event: ResearchEvent): {
 } {
   const text = (key: string) =>
     typeof event.data[key] === "string" ? String(event.data[key]) : "";
+  const value = (key: string) => event.data[key];
+  const shortJson = (key: string) => {
+    const item = value(key);
+    if (item === undefined || item === null) return "";
+    if (typeof item === "string") return item;
+    try {
+      const serialized = JSON.stringify(item);
+      return serialized.length > 420
+        ? serialized.slice(0, 420) + "…"
+        : serialized;
+    } catch {
+      return "";
+    }
+  };
   switch (event.type) {
     case "message.user":
       return { label: "补充问题", detail: text("text") };
@@ -223,10 +237,7 @@ export function eventSummary(event: ResearchEvent): {
     case "phase":
       return { label: "研究阶段", detail: phaseLabel(text("phase")) };
     case "tool":
-      return {
-        label: "研究操作",
-        detail: [text("name"), text("status")].filter(Boolean).join(" · "),
-      };
+      return toolSummary(event, text, shortJson);
     case "assessment":
       return {
         label: "研究检查",
@@ -249,10 +260,109 @@ export function eventSummary(event: ResearchEvent): {
             ? `版本 ${event.data.revision}`
             : "",
       };
+    case "runtime": {
+      const method = text("method");
+      const details =
+        event.data.details && typeof event.data.details === "object"
+          ? (event.data.details as Record<string, unknown>)
+          : {};
+      const detailText = (key: string) =>
+        typeof details[key] === "string"
+          ? String(details[key])
+          : typeof event.data[key] === "string"
+            ? String(event.data[key])
+            : "";
+      const command = detailText("command");
+      const cwd = detailText("cwd");
+      const reason = detailText("reason") || detailText("message");
+      if (method === "runtime/requestApproval")
+        return {
+          label: details.autoApproved === true ? "命令已自动批准" : "命令等待审批",
+          detail: [command && `命令：${command}`, cwd && `目录：${cwd}`, reason]
+            .filter(Boolean)
+            .join(" · "),
+        };
+      if (method === "runtime/requestDenied")
+        return {
+          label: "命令未获批准",
+          detail: [command && `命令：${command}`, cwd && `目录：${cwd}`, reason]
+            .filter(Boolean)
+            .join(" · "),
+        };
+      return {
+        label: method === "error" ? "运行时错误" : "运行时状态",
+        detail: reason || method || "运行时事件",
+      };
+    }
     default:
       return {
         label: "研究记录",
         detail: text("message") || text("text") || event.type,
       };
+  }
+}
+
+
+function toolSummary(
+  event: ResearchEvent,
+  text: (key: string) => string,
+  shortJson: (key: string) => string,
+): { label: string; detail: string } {
+  const name = text("name") || text("type") || "未知工具";
+  const tool = text("tool");
+  const server = text("server");
+  const status = text("status");
+  const operation = tool || name;
+  const labelByTool: Record<string, string> = {
+    research_state: "读取研究状态",
+    evidence_list: "读取已保存证据",
+    source_fetch: "抓取并保存公开来源",
+    source_date: "核对来源发布日期",
+    criteria_freeze: "固定核查标准",
+    claim_add: "记录公开主体观点",
+    consensus_freeze: "固定共识样本",
+    hypothesis_add: "登记待验证判断",
+    hypothesis_resolve: "验证既有判断",
+    report_save: "保存研究报告",
+    research_assess: "运行研究质量检查",
+    calculate: "执行财务计算",
+    ask_user: "整理待确认问题",
+    present_plan: "生成研究计划",
+    deliver: "准备研究成果",
+    webSearch: "检索公开资料",
+    commandExecution: "运行命令",
+  };
+  const detailParts = [
+    server && tool ? server + "." + tool : operation,
+    text("query") && "查询：" + text("query"),
+    text("action") && "动作：" + text("action"),
+    text("url") && "来源：" + text("url"),
+    text("command") && "命令：" + text("command"),
+    text("cwd") && "目录：" + text("cwd"),
+    status && statusLabel(status),
+    typeof event.data.durationMs === "number" &&
+      String(event.data.durationMs) + " 毫秒",
+  ].filter(Boolean) as string[];
+  const input = shortJson("input") || shortJson("arguments");
+  if (input) detailParts.push("参数：" + input);
+  const label = labelByTool[tool] || labelByTool[name] || "研究工具调用";
+  return { label, detail: detailParts.join(" · ") };
+}
+
+function statusLabel(status: string): string {
+  switch (status) {
+    case "running":
+    case "inProgress":
+      return "进行中";
+    case "completed":
+      return "已完成";
+    case "failed":
+      return "失败";
+    case "interrupted":
+      return "已中断";
+    case "declined":
+      return "已拒绝";
+    default:
+      return status;
   }
 }

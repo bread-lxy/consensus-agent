@@ -240,7 +240,7 @@ describe("collaborative research controls", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the latest research commentary during work and folds it after completion", async () => {
+  it("keeps every research commentary visible while folding only the execution details", async () => {
     const run = {
       id: "77777777-7777-4777-8777-777777777777",
       taskId: task.id,
@@ -286,7 +286,7 @@ describe("collaborative research controls", () => {
         }}
       />,
     );
-    expect(screen.queryByText(commentary.content)).not.toBeInTheDocument();
+    expect(screen.getByText(commentary.content)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: /已完成工作/ }));
     expect(screen.getByText(commentary.content)).toBeVisible();
   });

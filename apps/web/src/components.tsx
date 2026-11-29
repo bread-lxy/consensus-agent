@@ -54,9 +54,36 @@ export function TechnicalFailure({
   retry?: () => void;
   retrying?: boolean;
 }) {
+  let structured: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown = JSON.parse(detail);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+      structured = parsed as Record<string, unknown>;
+  } catch {
+    structured = null;
+  }
   return (
     <div className="technical-failure">
       <p role="alert">本轮工作未完成，已保存的资料可以继续使用。</p>
+      {structured && (
+        <dl className="failure-summary">
+          {typeof structured.code === "string" && (
+            <div><dt>错误代码</dt><dd>{structured.code}</dd></div>
+          )}
+          {typeof structured.phase === "string" && (
+            <div><dt>失败阶段</dt><dd>{structured.phase}</dd></div>
+          )}
+          {typeof structured.operationLabel === "string" && structured.operationLabel && (
+            <div><dt>失败操作</dt><dd>{structured.operationLabel}</dd></div>
+          )}
+          {typeof structured.lastSuccessfulOperation === "string" && structured.lastSuccessfulOperation && (
+            <div><dt>最后成功</dt><dd>{structured.lastSuccessfulOperation}</dd></div>
+          )}
+          {typeof structured.message === "string" && (
+            <div><dt>原因</dt><dd>{structured.message}</dd></div>
+          )}
+        </dl>
+      )}
       <details>
         <summary>错误详情</summary>
         <pre>{detail}</pre>

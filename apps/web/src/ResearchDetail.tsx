@@ -149,6 +149,7 @@ export function ResearchDetail() {
   const client = useQueryClient();
   const navigate = useNavigate();
   const [evidence, setEvidence] = useState<Evidence | null>(null);
+  const eventId = params.get("event");
   const [format, setFormat] = useState<ExportFormat>("markdown");
   const [downloading, setDownloading] = useState(false);
   const [selection, setSelection] = useState<SelectionRequest | null>(null);
@@ -178,6 +179,11 @@ export function ResearchDetail() {
         : false,
   });
   const stream = useResearchEvents(id);
+  const eventQuery = useQuery({
+    queryKey: ["research-event", id, eventId],
+    queryFn: () => api.event(id, eventId ?? ""),
+    enabled: Boolean(eventId),
+  });
   const action = useMutation({
     mutationFn: (kind: "cancel" | "resume") =>
       kind === "cancel" ? api.cancel(id) : api.resume(id),
@@ -208,6 +214,16 @@ export function ResearchDetail() {
       { replace: true },
     );
   const closeArtifact = () => setParams({}, { replace: true });
+  const openEvent = (nextEventId: string) => {
+    const next = new URLSearchParams(params);
+    next.set("event", nextEventId);
+    setParams(next, { replace: true });
+  };
+  const closeEvent = () => {
+    const next = new URLSearchParams(params);
+    next.delete("event");
+    setParams(next, { replace: true });
+  };
   const selected = params.get("view");
   const target: ArtifactTarget | null = params.get("artifact")
     ? `delivery:${params.get("artifact")}`
@@ -440,9 +456,29 @@ export function ResearchDetail() {
           selectionRequest={selection}
           clearSelection={clearSelection}
           startFollowUp={(question = "") => setFollowUp(question)}
+          openEvent={openEvent}
         />
       </ResearchLayout>
       <EvidenceReader evidence={evidence} close={() => setEvidence(null)} />
+      <Modal
+        open={Boolean(eventId)}
+        onOpenChange={(open) => {
+          if (!open) closeEvent();
+        }}
+        title="执行事件详情"
+        description="这里显示该工具或命令事件的完整结构化数据，字段已经过敏感信息脱敏。"
+        wide
+      >
+        {eventQuery.isPending ? (
+          <Loading label="正在读取事件…" />
+        ) : eventQuery.isError ? (
+          <ErrorNotice message={messageOf(eventQuery.error)} />
+        ) : eventQuery.data ? (
+          <pre className="event-json-viewer">
+            {JSON.stringify(eventQuery.data, null, 2)}
+          </pre>
+        ) : null}
+      </Modal>
       {followUp !== null && (
         <Modal
           open

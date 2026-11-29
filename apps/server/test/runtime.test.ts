@@ -140,8 +140,8 @@ describe("Codex lifecycle orchestration (protocol fixtures, no model calls)", ()
     const params = protocol.calls.find(
       (call) => call.method === "thread/start",
     )!.params;
-    expect(params.sandbox).toBe("read-only");
-    expect(params.approvalPolicy).toBe("never");
+    expect(params.sandbox).toBe("workspace-write");
+    expect(params.approvalPolicy).toBe("on-request");
     expect(params.config).toMatchObject({
       web_search: "live",
       mcp_servers: {
@@ -156,7 +156,7 @@ describe("Codex lifecycle orchestration (protocol fixtures, no model calls)", ()
       plugins: { unrelatedPlugin: { enabled: false } },
     });
     expect(protocol.options?.args.join(" ")).toContain(
-      "features.shell_tool=false",
+      "features.shell_tool=true",
     );
     expect(protocol.options?.env?.CONSENSUS_RESEARCH_MCP_TOKEN).toBe(
       "fixture-token",
@@ -202,6 +202,9 @@ describe("Codex lifecycle orchestration (protocol fixtures, no model calls)", ()
       turnId: "turn-1",
       status: "completed",
     });
+    expect(
+      protocol.calls.find((call) => call.method === "turn/start")?.params,
+    ).toMatchObject({ approvalPolicy: "on-request" });
   });
   it("propagates cancellation to turn/interrupt and waits for the interrupted completion", async () => {
     protocol.autoComplete = false;
@@ -318,11 +321,27 @@ describe("Codex lifecycle orchestration (protocol fixtures, no model calls)", ()
       },
     ]);
   });
-  it("declines command execution permission requests", async () => {
+  it("auto-approves low-risk commands inside the task workspace", async () => {
     await expect(
       protocol.options!.onServerRequest!({
         method: "item/commandExecution/requestApproval",
-        params: {},
+        params: {
+          itemId: "safe-command",
+          command: 'python -c "print(1)"',
+          cwd: join(directory, "scratch"),
+        },
+      }),
+    ).resolves.toEqual({ decision: "accept" });
+  });
+  it("declines sensitive or outside-workspace command requests with a diagnostic event", async () => {
+    await expect(
+      protocol.options!.onServerRequest!({
+        method: "item/commandExecution/requestApproval",
+        params: {
+          itemId: "unsafe-command",
+          command: "rm -rf D:/outside",
+          cwd: "D:/outside",
+        },
       }),
     ).resolves.toEqual({ decision: "decline" });
   });

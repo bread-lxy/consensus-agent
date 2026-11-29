@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   emptyStream,
+  eventSummary,
   reduceStream,
   researchInput,
   visibleStreamDrafts,
@@ -88,6 +89,23 @@ describe("research event reconstruction", () => {
       reduceStream(state, event("2", "status", { status: "waiting_provider" }))
         .drafts,
     ).toEqual({});
+  });
+});
+
+describe("research activity summaries", () => {
+  it("shows the concrete command and reason for runtime approval events", () => {
+    const summary = eventSummary(
+      event("approval", "runtime", {
+        method: "runtime/requestDenied",
+        command: "curl https://example.com",
+        cwd: "D:/AgentData/research",
+        status: "failed",
+        details: { reason: "命令需要人工审批" },
+      }),
+    );
+    expect(summary.label).toBe("命令未获批准");
+    expect(summary.detail).toContain("curl https://example.com");
+    expect(summary.detail).toContain("命令需要人工审批");
   });
 });
 

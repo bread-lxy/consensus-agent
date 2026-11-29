@@ -195,6 +195,10 @@ export const api = {
     request<ConversationState>(
       `/api/research/${encodeURIComponent(id)}/conversation`,
     ),
+  event: (id: string, eventId: string) =>
+    request<import("@consensus/contracts").ResearchEvent>(
+      `/api/research/${encodeURIComponent(id)}/events/${encodeURIComponent(eventId)}`,
+    ),
   sendMessage: (
     id: string,
     input: {
