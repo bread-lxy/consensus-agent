@@ -43,6 +43,7 @@ const pagesOrigin = "https://bread-lxy.github.io";
 let repo: Repository, app: FastifyInstance, address: string;
 const enqueued: string[] = [];
 let setupClient = 1;
+let currentOwnerId: string | null = null;
 async function emptyTestDatabase() {
   const result = await repo.pool.query("SELECT current_database() AS name");
   if (result.rows[0]?.name !== databaseName)
@@ -54,6 +55,7 @@ async function emptyTestDatabase() {
   );
   await repo.initialize();
   enqueued.length = 0;
+  currentOwnerId = null;
 }
 async function ownerCookie() {
   const response = await app.inject({
@@ -69,6 +71,7 @@ async function ownerCookie() {
     authenticated: true,
     user: { username: "研究员" },
   });
+  currentOwnerId = response.json().user.id as string;
   const header = response.headers["set-cookie"];
   if (typeof header !== "string")
     throw new Error("Expected one owner session cookie");
@@ -78,7 +81,7 @@ async function newTask(status: "running" | "cancelled" = "running") {
   const task = await repo.createTask({
     question: "数据库集成测试：公开材料是否支持需求变化？",
     language: "zh",
-  });
+  }, {}, currentOwnerId);
   return repo.updateTask(task.id, { status });
 }
 beforeAll(async () => {
@@ -1284,3 +1287,4 @@ describe("research title metadata", () => {
     expect(enqueued).toHaveLength(0);
   });
 });
+

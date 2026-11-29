@@ -51,6 +51,19 @@ vi.mock("../src/runtime/index.js", () => ({
     }
     resumeThread = mock.resume;
   },
+  AiSdkRuntime: class {
+    constructor(options: unknown) {
+      mock.runtimeOptions.push(options);
+    }
+    start = mock.start;
+    stop = mock.stop;
+    runTurn = mock.run;
+    review = mock.review;
+    async startThread() {
+      return { threadId: "generator-thread", model: "fixture-generator" };
+    }
+    resumeThread = mock.resume;
+  },
 }));
 
 import { ConversationService } from "../src/conversation.js";
@@ -66,6 +79,22 @@ const options: EngineOptions = {
   origin: "http://127.0.0.1:4311",
   secret: "test-only-secret",
   concurrency: 2,
+  defaultProvider: {
+    protocol: "openai_compatible",
+    baseUrl: "https://provider.example.test/v1",
+    apiKey: "test-only-provider-key",
+    providerId: "fixture-provider",
+    models: [
+      {
+        id: "fixture-generator",
+        displayName: "Fixture generator",
+        providerId: "fixture-provider",
+        protocol: "openai_compatible",
+        baseUrl: "https://provider.example.test/v1",
+        hasApiKey: true,
+      },
+    ],
+  },
   // These tests exercise provider tool events and interruption races. The
   // production default remains immediate durable interaction cards.
   interactiveCardsImmediate: false,

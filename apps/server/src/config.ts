@@ -10,7 +10,7 @@ dotenv({
       : "/data/.env"),
   quiet: true,
 });
-const webOrigin = z
+export const projectRoot = resolve(import.meta.dirname, "../../..");\n\nconst webOrigin = z
   .string()
   .url()
   .refine((value) => {
@@ -23,7 +23,7 @@ const Env = z.object({
   DATA_DIR: z
     .string()
     .default(
-      process.platform === "win32" ? "D:/AgentData/consensus-agent" : "/data",
+      process.platform === "win32" ? resolve(projectRoot, "data") : "/data",
     ),
   HOST: z.string().default("127.0.0.1"),
   PORT: z.coerce.number().default(4311),
@@ -69,3 +69,4 @@ export const builtinModels = config.BUILTIN_MODELS.split(",")
     baseUrl: config.MODEL_BASE_URL,
     hasApiKey: Boolean(config.MODEL_API_KEY),
   }));
+

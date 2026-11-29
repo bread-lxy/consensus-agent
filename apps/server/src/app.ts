@@ -56,10 +56,14 @@ export async function createApp(services: ApplicationServices) {
     },
     bodyLimit: 1024 * 1024,
   });
+  const localWebOrigin = ["localhost", "127.0.0.1", "[::1]"].includes(
+    new URL(services.origin).hostname,
+  );
   const allowedOrigins = new Set([
     services.origin,
-    "http://localhost:4310",
-    "http://127.0.0.1:4311",
+    ...(localWebOrigin && process.env.NODE_ENV !== "production"
+      ? ["http://localhost:4310", "http://127.0.0.1:4311"]
+      : []),
     ...(services.additionalOrigins ?? []),
   ]);
   // Reject untrusted browser requests before CORS handles preflight responses.

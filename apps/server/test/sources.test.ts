@@ -208,3 +208,4 @@ describe("public structured data", parserTestOptions, () => {
     ).rejects.toThrow();
   });
 });
+

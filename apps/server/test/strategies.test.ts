@@ -33,6 +33,12 @@ vi.mock("../src/runtime/index.js", () => ({
     runTurn = mock.run;
     startThread = mock.thread;
   },
+  AiSdkRuntime: class {
+    start = mock.start;
+    stop = mock.stop;
+    runTurn = mock.run;
+    startThread = mock.thread;
+  },
 }));
 
 import { StrategyService } from "../src/strategies.js";
@@ -48,6 +54,22 @@ const options: EngineOptions = {
   origin: "http://127.0.0.1:4311",
   secret: "test-only-secret",
   concurrency: 2,
+  defaultProvider: {
+    protocol: "openai_compatible",
+    baseUrl: "https://provider.example.test/v1",
+    apiKey: "test-only-provider-key",
+    providerId: "fixture-provider",
+    models: [
+      {
+        id: "fixture-generator",
+        displayName: "Fixture generator",
+        providerId: "fixture-provider",
+        protocol: "openai_compatible",
+        baseUrl: "https://provider.example.test/v1",
+        hasApiKey: true,
+      },
+    ],
+  },
 };
 beforeEach(() => {
   vi.clearAllMocks();
