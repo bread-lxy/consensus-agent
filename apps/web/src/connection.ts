@@ -2,6 +2,12 @@ export const defaultEndpoint =
   import.meta.env.VITE_API_ORIGIN ??
   (import.meta.env.VITE_DEPLOYMENT === "pages" ? "" : "http://127.0.0.1:4311");
 
+/** When Pages is built with VITE_API_ORIGIN, the public site has one backend. */
+export const hasFixedEndpoint = Boolean(
+  typeof import.meta.env.VITE_API_ORIGIN === "string" &&
+    import.meta.env.VITE_API_ORIGIN.trim(),
+);
+
 export function isPagesDeployment(): boolean {
   return import.meta.env.VITE_DEPLOYMENT === "pages";
 }
@@ -41,6 +47,13 @@ export function normalizeEndpoint(value: string): string {
 
 export function getEndpoint(): string | null {
   if (!isPagesDeployment()) return null;
+  if (hasFixedEndpoint) {
+    try {
+      return normalizeEndpoint(defaultEndpoint);
+    } catch {
+      return null;
+    }
+  }
   const saved = localStorage.getItem(endpointKey());
   if (!saved) return null;
   try {
@@ -51,6 +64,7 @@ export function getEndpoint(): string | null {
 }
 
 export function selectEndpoint(value: string): string {
+  if (hasFixedEndpoint) return getEndpoint() ?? normalizeEndpoint(value);
   const endpoint = normalizeEndpoint(value);
   const previous = getEndpoint();
   if (previous && previous !== endpoint) clearToken(previous);

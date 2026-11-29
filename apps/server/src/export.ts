@@ -18,7 +18,9 @@ export async function exportReportPdf(
   bundle: ResearchBundle,
   dataDir: string,
 ): Promise<Buffer> {
-  process.env.PLAYWRIGHT_BROWSERS_PATH = dataDir + "/runtime/browsers";
+  // Production images provision Chromium at a stable image path. Keep that
+  // setting across Render restarts and only use DATA_DIR for local installs.
+  process.env.PLAYWRIGHT_BROWSERS_PATH ??= dataDir + "/runtime/browsers";
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ headless: true });
   try {

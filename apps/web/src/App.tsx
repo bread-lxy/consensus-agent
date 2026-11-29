@@ -22,7 +22,7 @@ import { AccountContext } from "./account";
 import { api } from "./api";
 import { ConnectionPage } from "./ConnectionPage";
 import { ErrorNotice, Loading } from "./components";
-import { getEndpoint, isPagesDeployment } from "./connection";
+import { getEndpoint, hasFixedEndpoint, isPagesDeployment } from "./connection";
 import { ShellLayout } from "./layout";
 import { messageOf } from "./model";
 import { ResearchDetail } from "./ResearchDetail";
@@ -35,7 +35,7 @@ export function App() {
   const [endpoint, setEndpoint] = useState(getEndpoint);
   const [editing, setEditing] = useState(false);
   if (location.pathname === "/guide") return <UsageGuide />;
-  if (isPagesDeployment() && (!endpoint || editing))
+  if (isPagesDeployment() && !hasFixedEndpoint && (!endpoint || editing))
     return (
       <ConnectionPage
         connected={Boolean(endpoint)}
@@ -48,7 +48,11 @@ export function App() {
     );
   return (
     <ConnectedApp
-      onConnection={isPagesDeployment() ? () => setEditing(true) : undefined}
+      onConnection={
+        isPagesDeployment() && !hasFixedEndpoint
+          ? () => setEditing(true)
+          : undefined
+      }
     />
   );
 }

@@ -35,7 +35,10 @@ export interface EngineOptions {
   model?: string;
   concurrency: number;
   modelRegistry?: ModelRegistry;
-  defaultProvider?: Omit<ProviderRuntimeOptions, "model" | "mcp" | "onEvent"> & {
+  defaultProvider?: Omit<
+    ProviderRuntimeOptions,
+    "model" | "mcp" | "onEvent"
+  > & {
     models: BuiltinModel[];
   };
   /** Test and provider-integration switch; production defaults to immediate cards. */
@@ -349,7 +352,14 @@ export class ResearchEngine {
     );
     // Recover the small task/queue insertion window. Existing jobs are found by task group.
     for (const task of await this.repo.listTasks()) {
-      if (task.status === "queued") {
+      // Render may stop a free instance after idle time. A task that was
+      // running when the process disappeared must return to the durable queue
+      // when the service starts again.
+      if (
+        ["queued", "running", "interrupted", "waiting_provider"].includes(
+          task.status,
+        )
+      ) {
         const jobs = await this.boss.findJobs<ResearchJob>(queueName, {
           key: task.id,
         });
@@ -424,10 +434,11 @@ export class ResearchEngine {
     provider?: Omit<ProviderRuntimeOptions, "model" | "mcp" | "onEvent">,
   ) {
     const selected = provider ?? this.options.defaultProvider;
-    if (!selected?.apiKey)
-      throw new Error("尚未配置可用的模型 API Key");
+    if (!selected?.apiKey) throw new Error("尚未配置可用的模型 API Key");
     const selectedModel =
-      model ?? this.options.model ?? this.options.defaultProvider?.models[0]?.id;
+      model ??
+      this.options.model ??
+      this.options.defaultProvider?.models[0]?.id;
     if (!selectedModel) throw new Error("尚未配置可用的模型");
     return new AiSdkRuntime({
       ...selected,
@@ -464,7 +475,10 @@ export class ResearchEngine {
       );
       if (!provider || !provider.enabled || provider.status !== "available")
         throw new Error("所选自定义模型不可用，请在模型设置中重新测试连接");
-      const apiKey = await this.options.modelRegistry.apiKey(ownerId, provider.id);
+      const apiKey = await this.options.modelRegistry.apiKey(
+        ownerId,
+        provider.id,
+      );
       if (!apiKey) throw new Error("所选自定义模型缺少 API Key");
       return this.runtime(taskId, model ?? provider.modelId, {
         protocol: provider.protocol as ProviderRuntimeOptions["protocol"],
@@ -478,7 +492,9 @@ export class ResearchEngine {
       throw new Error("模型服务尚未配置");
     if (selection?.mode === "explicit" && selection.source === "builtin") {
       const builtin = this.options.defaultProvider?.models.find(
-        (item) => item.providerId === selection.providerId && item.id === selection.modelId,
+        (item) =>
+          item.providerId === selection.providerId &&
+          item.id === selection.modelId,
       );
       if (!builtin) throw new Error("所选内置模型不存在");
       return this.runtime(taskId, selection.modelId);
@@ -1001,7 +1017,10 @@ export class ResearchEngine {
         // Clarification and plan approval are durable interaction states. Create
         // them before contacting a model so a slow provider cannot leave the
         // user without the question or plan card.
-        if ((this.options.interactiveCardsImmediate ?? true) && kind === "clarification") {
+        if (
+          (this.options.interactiveCardsImmediate ?? true) &&
+          kind === "clarification"
+        ) {
           await this.conversation.reply(taskId, run.id, {
             content:
               "在开始检索前，我需要确认研究用途、覆盖范围和交付形式。这三项会决定证据样本和判断口径，请直接在问题卡中选择或补充。",
@@ -1025,7 +1044,10 @@ export class ResearchEngine {
           await persistExecution();
           continue;
         }
-        if ((this.options.interactiveCardsImmediate ?? true) && kind === "planning") {
+        if (
+          (this.options.interactiveCardsImmediate ?? true) &&
+          kind === "planning"
+        ) {
           await this.conversation.reply(taskId, run.id, {
             content:
               "我已读取你的范围选择，正在把研究目标、证据标准、共识采样和非共识判断整理成可编辑计划。",

@@ -1,6 +1,6 @@
 # GitHub Pages 与远程研究服务
 
-GitHub Pages 只托管 React 静态网页。Node.js、PostgreSQL、来源文件和模型 API 调用运行在独立的常驻后端；Pages 不包含数据库、API Key 或研究报告。后端推荐部署到 Oracle Cloud Always Free VM，部署步骤见[云端部署](cloud-deployment.md)。
+GitHub Pages 只托管 React 静态网页。Node.js、PostgreSQL、来源文件和模型 API 调用运行在独立后端；Pages 不包含数据库、API Key 或研究报告。后端部署到 Render，数据库使用 Neon，部署步骤见[Render 与 Neon 部署](cloud-deployment.md)。
 
 ## Pages 构建
 
@@ -18,7 +18,7 @@ VITE_BASE_PATH=/consensus-agent/
 VITE_API_ORIGIN=https://agent.example.com
 ```
 
-配置 `VITE_API_ORIGIN` 后，所有用户直接连接该 HTTPS 服务地址。没有稳定域名时可以留空，用户在连接页面手动输入服务地址；长期使用应配置域名并启用 HTTPS。
+配置 `VITE_API_ORIGIN` 后，所有用户直接连接该 HTTPS 服务地址。固定地址构建完成后，用户不需要填写服务器地址；没有配置时才会显示手动连接页面。
 
 ## 后端允许的网页来源
 
@@ -34,12 +34,12 @@ COOKIE_SECURE=true
 
 ## 用户使用流程
 
-1. 打开 Pages 地址，填写部署者提供的 HTTPS 后端地址。
+1. 打开 Pages 地址。
 2. 注册或登录工作区账号。
 3. 打开右上角“模型设置”，填写 API 格式、服务地址、模型 ID 和 API Key，点击“测试并保存”。
 4. 在创建研究前或对话框下方选择已验证的内置模型或自定义模型。
-5. 提交研究问题，研究任务和证据由常驻后端持续执行。
+5. 提交研究问题，研究任务和证据由 Render 后端持续执行。
 
 ## 发布核验
 
-发布后检查：Pages 能加载入口资源；连接页面能保存 HTTPS 地址；用户注册和登录成功；模型设置不会回显 API Key；第二个账户看不到第一个账户的模型配置和研究任务；研究事件流、报告引用和导出请求都需要登录。
+发布后检查：Pages 能加载入口资源并直接连接 Render；用户注册和登录成功；模型设置不会回显 API Key；第二个账户看不到第一个账户的模型配置和研究任务；研究事件流、报告引用和导出请求都需要登录。

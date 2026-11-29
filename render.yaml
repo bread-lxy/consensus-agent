@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: consensus-agent
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    maxShutdownDelaySeconds: 300
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /tmp/consensus-agent
+      - key: PORT
+        value: "10000"
+      - key: DATABASE_URL
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false
+      - key: WEB_ORIGINS
+        sync: false
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: MCP_SECRET
+        generateValue: true
+      - key: MODEL_SECRET
+        generateValue: true
+      - key: MODEL_API_KEY
+        sync: false
+      - key: MODEL_BASE_URL
+        value: https://api.openai.com/v1
+      - key: MODEL_PROTOCOL
+        value: openai_compatible
+      - key: MODEL_PROVIDER_NAME
+        value: Render default provider
+      - key: BUILTIN_MODELS
+        value: gpt-4.1-mini
+      - key: MAX_CONCURRENT_RESEARCH
+        value: "1"
