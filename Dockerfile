@@ -3,7 +3,8 @@
 FROM node:24-bookworm-slim AS build
 
 WORKDIR /workspace
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN corepack enable && corepack prepare pnpm@11.25.0 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
