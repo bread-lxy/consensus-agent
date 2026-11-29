@@ -265,6 +265,17 @@ export function ResearchDetail() {
   const waitingForUser =
     conversation.data?.pendingQuestionId ||
     conversation.data?.stage === "awaiting_plan";
+  const latestFailure = conversation.data?.runs
+    .slice()
+    .reverse()
+    .find(
+      (run) =>
+        (run.status === "failed" || run.status === "interrupted") &&
+        Boolean(run.failure),
+    );
+  const failureDetail = latestFailure?.failure
+    ? JSON.stringify(latestFailure.failure, null, 2)
+    : research.error;
   return (
     <div className="research-detail collaboration-detail">
       <ResearchLayout
@@ -390,9 +401,9 @@ export function ResearchDetail() {
               conversation={conversation.data}
               openArtifact={openArtifact}
             />
-            {research.error && (
+            {failureDetail && (
               <TechnicalFailure
-                detail={research.error}
+                detail={failureDetail}
                 retry={
                   resumableStatuses.has(research.status) && !waitingForUser
                     ? () => action.mutate("resume")
@@ -415,6 +426,14 @@ export function ResearchDetail() {
               <div>
                 <dt>当前阶段</dt>
                 <dd>{phaseLabel(research.phase)}</dd>
+              </div>
+              <div>
+                <dt>研究模型</dt>
+                <dd>
+                  {research.model
+                    ? `${research.modelProvider ?? "Codex"} · ${research.model}`
+                    : "Auto · 内置模型"}
+                </dd>
               </div>
               <div>
                 <dt>检索与研究策略</dt>
