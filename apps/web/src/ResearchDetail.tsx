@@ -431,7 +431,7 @@ export function ResearchDetail() {
                 <dt>研究模型</dt>
                 <dd>
                   {research.model
-                    ? `${research.modelProvider ?? "Codex"} · ${research.model}`
+                    ? `${research.modelProvider ?? "服务端模型"} · ${research.model}`
                     : "Auto · 内置模型"}
                 </dd>
               </div>

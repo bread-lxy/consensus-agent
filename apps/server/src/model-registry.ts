@@ -13,9 +13,7 @@ import type {
   ModelProviderProtocol,
   ModelProviderPublic,
 } from "@consensus/contracts";
-import { eq } from "drizzle-orm";
 import type { ModelProviderRecord, Repository } from "./db/repository.js";
-import * as dbSchema from "./db/schema.js";
 
 const SETTING_KEY = "model-registry:v1";
 const DEFAULT_CAPABILITIES: ModelCapabilities = {
@@ -86,8 +84,10 @@ function endpoint(
 ) {
   if (fullUrl) return baseUrl;
   const normalized = baseUrl.replace(/\/+$/, "");
+  if (protocol === "anthropic_messages" && normalized.endsWith("/v1"))
+    return normalized + "/messages";
   const suffix =
-    protocol === "anthropic_messages" ? "/messages" : "/chat/completions";
+    protocol === "anthropic_messages" ? "/v1/messages" : "/chat/completions";
   return normalized.endsWith(suffix) ? normalized : normalized + suffix;
 }
 
@@ -183,18 +183,8 @@ export class ModelRegistry {
     };
   }
 
-  private async resolveProvider(ownerOrId: string, id?: string) {
-    // ownerOrId-only is kept for internal legacy callers during deployment.
-    // HTTP routes always pass both owner id and provider id, so one account
-    // can never read another account's row through the public API.
-    if (id === undefined) {
-      const [row] = await this.repo.db
-        .select()
-        .from(dbSchema.modelProviders)
-        .where(eq(dbSchema.modelProviders.id, ownerOrId));
-      return row ?? null;
-    }
-    return this.repo.getModelProvider(ownerOrId, id);
+  private async resolveProvider(ownerId: string, id: string) {
+    return this.repo.getModelProvider(ownerId, id);
   }
 
   async listProviders(ownerId: string): Promise<ModelProviderPublic[]> {
@@ -203,12 +193,12 @@ export class ModelRegistry {
     );
   }
 
-  async getProvider(ownerId: string, id?: string) {
+  async getProvider(ownerId: string, id: string) {
     const provider = await this.resolveProvider(ownerId, id);
     return provider;
   }
 
-  async apiKey(ownerId: string, id?: string) {
+  async apiKey(ownerId: string, id: string) {
     const provider = await this.resolveProvider(ownerId, id);
     return provider ? decrypt(provider.encryptedApiKey, this.secret) : null;
   }
@@ -556,7 +546,7 @@ export class ModelRegistry {
   async models(ownerId: string, builtin: BuiltinModel[] = []): Promise<ModelOption[]> {
     const options: ModelOption[] = builtin.map((model) => ({
       providerId: model.providerId ?? "codex",
-      providerName: model.providerName ?? "Codex",
+      providerName: model.providerName ?? "服务端默认模型",
       modelId: model.id,
       displayName: model.displayName || model.id,
       source: "builtin" as const,

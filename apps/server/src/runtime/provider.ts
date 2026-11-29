@@ -73,6 +73,7 @@ export type AiSdkRuntimeOptions = ProviderRuntimeOptions;
 
 interface ThreadState {
   options: ThreadOptions;
+  messages: Array<{ role: "user" | "assistant"; content: string }>;
 }
 
 const RESEARCH_TOOLS = new Set([
@@ -130,9 +131,12 @@ function normalizeBaseUrl(
 ): string {
   const value = baseUrl.replace(/\/+$/, "");
   if (protocol === "anthropic_messages") {
-    return value.endsWith("/messages")
+    const withoutMessages = value.endsWith("/messages")
       ? value.slice(0, -"/messages".length)
       : value;
+    return withoutMessages.endsWith("/v1")
+      ? withoutMessages
+      : `${withoutMessages}/v1`;
   }
   if (fullUrl && value.endsWith("/chat/completions")) {
     return value.slice(0, -"/chat/completions".length);
@@ -201,7 +205,7 @@ export class ProviderRuntime {
   async startThread(options: ThreadOptions = {}): Promise<RuntimeThread> {
     if (!this.started) await this.start();
     const threadId = randomUUID();
-    this.threads.set(threadId, { options });
+    this.threads.set(threadId, { options, messages: [] });
     return {
       threadId,
       model: this.options.model,
@@ -213,7 +217,11 @@ export class ProviderRuntime {
     threadId: string,
     options: ThreadOptions = {},
   ): Promise<RuntimeThread> {
-    this.threads.set(threadId, { options });
+    const previous = this.threads.get(threadId);
+    this.threads.set(threadId, {
+      options,
+      messages: previous?.messages ?? [],
+    });
     return {
       threadId,
       model: this.options.model,
@@ -261,9 +269,15 @@ export class ProviderRuntime {
       const result = streamText({
         model,
         system,
-        messages: [{ role: "user", content: options.prompt }],
+        messages: [
+          ...thread.messages,
+          { role: "user", content: options.prompt },
+        ],
         tools,
         stopWhen: isStepCount(this.options.maxSteps ?? 12),
+        // MCP writes are task-scoped; serial execution prevents concurrent
+        // claim/consensus updates from observing an inconsistent state.
+        toolCallConcurrency: 1,
         maxOutputTokens: this.options.maxOutputTokens ?? 12_000,
         abortSignal: timeout.signal,
       } as unknown as Parameters<typeof streamText>[0]);
@@ -374,6 +388,10 @@ export class ProviderRuntime {
           threadId: options.threadId,
           turn: { id: turnId, status: "completed" },
         }),
+      );
+      thread.messages.push(
+        { role: "user", content: options.prompt },
+        { role: "assistant", content: finalText },
       );
       return {
         threadId: options.threadId,

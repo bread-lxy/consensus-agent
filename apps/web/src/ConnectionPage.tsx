@@ -63,7 +63,7 @@ export function ConnectionPage({
       setError(
         cause instanceof TypeError ||
           (cause instanceof Error && cause.name === "TimeoutError")
-          ? "无法连接服务。请确认服务已启动、地址正确，且服务允许当前网页访问。本机连接还需要浏览器允许访问本地网络。"
+          ? "无法连接服务。请确认地址正确、服务已启动，且服务允许当前网页访问。"
           : messageOf(cause),
       );
     } finally {

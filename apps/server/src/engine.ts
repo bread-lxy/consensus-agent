@@ -28,6 +28,8 @@ import { taskToken } from "./tools.js";
 export interface EngineOptions {
   databaseUrl: string;
   dataDir: string;
+  /** Legacy test fixture field; production never reads or requires it. */
+  executable?: string;
   origin: string;
   secret: string;
   model?: string;
@@ -464,10 +466,6 @@ export class ResearchEngine {
         throw new Error("所选自定义模型不可用，请在模型设置中重新测试连接");
       const apiKey = await this.options.modelRegistry.apiKey(ownerId, provider.id);
       if (!apiKey) throw new Error("所选自定义模型缺少 API Key");
-      const mcp = {
-        url: this.options.origin + "/mcp/" + taskId,
-        bearerToken: taskToken(this.options.secret, taskId),
-      };
       return this.runtime(taskId, model ?? provider.modelId, {
         protocol: provider.protocol as ProviderRuntimeOptions["protocol"],
         baseUrl: provider.baseUrl,
@@ -476,6 +474,8 @@ export class ResearchEngine {
         fullUrl: provider.fullUrl,
       });
     }
+    if (selection?.mode === "explicit" && selection.source === "custom")
+      throw new Error("模型服务尚未配置");
     if (selection?.mode === "explicit" && selection.source === "builtin") {
       const builtin = this.options.defaultProvider?.models.find(
         (item) => item.providerId === selection.providerId && item.id === selection.modelId,

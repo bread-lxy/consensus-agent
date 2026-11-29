@@ -136,7 +136,7 @@ export function ModelPicker({
         >
           <span>
             <strong>Auto</strong>
-            <small>由官方 runtime 在内置模型中选择</small>
+            <small>由研究服务配置的默认 provider 选择</small>
           </span>
           {value.mode === "auto" && <Check size={15} />}
         </button>
@@ -194,7 +194,7 @@ export function ModelPicker({
           <p className="model-picker-error">模型列表暂时无法读取。</p>
         )}
         {!models.isPending && options.length === 0 && !models.isError && (
-          <p className="model-picker-empty">暂无可用模型，请先连接 Codex。</p>
+          <p className="model-picker-empty">暂无可用模型，请先在模型设置中添加 API Key。</p>
         )}
       </div>
     </details>

@@ -119,7 +119,7 @@ export function ModelSettings({
           ? editingId
             ? "修改地址或模型 ID 后会重新验证连接；API Key 留空则保留当前密钥。"
             : "连接测试会验证流式输出、工具调用和研究 Agent 所需能力。"
-          : "管理内置模型和自定义 provider。密钥仅保存在本机服务端。"
+          : "管理内置模型和自定义 provider。API Key 会由常驻研究服务加密保存，网页不会读取密钥。"
       }
       wide
     >

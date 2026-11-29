@@ -1,0 +1,17 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+node_modules
+apps/*/dist
+apps/web/output
+coverage
+playwright-report
+test-results
+.runtime
+.cache
+hackathon
+task_state
+docs
+evals
