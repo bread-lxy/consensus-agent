@@ -30,7 +30,7 @@ jobs:
       - run: pnpm --filter @consensus/web build:pages
         env:
           VITE_API_ORIGIN: ${{ vars.VITE_API_ORIGIN }}
-          VITE_BASE_PATH: /consensus-agent-web/
+          VITE_BASE_PATH: /${{ github.event.repository.name }}/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/web/output/pages

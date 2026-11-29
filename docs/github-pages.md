@@ -14,7 +14,7 @@ pnpm build:pages
 
 ```dotenv
 VITE_DEPLOYMENT=pages
-VITE_BASE_PATH=/consensus-agent-web/
+VITE_BASE_PATH=/consensus-agent/
 VITE_API_ORIGIN=https://agent.example.com
 ```
 
