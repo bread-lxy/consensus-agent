@@ -24,7 +24,6 @@ import {
   QuestionsDialog,
 } from "./CollaborationControls";
 import { ErrorNotice, Loading, Markdown, TechnicalFailure } from "./components";
-import { ModelPicker } from "./ModelPicker";
 import {
   elapsedTime,
   isTechnicalFailure,
@@ -32,6 +31,7 @@ import {
   useDraftKey,
   useStoredDraft,
 } from "./conversation";
+import { ModelPicker } from "./ModelPicker";
 import {
   busyStatuses,
   eventSummary,
@@ -39,12 +39,12 @@ import {
   messageOf,
   visibleStreamDrafts,
 } from "./model";
+import { autoModel, type ModelSelection } from "./modelTypes";
 import {
   type ArtifactTarget,
   DeliveryLink,
   type SelectionRequest,
 } from "./ResearchArtifacts";
-import { autoModel, type ModelSelection } from "./modelTypes";
 import type { useResearchEvents } from "./useResearchEvents";
 
 function OperationDisclosure({
@@ -155,7 +155,9 @@ function WorkActivity({
     (Boolean(run.failure) || isTechnicalFailure(description));
   const progress = events.filter(
     (event) =>
-      ["phase", "tool", "assessment", "report.updated", "runtime"].includes(event.type) &&
+      ["phase", "tool", "assessment", "report.updated", "runtime"].includes(
+        event.type,
+      ) &&
       event.timestamp >= run.startedAt &&
       (!run.endedAt || event.timestamp <= run.endedAt),
   );
@@ -219,9 +221,7 @@ function WorkActivity({
       {technicalFailure ? (
         <TechnicalFailure
           detail={
-            run.failure
-              ? JSON.stringify(run.failure, null, 2)
-              : description
+            run.failure ? JSON.stringify(run.failure, null, 2) : description
           }
         />
       ) : (
@@ -232,7 +232,10 @@ function WorkActivity({
       {currentOperation && (
         <div className="work-current-operation" role="status">
           <LoaderCircle size={14} className="spin" />
-          <span>{eventSummary(currentOperation).detail || eventSummary(currentOperation).label}</span>
+          <span>
+            {eventSummary(currentOperation).detail ||
+              eventSummary(currentOperation).label}
+          </span>
         </div>
       )}
       {active && (
@@ -429,10 +432,27 @@ export function ResearchProcess({
   };
   const runs = conversation?.runs ?? [];
   const entries: Array<
-    | { at: string; id: string; kind: "message"; message: (typeof messages)[number] }
+    | {
+        at: string;
+        id: string;
+        kind: "message";
+        message: (typeof messages)[number];
+      }
     | { at: string; id: string; kind: "run"; run: WorkRun }
-    | { at: string; id: string; kind: "context"; context: NonNullable<ConversationState["questions"]>[number] | NonNullable<ConversationState["plans"]>[number] }
-    | { at: string; id: string; kind: "draft"; draft: (typeof liveDrafts)[number][1] }
+    | {
+        at: string;
+        id: string;
+        kind: "context";
+        context:
+          | NonNullable<ConversationState["questions"]>[number]
+          | NonNullable<ConversationState["plans"]>[number];
+      }
+    | {
+        at: string;
+        id: string;
+        kind: "draft";
+        draft: (typeof liveDrafts)[number][1];
+      }
     | { at: string; id: string; kind: "operation"; event: ResearchEvent }
   > = [
     ...messages
@@ -487,9 +507,13 @@ export function ResearchProcess({
       const operations = new Map<string, ResearchEvent>();
       for (const event of stream.events) {
         if (
-          !["phase", "tool", "assessment", "report.updated", "runtime"].includes(
-            event.type,
-          ) ||
+          ![
+            "phase",
+            "tool",
+            "assessment",
+            "report.updated",
+            "runtime",
+          ].includes(event.type) ||
           String(event.data.runId ?? "") !== run.id ||
           event.timestamp < run.startedAt
         )

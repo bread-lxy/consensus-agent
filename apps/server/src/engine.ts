@@ -16,6 +16,7 @@ import { type Job, PgBoss } from "pg-boss";
 import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
 import { ResearchService } from "./domain/index.js";
+import type { BuiltinModel, ModelRegistry } from "./model-registry.js";
 import { conversationPrompt, researchPrompt } from "./prompts.js";
 import {
   AnthropicRuntime,
@@ -23,7 +24,6 @@ import {
   type RuntimeEvent,
 } from "./runtime/index.js";
 import { taskToken } from "./tools.js";
-import type { BuiltinModel, ModelRegistry } from "./model-registry.js";
 
 export interface EngineOptions {
   databaseUrl: string;
@@ -56,6 +56,7 @@ interface ActiveResearch {
   currentOperationId?: string;
   currentOperationLabel?: string;
   lastSuccessfulOperation?: string;
+  noProgress?: boolean;
   failure?: WorkRunFailure;
 }
 interface ConversationExecution {
@@ -87,8 +88,7 @@ const messageOf = (error: unknown) =>
 function defaultClarificationQuestions(question: string): AskUserInput {
   return {
     title: "请确认研究范围",
-    reason:
-      `为了把“${question}”研究成可执行的公开资料任务，请先确认研究用途、覆盖范围和交付形式。每项都可以直接填写补充要求。`,
+    reason: `为了把“${question}”研究成可执行的公开资料任务，请先确认研究用途、覆盖范围和交付形式。每项都可以直接填写补充要求。`,
     questions: [
       {
         id: "purpose",
@@ -175,22 +175,26 @@ function defaultResearchPlan(question: string): PlanContent {
       {
         id: "evidence",
         title: "采集并核查公开证据",
-        description: "保存原始来源、发布时间、发布者、摘录和原文入口，区分初始采样与定向查证。",
+        description:
+          "保存原始来源、发布时间、发布者、摘录和原文入口，区分初始采样与定向查证。",
       },
       {
         id: "consensus",
         title: "建立共识与分歧快照",
-        description: "按具体命题统计独立主体的支持、反对和未确定观点，说明样本规则与局限。",
+        description:
+          "按具体命题统计独立主体的支持、反对和未确定观点，说明样本规则与局限。",
       },
       {
         id: "hypotheses",
         title: "挖掘待验证判断",
-        description: "从共识之外寻找机制、相反证据、替代解释、失败条件和可观测预测。",
+        description:
+          "从共识之外寻找机制、相反证据、替代解释、失败条件和可观测预测。",
       },
       {
         id: "review",
         title: "生成报告并进行质量核查",
-        description: "交付报告、证据关系、共识快照和判断清单，并运行 RSI 检查引用、时间口径和可证伪条件。",
+        description:
+          "交付报告、证据关系、共识快照和判断清单，并运行 RSI 检查引用、时间口径和可证伪条件。",
       },
     ],
     deliverables: [
@@ -380,25 +384,32 @@ export class ResearchEngine {
   async models(): Promise<BuiltinModel[]> {
     const models = await (await this.controlRuntime()).models();
     return models.flatMap((model) => {
-      const id = typeof model.id === "string"
-        ? model.id
-        : typeof model.model === "string"
-          ? model.model
-          : null;
+      const id =
+        typeof model.id === "string"
+          ? model.id
+          : typeof model.model === "string"
+            ? model.model
+            : null;
       if (!id) return [];
-      return [{
-        id,
-        displayName:
-          typeof model.displayName === "string"
-            ? model.displayName
-            : typeof model.name === "string"
-              ? model.name
-              : id,
-        providerId:
-          typeof model.modelProvider === "string" ? model.modelProvider : "codex",
-        providerName:
-          typeof model.providerName === "string" ? model.providerName : "Codex",
-      }];
+      return [
+        {
+          id,
+          displayName:
+            typeof model.displayName === "string"
+              ? model.displayName
+              : typeof model.name === "string"
+                ? model.name
+                : id,
+          providerId:
+            typeof model.modelProvider === "string"
+              ? model.modelProvider
+              : "codex",
+          providerName:
+            typeof model.providerName === "string"
+              ? model.providerName
+              : "Codex",
+        },
+      ];
     });
   }
   private async controlRuntime() {
@@ -441,7 +452,11 @@ export class ResearchEngine {
         : {}),
     });
   }
-  private async taskRuntime(taskId: string, task: ResearchTask, model?: string) {
+  private async taskRuntime(
+    taskId: string,
+    task: ResearchTask,
+    model?: string,
+  ) {
     const selection = task.modelSelection;
     if (
       selection?.mode === "explicit" &&
@@ -488,8 +503,7 @@ export class ResearchEngine {
     }
     return this.runtime(
       taskId,
-      model ??
-        (selection?.mode === "explicit" ? selection.modelId : undefined),
+      model ?? (selection?.mode === "explicit" ? selection.modelId : undefined),
       selection?.mode === "explicit" ? selection.providerId : undefined,
     );
   }
@@ -602,6 +616,8 @@ export class ResearchEngine {
   }
   private event(taskId: string, event: RuntimeEvent) {
     const active = this.active.get(taskId);
+    if (event.method === "runtime/noProgress" && active)
+      active.noProgress = true;
     const context = { runId: active?.runId, review: active?.review };
     const previous = this.eventTails.get(taskId) ?? Promise.resolve();
     const next = previous.then(() => this.persistEvent(taskId, event, context));
@@ -776,6 +792,12 @@ export class ResearchEngine {
         ...(status ? { status } : {}),
         details: boundedValue(params),
       });
+      if (event.method === "runtime/noProgress" && context.runId)
+        await this.conversation.activity(
+          taskId,
+          context.runId,
+          "连续 5 分钟没有收到运行事件，正在请求运行时停止",
+        );
     }
   }
   private async updateExecutionState(
@@ -891,7 +913,6 @@ export class ResearchEngine {
     };
     const persistExecution = () =>
       this.repo.setSetting("conversation-execution:" + taskId, execution);
-    let planningAttempts = 0;
     let passed = false;
     for (;;) {
       active.controller.signal.throwIfAborted();
@@ -911,7 +932,9 @@ export class ResearchEngine {
         runtime = await this.taskRuntime(
           taskId,
           latestTask,
-          requestedModel.mode === "explicit" ? requestedModel.modelId : undefined,
+          requestedModel.mode === "explicit"
+            ? requestedModel.modelId
+            : undefined,
         );
         const nextStatus = await runtime.start();
         const nextThread = await runtime.startThread({
@@ -974,6 +997,59 @@ export class ResearchEngine {
           planning = nextPlanning;
         }
         const bundle = await this.repo.getBundle(taskId);
+        // Scope confirmation and plan approval are durable interaction states,
+        // not open-ended research. Create them immediately so a slow or
+        // tool-noncompliant provider cannot leave the user staring at a blank
+        // run for minutes. The model receives the confirmed context on the
+        // following research turn.
+        if (kind === "clarification") {
+          await this.conversation.reply(taskId, run.id, {
+            content:
+              "在开始检索前，我需要确认研究用途、覆盖范围和交付形式。这三项会决定证据样本和判断口径，请直接在问题卡中选择或补充。",
+            phase: "commentary",
+          });
+          await this.conversation.ask(
+            taskId,
+            run.id,
+            defaultClarificationQuestions(bundle.task.question),
+          );
+          await this.conversation.reply(taskId, run.id, {
+            content:
+              "问题卡已经准备好。提交后我会根据你的范围形成一份可编辑的研究计划。",
+            phase: "delivery",
+          });
+          await this.finishConversationRun(
+            taskId,
+            "waiting_user",
+            "请查看对话中的问题卡并提交回答",
+          );
+          await persistExecution();
+          continue;
+        }
+        if (kind === "planning") {
+          await this.conversation.reply(taskId, run.id, {
+            content:
+              "我已读取你的范围选择，正在把研究目标、证据标准、共识采样和非共识判断整理成可编辑计划。",
+            phase: "commentary",
+          });
+          await this.conversation.proposePlan(
+            taskId,
+            run.id,
+            defaultResearchPlan(bundle.task.question),
+          );
+          await this.conversation.reply(taskId, run.id, {
+            content:
+              "研究计划已经生成。请检查研究范围、交付内容和核查要求；确认后我会开始检索公开资料。",
+            phase: "delivery",
+          });
+          await this.finishConversationRun(
+            taskId,
+            "waiting_user",
+            "请查看对话中的研究计划并确认",
+          );
+          await persistExecution();
+          continue;
+        }
         const prompt =
           kind === "research"
             ? (execution.repairPrompt ??
@@ -1022,35 +1098,7 @@ export class ResearchEngine {
         }
         await this.eventTails.get(taskId);
         await this.repo.updateTask(taskId, { turnId: turn.turnId });
-        let after = await this.conversation.state(taskId);
-        // A clarification or planning turn is only complete when the runtime
-        // has persisted its user-facing state. Some providers occasionally
-        // write a perfectly readable Markdown answer but omit the tool call.
-        // Persist the same durable entity here so the browser can show the
-        // question/plan card and the worker can genuinely wait for input.
-        if (
-          kind === "clarification" &&
-          after.stage === "clarification" &&
-          !after.questions.some((item) => item.status === "pending")
-        ) {
-          await this.conversation.ask(
-            taskId,
-            run.id,
-            defaultClarificationQuestions(bundle.task.question),
-          );
-          after = await this.conversation.state(taskId);
-        } else if (
-          kind === "planning" &&
-          after.stage === "planning" &&
-          !after.plans.some((item) => item.status === "draft")
-        ) {
-          await this.conversation.proposePlan(
-            taskId,
-            run.id,
-            defaultResearchPlan(bundle.task.question),
-          );
-          after = await this.conversation.state(taskId);
-        }
+        const after = await this.conversation.state(taskId);
         if (
           turn.text.trim() &&
           !after.messages.some(
@@ -1085,13 +1133,6 @@ export class ResearchEngine {
           execution.phase = "review";
         }
         await persistExecution();
-        if (kind === "clarification" || kind === "planning") {
-          planningAttempts++;
-          if (!waiting && planningAttempts >= 3)
-            throw new Error(
-              "助手未能提交需要回答的问题或可确认的研究计划，请重新发送需求",
-            );
-        }
         // Inputs arriving during the turn are processed before any assessment or isolated review.
         continue;
       }
@@ -1496,6 +1537,13 @@ export class ResearchEngine {
                   ? "waiting_provider"
                   : "failed";
         const activeRun = this.active.get(taskId);
+        const failureMessage = activeRun?.noProgress
+          ? `运行时连续 5 分钟没有返回事件，研究执行已中止${
+              activeRun.currentOperationLabel
+                ? `；最后记录的操作是“${activeRun.currentOperationLabel}”`
+                : ""
+            }`
+          : messageOf(error);
         const failure = ["waiting_user", "queued"].includes(status)
           ? undefined
           : ({
@@ -1505,7 +1553,7 @@ export class ResearchEngine {
               operationLabel: activeRun?.currentOperationLabel ?? null,
               lastSuccessfulOperation:
                 activeRun?.lastSuccessfulOperation ?? null,
-              message: messageOf(error),
+              message: failureMessage,
               retryable: retryableFailure(error),
               occurredAt: new Date().toISOString(),
               details: {
@@ -1525,12 +1573,12 @@ export class ResearchEngine {
                   : "研究执行中断",
           error: ["waiting_user", "queued"].includes(status)
             ? null
-            : messageOf(error),
+            : failureMessage,
         });
         if (updated)
           await this.repo.appendEvent(taskId, "status", {
             status,
-            error: messageOf(error),
+            error: failureMessage,
             ...(failure ? { failure } : {}),
           });
       }
