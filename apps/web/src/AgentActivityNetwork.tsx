@@ -323,14 +323,14 @@ export function AgentActivityNetwork({
   });
   const displayAmbientNodes = ambientNodes.map((node) => ({
     ...node,
-    ...displacePoint(node, pointer, 14, 108),
+    ...displacePoint(node, pointer, 10, 108),
   }));
   const displayStagePoints = stagePoints.map((point) =>
-    displacePoint(point, pointer, 8, 120),
+    displacePoint(point, pointer, 5, 120),
   );
   const displayEventPositions = eventPositions.map(({ node, x, y }) => ({
     node,
-    ...displacePoint({ x, y }, pointer, 14, 120),
+    ...displacePoint({ x, y }, pointer, 9, 120),
   }));
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -343,11 +343,13 @@ export function AgentActivityNetwork({
 
   const handleSvgClick = (event: ReactMouseEvent<SVGSVGElement>) => {
     const target = event.target as Element;
-    if (
-      target.closest(
-        ".agent-network-ambient-node, .agent-network-stage, .agent-network-event",
-      )
-    ) {
+    const eventTarget = target.closest(".agent-network-event");
+    if (eventTarget) {
+      const eventId = eventTarget.getAttribute("data-event-id");
+      if (eventId) onOpenEvent(eventId);
+      return;
+    }
+    if (target.closest(".agent-network-ambient-node, .agent-network-stage")) {
       return;
     }
     const rect = event.currentTarget.getBoundingClientRect();
@@ -595,17 +597,19 @@ export function AgentActivityNetwork({
                 <g
                   key={node.event.id}
                   className={`agent-network-event status-${node.status}`}
+                  data-event-id={node.event.id}
                   // biome-ignore lint/a11y/useSemanticElements: SVG groups preserve the network layout while exposing keyboard activation.
                   role="button"
                   tabIndex={0}
                   aria-label={`${node.label}，${statusLabel(node.status)}。点击查看详细事件`}
                   onPointerDown={(event) => {
                     event.stopPropagation();
+                    event.currentTarget.setPointerCapture?.(event.pointerId);
                     setSelectedNode(`event-${node.event.id}`);
+                    onOpenEvent(node.event.id);
                   }}
                   onClick={() => {
                     setSelectedNode(`event-${node.event.id}`);
-                    onOpenEvent(node.event.id);
                   }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
@@ -621,12 +625,13 @@ export function AgentActivityNetwork({
                     r={4 + (stableNumber(node.operationId) % 5)}
                     onPointerDown={(event) => {
                       event.stopPropagation();
+                      event.currentTarget.setPointerCapture?.(event.pointerId);
                       setSelectedNode(`event-${node.event.id}`);
+                      onOpenEvent(node.event.id);
                     }}
                     onClick={(event) => {
                       event.stopPropagation();
                       setSelectedNode(`event-${node.event.id}`);
-                      onOpenEvent(node.event.id);
                     }}
                   />
                   <g className="agent-network-node-tag">

@@ -338,7 +338,10 @@ try {
   }
   await page.mouse.move(0, 0);
   await page.waitForTimeout(80);
-  await firstAmbient.click({ force: true });
+  await firstAmbient.evaluate((node) => {
+    node.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  });
+  await page.waitForTimeout(50);
   assert.equal(
     await page
       .locator("#sidebar-network .agent-network-ambient-node.is-selected")
