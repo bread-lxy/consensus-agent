@@ -50,12 +50,20 @@ import type { useResearchEvents } from "./useResearchEvents";
 function OperationDisclosure({
   event,
   openEvent,
+  runStatus,
 }: {
   event: ResearchEvent;
   openEvent: (eventId: string) => void;
+  runStatus: WorkRun["status"];
 }) {
-  const summary = eventSummary(event);
-  const status = String(event.data.status ?? "");
+  const status =
+    runStatus === "interrupted" && event.data.status === "running"
+      ? "interrupted"
+      : String(event.data.status ?? "");
+  const summary = eventSummary({
+    ...event,
+    data: { ...event.data, status },
+  });
   return (
     <details className="operation-row timeline-operation">
       <summary>
@@ -253,6 +261,7 @@ function WorkActivity({
               <OperationDisclosure
                 key={event.id}
                 event={event}
+                  runStatus={run.status}
                 openEvent={openEvent}
               />
             ))}
