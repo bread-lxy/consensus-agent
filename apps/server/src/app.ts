@@ -82,6 +82,29 @@ export async function createApp(services: ApplicationServices) {
   const conversation = new ConversationService(services.repo);
   const receive = (id: string) =>
     services.receive?.(id) ?? services.enqueue(id);
+  const currentAccount = async (request: Parameters<typeof auth.user>[0]) => {
+    const user = await auth.user(request);
+    if (!user)
+      throw Object.assign(new Error("请先登录"), { statusCode: 401 });
+    return user;
+  };
+  const ownedTask = async (
+    request: Parameters<typeof auth.user>[0],
+    id: string,
+  ) => {
+    const user = await currentAccount(request);
+    const task = await services.repo.getTaskForOwner(id, user.id);
+    if (!task)
+      throw Object.assign(new Error("研究任务不存在"), { statusCode: 404 });
+    return { user, task };
+  };
+  const assertModelSelection = async (ownerId: string, selection: ResearchInput["model"]) => {
+    if (!selection || selection.mode === "auto" || selection.source === "builtin")
+      return;
+    if (!services.modelRegistry)
+      throw Object.assign(new Error("模型服务尚未配置"), { statusCode: 503 });
+    await services.modelRegistry.assertSelectable(ownerId, selection);
+  };
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof ZodError) {
       return reply
@@ -172,24 +195,27 @@ export async function createApp(services: ApplicationServices) {
   });
   app.get("/api/runtime", async () => services.runtimeStatus());
   app.post("/api/runtime/login", async () => services.loginRuntime());
-  app.get("/api/model-providers", async (_request, reply) => {
+  app.get("/api/model-providers", async (request, reply) => {
     if (!services.modelRegistry)
       return reply.code(503).send({ error: "模型服务尚未配置" });
-    return { providers: await services.modelRegistry.listProviders() };
+    const user = await currentAccount(request);
+    return { providers: await services.modelRegistry.listProviders(user.id) };
   });
-  app.get("/api/models", async (_request, reply) => {
+  app.get("/api/models", async (request, reply) => {
     if (!services.modelRegistry)
       return reply.code(503).send({ error: "模型服务尚未配置" });
     const builtins = (await services.builtinModels?.()) ?? [];
-    return { models: await services.modelRegistry.models(builtins) };
+    const user = await currentAccount(request);
+    return { models: await services.modelRegistry.models(user.id, builtins) };
   });
   app.post("/api/model-providers/validate-and-save", async (request, reply) => {
     if (!services.modelRegistry)
       return reply.code(503).send({ error: "模型服务尚未配置" });
+    const user = await currentAccount(request);
     const input = ModelProviderInput.parse(request.body);
     return reply
       .code(201)
-      .send(await services.modelRegistry.validateAndSave(input));
+      .send(await services.modelRegistry.validateAndSave(user.id, input));
   });
   app.post("/api/model-providers/:id/test", async (request, reply) => {
     if (!services.modelRegistry)
@@ -197,7 +223,8 @@ export async function createApp(services: ApplicationServices) {
     const { id } = z
       .object({ id: z.string().min(1).max(200) })
       .parse(request.params);
-    return services.modelRegistry.retest(id);
+    const user = await currentAccount(request);
+    return services.modelRegistry.retest(user.id, id);
   });
   app.patch("/api/model-providers/:id", async (request, reply) => {
     if (!services.modelRegistry)
@@ -220,7 +247,8 @@ export async function createApp(services: ApplicationServices) {
         Object.values(value).some((item) => item !== undefined),
       )
       .parse(request.body);
-    return { provider: await services.modelRegistry.update(id, body) };
+    const user = await currentAccount(request);
+    return { provider: await services.modelRegistry.update(user.id, id, body) };
   });
   app.delete("/api/model-providers/:id", async (request, reply) => {
     if (!services.modelRegistry)
@@ -228,17 +256,20 @@ export async function createApp(services: ApplicationServices) {
     const { id } = z
       .object({ id: z.string().min(1).max(200) })
       .parse(request.params);
-    await services.modelRegistry.remove(id);
+    const user = await currentAccount(request);
+    await services.modelRegistry.remove(user.id, id);
     return { deleted: true };
   });
-  app.get("/api/research", async () => ({
-    tasks: await services.repo.listTasks(),
+  app.get("/api/research", async (request) => ({
+    tasks: await services.repo.listTasks((await currentAccount(request)).id),
   }));
   app.post("/api/research", async (request, reply) => {
+    const user = await currentAccount(request);
     const input = ResearchInput.parse(request.body);
+    await assertModelSelection(user.id, input.model);
     const task = await services.repo.createTask(input, {
       interactionMode: "interactive",
-    });
+    }, user.id);
     await conversation.acceptMessage(task.id, {
       id: randomUUID(),
       content: input.question,
@@ -254,8 +285,7 @@ export async function createApp(services: ApplicationServices) {
   });
   app.get("/api/research/:id", async (request, reply) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
-    if (!(await services.repo.getTask(id)))
-      return reply.code(404).send({ error: "研究任务不存在" });
+    await ownedTask(request, id);
     const bundle = await services.repo.getBundle(id);
     return {
       ...bundle,
@@ -266,6 +296,7 @@ export async function createApp(services: ApplicationServices) {
     const { id, evidenceId } = z
       .object({ id: identifier, evidenceId: identifier })
       .parse(request.params);
+    await ownedTask(request, id);
     const docs = await services.repo.listEntities<
       import("@consensus/contracts").Evidence
     >(id, "evidence");
@@ -274,8 +305,7 @@ export async function createApp(services: ApplicationServices) {
   });
   app.get("/api/research/:id/messages", async (request, reply) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
-    if (!(await services.repo.getTask(id)))
-      return reply.code(404).send({ error: "研究任务不存在" });
+    await ownedTask(request, id);
     const events = await services.repo.listMessages(id);
     return {
       messages: events
@@ -289,10 +319,12 @@ export async function createApp(services: ApplicationServices) {
   });
   app.get("/api/research/:id/conversation", async (request) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
+    await ownedTask(request, id);
     return conversation.state(id);
   });
   app.post("/api/research/:id/messages", async (request) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
+    const { user } = await ownedTask(request, id);
     const body = z
       .object({
         id: identifier.optional(),
@@ -302,6 +334,7 @@ export async function createApp(services: ApplicationServices) {
         model: ConversationMessageInput.shape.model,
       })
       .parse(request.body);
+    await assertModelSelection(user.id, body.model);
     const result = await conversation.acceptMessage(
       id,
       ConversationMessageInput.parse({
@@ -318,6 +351,7 @@ export async function createApp(services: ApplicationServices) {
     const { id, messageId } = z
       .object({ id: identifier, messageId: identifier })
       .parse(request.params);
+    await ownedTask(request, id);
     const patch = z
       .object({
         priority: MessagePriority.optional(),
@@ -338,6 +372,7 @@ export async function createApp(services: ApplicationServices) {
       const { id, questionId } = z
         .object({ id: identifier, questionId: identifier })
         .parse(request.params);
+      await ownedTask(request, id);
       const input = z
         .object({
           submissionId: identifier,
@@ -353,6 +388,7 @@ export async function createApp(services: ApplicationServices) {
     const { id, planId } = z
       .object({ id: identifier, planId: identifier })
       .parse(request.params);
+    await ownedTask(request, id);
     const input = z
       .object({ version: z.number().int().positive(), content: PlanContent })
       .parse(request.body);
@@ -362,6 +398,7 @@ export async function createApp(services: ApplicationServices) {
     const { id, planId } = z
       .object({ id: identifier, planId: identifier })
       .parse(request.params);
+    await ownedTask(request, id);
     const { version } = z
       .object({ version: z.number().int().positive() })
       .parse(request.body);
@@ -373,16 +410,18 @@ export async function createApp(services: ApplicationServices) {
     const { id, deliveryId } = z
       .object({ id: identifier, deliveryId: identifier })
       .parse(request.params);
+    await ownedTask(request, id);
     return conversation.getDelivery(id, deliveryId);
   });
   app.post("/api/research/:id/follow-up", async (request, reply) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
-    const parent = await services.repo.getTask(id);
-    if (!parent) return reply.code(404).send({ error: "研究任务不存在" });
+    const { user, task: parent } = await ownedTask(request, id);
     const input = ResearchInput.parse(request.body);
+    await assertModelSelection(user.id, input.model);
     const task = await services.repo.createTask(
       { ...input, language: input.language ?? parent.language },
       { interactionMode: "interactive", parentTaskId: id },
+      user.id,
     );
     await conversation.acceptMessage(task.id, {
       id: randomUUID(),
@@ -403,11 +442,13 @@ export async function createApp(services: ApplicationServices) {
   });
   app.post("/api/research/:id/cancel", async (request) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
+    await ownedTask(request, id);
     await services.cancel(id);
     return { accepted: true };
   });
   app.post("/api/research/:id/resume", async (request) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
+    await ownedTask(request, id);
     const state = await conversation.state(id);
     if (state.mode === "legacy") {
       await conversation.acceptMessage(id, {
@@ -426,16 +467,14 @@ export async function createApp(services: ApplicationServices) {
         eventId: z.coerce.number().int().positive(),
       })
       .parse(request.params);
-    if (!(await services.repo.getTask(id)))
-      return reply.code(404).send({ error: "研究任务不存在" });
+    await ownedTask(request, id);
     const events = await services.repo.listEvents(id, Math.max(0, eventId - 1));
     const event = events.find((item) => Number(item.id) === eventId);
     return event ?? reply.code(404).send({ error: "事件不存在" });
   });
   app.get("/api/research/:id/events", async (request, reply) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
-    if (!(await services.repo.getTask(id)))
-      return reply.code(404).send({ error: "研究任务不存在" });
+    await ownedTask(request, id);
     const { after } = z
       .object({ after: z.coerce.number().int().nonnegative().optional() })
       .parse(request.query);
@@ -488,6 +527,7 @@ export async function createApp(services: ApplicationServices) {
   });
   app.get("/api/research/:id/export", async (request, reply) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
+    await ownedTask(request, id);
     const { format } = z
       .object({
         format: z.enum(["markdown", "json", "csv", "pdf"]).default("markdown"),

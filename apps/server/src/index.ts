@@ -1,13 +1,15 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createApp } from "./app.js";
-import { config, projectRoot } from "./config.js";
+import { builtinModels, config, projectRoot } from "./config.js";
 import { Repository } from "./db/repository.js";
 import { ResearchEngine } from "./engine.js";
 import { exportReportPdf } from "./export.js";
 import { ModelRegistry } from "./model-registry.js";
+import { eq } from "drizzle-orm";
+import { users } from "./db/schema.js";
 import { StrategyService } from "./strategies.js";
-import { codexTitleGenerator, TitleService } from "./titles.js";
+import { aiTitleGenerator, TitleService } from "./titles.js";
 import { createMcpHandler } from "./tools.js";
 
 const temporaryDirectory = join(config.DATA_DIR, "runtime", "tmp");
@@ -19,21 +21,33 @@ await repo.initialize();
 const options = {
   databaseUrl: config.DATABASE_URL,
   dataDir: config.DATA_DIR,
-  executable: config.CODEX_EXECUTABLE,
   origin: "http://127.0.0.1:" + config.PORT,
   secret: config.MCP_SECRET,
   model: config.MODEL,
   concurrency: config.MAX_CONCURRENT_RESEARCH,
+  defaultProvider: {
+    protocol: config.MODEL_PROTOCOL,
+    baseUrl: config.MODEL_BASE_URL,
+    apiKey: config.MODEL_API_KEY ?? "",
+    providerId: "server-default",
+    fullUrl: false,
+    models: builtinModels,
+  },
 };
 const modelRegistry = new ModelRegistry(
   repo,
   config.MODEL_SECRET ?? config.MCP_SECRET,
 );
+const [legacyAccount] = await repo.db
+  .select({ id: users.id })
+  .from(users)
+  .where(eq(users.legacy, true));
+if (legacyAccount) await modelRegistry.migrateLegacyProviders(legacyAccount.id);
 const engine = new ResearchEngine(repo, { ...options, modelRegistry });
 const titles = new TitleService(
   repo,
   config.DATABASE_URL,
-  codexTitleGenerator(options),
+  aiTitleGenerator(options, modelRegistry),
 );
 const strategies = new StrategyService(repo, engine, options);
 engine.onTaskFinished = (taskId) => strategies.finished(taskId);

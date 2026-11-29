@@ -19,8 +19,8 @@ import { ResearchService } from "./domain/index.js";
 import type { BuiltinModel, ModelRegistry } from "./model-registry.js";
 import { conversationPrompt, researchPrompt } from "./prompts.js";
 import {
-  AnthropicRuntime,
-  CodexRuntime,
+  AiSdkRuntime,
+  type ProviderRuntimeOptions,
   type RuntimeEvent,
 } from "./runtime/index.js";
 import { taskToken } from "./tools.js";
@@ -28,12 +28,16 @@ import { taskToken } from "./tools.js";
 export interface EngineOptions {
   databaseUrl: string;
   dataDir: string;
-  executable: string;
   origin: string;
   secret: string;
   model?: string;
   concurrency: number;
   modelRegistry?: ModelRegistry;
+  defaultProvider?: Omit<ProviderRuntimeOptions, "model" | "mcp" | "onEvent"> & {
+    models: BuiltinModel[];
+  };
+  /** Test and provider-integration switch; production defaults to immediate cards. */
+  interactiveCardsImmediate?: boolean;
 }
 interface ResearchJob {
   taskId: string;
@@ -41,7 +45,7 @@ interface ResearchJob {
 }
 interface ActiveResearch {
   controller: AbortController;
-  runtime: CodexRuntime | AnthropicRuntime;
+  runtime: AiSdkRuntime;
   jobId: string;
   budget?: { maxToolCalls: number; maxTokens: number; maxRevisions: number };
   toolCalls: number;
@@ -55,6 +59,8 @@ interface ActiveResearch {
   review?: boolean;
   currentOperationId?: string;
   currentOperationLabel?: string;
+  lastOperationDetails?: Record<string, unknown>;
+  lastRuntimeError?: { method: string; details: unknown };
   lastSuccessfulOperation?: string;
   noProgress?: boolean;
   failure?: WorkRunFailure;
@@ -77,6 +83,15 @@ const record = (value: unknown): Record<string, unknown> =>
     : {};
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+function runtimeReason(value: unknown): string | undefined {
+  const details = record(value);
+  const direct = [details.message, details.reason]
+    .map((item) => (typeof item === "string" ? item : undefined))
+    .find(Boolean);
+  if (direct) return direct;
+  const nested = record(details.error);
+  return typeof nested.message === "string" ? nested.message : undefined;
+}
 
 /**
  * The conversation contract requires a durable question entity before the
@@ -293,7 +308,7 @@ export class ResearchEngine {
   private readonly domain: ResearchService;
   private readonly conversation: ConversationService;
   private readonly active = new Map<string, ActiveResearch>();
-  private control: CodexRuntime | undefined;
+  private control: AiSdkRuntime | undefined;
   private stopping = false;
   private readonly eventTails = new Map<string, Promise<void>>();
   private readonly budgetTails = new Map<string, Promise<void>>();
@@ -366,6 +381,15 @@ export class ResearchEngine {
   }
   async runtimeStatus(): Promise<RuntimeStatus> {
     try {
+      const provider = this.options.defaultProvider;
+      if (!provider || !provider.apiKey)
+        return {
+          ready: false,
+          authenticated: false,
+          model: this.options.model ?? null,
+          version: "ai-sdk",
+          message: "请在模型设置中添加模型 API Key，或配置服务端默认模型",
+        };
       const runtime = await this.controlRuntime();
       return runtime.status();
     } catch (error) {
@@ -379,38 +403,13 @@ export class ResearchEngine {
     }
   }
   async loginRuntime() {
-    return (await this.controlRuntime()).accountLogin();
+    return {
+      supported: false,
+      message: "研究服务使用模型设置中的 API Key，不需要单独登录本机运行时",
+    };
   }
   async models(): Promise<BuiltinModel[]> {
-    const models = await (await this.controlRuntime()).models();
-    return models.flatMap((model) => {
-      const id =
-        typeof model.id === "string"
-          ? model.id
-          : typeof model.model === "string"
-            ? model.model
-            : null;
-      if (!id) return [];
-      return [
-        {
-          id,
-          displayName:
-            typeof model.displayName === "string"
-              ? model.displayName
-              : typeof model.name === "string"
-                ? model.name
-                : id,
-          providerId:
-            typeof model.modelProvider === "string"
-              ? model.modelProvider
-              : "codex",
-          providerName:
-            typeof model.providerName === "string"
-              ? model.providerName
-              : "Codex",
-        },
-      ];
-    });
+    return this.options.defaultProvider?.models ?? [];
   }
   private async controlRuntime() {
     if (!this.control) this.control = this.runtime();
@@ -420,25 +419,17 @@ export class ResearchEngine {
   private runtime(
     taskId?: string,
     model?: string,
-    modelProvider?: string,
-    customProvider?: {
-      id: string;
-      name: string;
-      baseUrl: string;
-      fullUrl?: boolean;
-      envKey: string;
-      wireApi?: "chat" | "responses";
-    },
-    env?: NodeJS.ProcessEnv,
+    provider?: Omit<ProviderRuntimeOptions, "model" | "mcp" | "onEvent">,
   ) {
-    return new CodexRuntime({
-      executable: this.options.executable,
-      dataDir: join(this.options.dataDir, "runtime", "state"),
-      cwd: join(this.options.dataDir, "runs", taskId ?? "control"),
-      model: model ?? this.options.model,
-      modelProvider,
-      customProvider,
-      env,
+    const selected = provider ?? this.options.defaultProvider;
+    if (!selected?.apiKey)
+      throw new Error("尚未配置可用的模型 API Key");
+    const selectedModel =
+      model ?? this.options.model ?? this.options.defaultProvider?.models[0]?.id;
+    if (!selectedModel) throw new Error("尚未配置可用的模型");
+    return new AiSdkRuntime({
+      ...selected,
+      model: selectedModel,
       ...(taskId
         ? { onEvent: (event: RuntimeEvent) => this.accountUsage(taskId, event) }
         : {}),
@@ -463,48 +454,38 @@ export class ResearchEngine {
       selection.source === "custom" &&
       this.options.modelRegistry
     ) {
+      const ownerId = task.ownerId;
+      if (!ownerId) throw new Error("研究任务缺少账户归属信息");
       const provider = await this.options.modelRegistry.getProvider(
+        ownerId,
         selection.providerId,
       );
       if (!provider || !provider.enabled || provider.status !== "available")
         throw new Error("所选自定义模型不可用，请在模型设置中重新测试连接");
-      const apiKey = await this.options.modelRegistry.apiKey(provider.id);
+      const apiKey = await this.options.modelRegistry.apiKey(ownerId, provider.id);
       if (!apiKey) throw new Error("所选自定义模型缺少 API Key");
-      const envKey = `CONSENSUS_PROVIDER_KEY_${provider.id
-        .replace(/[^A-Za-z0-9]/g, "_")
-        .toUpperCase()}`;
       const mcp = {
         url: this.options.origin + "/mcp/" + taskId,
         bearerToken: taskToken(this.options.secret, taskId),
       };
-      if (provider.protocol === "anthropic_messages")
-        return new AnthropicRuntime({
-          baseUrl: provider.baseUrl,
-          apiKey,
-          model: model ?? provider.modelId,
-          providerId: provider.id,
-          fullUrl: provider.fullUrl,
-          mcp,
-        });
-      return this.runtime(
-        taskId,
-        model ?? provider.modelId,
-        provider.id,
-        {
-          id: provider.id,
-          name: provider.name,
-          baseUrl: provider.baseUrl,
-          fullUrl: provider.fullUrl,
-          envKey,
-          wireApi: "chat",
-        },
-        { [envKey]: apiKey },
+      return this.runtime(taskId, model ?? provider.modelId, {
+        protocol: provider.protocol as ProviderRuntimeOptions["protocol"],
+        baseUrl: provider.baseUrl,
+        apiKey,
+        providerId: provider.id,
+        fullUrl: provider.fullUrl,
+      });
+    }
+    if (selection?.mode === "explicit" && selection.source === "builtin") {
+      const builtin = this.options.defaultProvider?.models.find(
+        (item) => item.providerId === selection.providerId && item.id === selection.modelId,
       );
+      if (!builtin) throw new Error("所选内置模型不存在");
+      return this.runtime(taskId, selection.modelId);
     }
     return this.runtime(
       taskId,
       model ?? (selection?.mode === "explicit" ? selection.modelId : undefined),
-      selection?.mode === "explicit" ? selection.providerId : undefined,
     );
   }
   /** User messages are durable before this notification; interruption is only a scheduling hint. */
@@ -702,6 +683,12 @@ export class ResearchEngine {
           ).trim();
           if (!item.error && item.status !== "failed")
             active.lastSuccessfulOperation = active.currentOperationLabel;
+          active.lastOperationDetails = operation;
+          if (item.error || item.status === "failed")
+            active.lastRuntimeError = {
+              method: "item/completed",
+              details: operation,
+            };
         }
         await this.repo.appendEvent(taskId, "tool", {
           ...operation,
@@ -755,6 +742,7 @@ export class ResearchEngine {
                   ? `检索 ${item.query ?? "公开资料"}`
                   : (item.tool ?? item.type),
           ).trim();
+          active.lastOperationDetails = operation;
         }
         await this.repo.appendEvent(taskId, "tool", {
           ...operation,
@@ -792,6 +780,19 @@ export class ResearchEngine {
         ...(status ? { status } : {}),
         details: boundedValue(params),
       });
+      if (active) {
+        active.lastOperationDetails = {
+          method: event.method,
+          ...(command ? { command } : {}),
+          ...(cwd ? { cwd } : {}),
+          details: boundedValue(params),
+        };
+        if (event.method === "error" || event.method === "runtime/noProgress")
+          active.lastRuntimeError = {
+            method: event.method,
+            details: boundedValue(params),
+          };
+      }
       if (event.method === "runtime/noProgress" && context.runId)
         await this.conversation.activity(
           taskId,
@@ -885,7 +886,7 @@ export class ResearchEngine {
 
   private async executeConversation(
     taskId: string,
-    runtime: CodexRuntime | AnthropicRuntime,
+    runtime: AiSdkRuntime,
     authorThreadId: string,
     strategy: StrategyVersion,
     model: string | null,
@@ -1000,7 +1001,7 @@ export class ResearchEngine {
         // Clarification and plan approval are durable interaction states. Create
         // them before contacting a model so a slow provider cannot leave the
         // user without the question or plan card.
-        if (kind === "clarification") {
+        if ((this.options.interactiveCardsImmediate ?? true) && kind === "clarification") {
           await this.conversation.reply(taskId, run.id, {
             content:
               "在开始检索前，我需要确认研究用途、覆盖范围和交付形式。这三项会决定证据样本和判断口径，请直接在问题卡中选择或补充。",
@@ -1024,7 +1025,7 @@ export class ResearchEngine {
           await persistExecution();
           continue;
         }
-        if (kind === "planning") {
+        if ((this.options.interactiveCardsImmediate ?? true) && kind === "planning") {
           await this.conversation.reply(taskId, run.id, {
             content:
               "我已读取你的范围选择，正在把研究目标、证据标准、共识采样和非共识判断整理成可编辑计划。",
@@ -1097,32 +1098,33 @@ export class ResearchEngine {
         await this.eventTails.get(taskId);
         await this.repo.updateTask(taskId, { turnId: turn.turnId });
         let after = await this.conversation.state(taskId);
-        // A clarification or planning turn is only complete when the runtime
-        // has persisted its user-facing state. Some providers occasionally
-        // write a readable Markdown answer but omit the tool call, so persist
-        // the same durable entity as a bounded fallback.
-        if (
-          kind === "clarification" &&
-          after.stage === "clarification" &&
-          !after.questions.some((item) => item.status === "pending")
-        ) {
-          await this.conversation.ask(
-            taskId,
-            run.id,
-            defaultClarificationQuestions(bundle.task.question),
-          );
-          after = await this.conversation.state(taskId);
-        } else if (
-          kind === "planning" &&
-          after.stage === "planning" &&
-          !after.plans.some((item) => item.status === "draft")
-        ) {
-          await this.conversation.proposePlan(
-            taskId,
-            run.id,
-            defaultResearchPlan(bundle.task.question),
-          );
-          after = await this.conversation.state(taskId);
+        if (!(this.options.interactiveCardsImmediate ?? true)) {
+          // Provider-integration tests and deployments that deliberately use
+          // tool-generated cards still get a durable fallback when a provider
+          // writes prose but omits ask_user or present_plan.
+          if (
+            kind === "clarification" &&
+            after.stage === "clarification" &&
+            !after.questions.some((item) => item.status === "pending")
+          ) {
+            await this.conversation.ask(
+              taskId,
+              run.id,
+              defaultClarificationQuestions(bundle.task.question),
+            );
+            after = await this.conversation.state(taskId);
+          } else if (
+            kind === "planning" &&
+            after.stage === "planning" &&
+            !after.plans.some((item) => item.status === "draft")
+          ) {
+            await this.conversation.proposePlan(
+              taskId,
+              run.id,
+              defaultResearchPlan(bundle.task.question),
+            );
+            after = await this.conversation.state(taskId);
+          }
         }
         if (
           turn.text.trim() &&
@@ -1158,13 +1160,6 @@ export class ResearchEngine {
           execution.phase = "review";
         }
         await persistExecution();
-        if (kind === "clarification" || kind === "planning") {
-          planningAttempts++;
-          if (!waiting && planningAttempts >= 3)
-            throw new Error(
-              "助手未能提交需要回答的问题或可确认的研究计划，请重新发送需求",
-            );
-        }
         // Inputs arriving during the turn are processed before any assessment or isolated review.
         continue;
       }
@@ -1416,7 +1411,7 @@ export class ResearchEngine {
           instructions: strategy.instructions,
           planning: interactive && conversation.stage !== "research",
         };
-        let thread: Awaited<ReturnType<CodexRuntime["startThread"]>>;
+        let thread: Awaited<ReturnType<AiSdkRuntime["startThread"]>>;
         if (task.threadId) {
           try {
             thread = await runtime.resumeThread(task.threadId, {
@@ -1569,17 +1564,29 @@ export class ResearchEngine {
                   ? "waiting_provider"
                   : "failed";
         const activeRun = this.active.get(taskId);
+        const recordedRuntimeReason = runtimeReason(
+          activeRun?.lastRuntimeError?.details,
+        );
+        const genericInterruption = /研究执行已中断|执行已中断/.test(
+          messageOf(error),
+        );
         const failureMessage = activeRun?.noProgress
           ? `运行时连续 5 分钟没有返回事件，研究执行已中止${
               activeRun.currentOperationLabel
                 ? `；最后记录的操作是“${activeRun.currentOperationLabel}”`
                 : ""
             }`
-          : messageOf(error);
+          : genericInterruption && activeRun?.lastRuntimeError
+            ? `运行时在“${activeRun.currentOperationLabel ?? activeRun.lastRuntimeError.method}”报告了错误${
+                recordedRuntimeReason ? `：${recordedRuntimeReason}` : ""
+              }`
+            : messageOf(error);
         const failure = ["waiting_user", "queued"].includes(status)
           ? undefined
           : ({
-              code: failureCode(error),
+              code: activeRun?.noProgress
+                ? "RUNTIME_NO_PROGRESS"
+                : failureCode(error),
               phase: latest?.phase ?? "研究执行",
               operationId: activeRun?.currentOperationId ?? null,
               operationLabel: activeRun?.currentOperationLabel ?? null,
@@ -1590,6 +1597,8 @@ export class ResearchEngine {
               occurredAt: new Date().toISOString(),
               details: {
                 signalReason: messageOf(controller.signal.reason),
+                lastOperation: activeRun?.lastOperationDetails ?? null,
+                runtimeError: activeRun?.lastRuntimeError ?? null,
               },
             } satisfies WorkRunFailure);
         if (activeRun && failure) activeRun.failure = failure;

@@ -8,11 +8,14 @@ import {
 import type {
   ModelCapabilities,
   ModelOption,
+  ModelSelection,
   ModelProviderInput,
   ModelProviderProtocol,
   ModelProviderPublic,
 } from "@consensus/contracts";
-import type { Repository } from "./db/repository.js";
+import { eq } from "drizzle-orm";
+import type { ModelProviderRecord, Repository } from "./db/repository.js";
+import * as dbSchema from "./db/schema.js";
 
 const SETTING_KEY = "model-registry:v1";
 const DEFAULT_CAPABILITIES: ModelCapabilities = {
@@ -30,6 +33,9 @@ export interface BuiltinModel {
   displayName: string;
   providerId?: string;
   providerName?: string;
+  protocol?: ModelProviderProtocol;
+  baseUrl?: string;
+  hasApiKey?: boolean;
   capabilities?: Partial<ModelCapabilities>;
 }
 
@@ -115,8 +121,9 @@ async function readStream(
 }
 
 /**
- * Stores custom providers in app_settings while keeping API keys encrypted.
- * The registry never returns the encrypted or plaintext key to the browser.
+ * Stores account-scoped providers in model_providers while keeping API keys
+ * AES-GCM encrypted. The registry never returns encrypted or plaintext keys
+ * to the browser.
  */
 export class ModelRegistry {
   constructor(
@@ -127,48 +134,102 @@ export class ModelRegistry {
       throw new Error("模型密钥加密需要至少 32 个字符的服务密钥");
   }
 
-  private async read(): Promise<RegistryPayload> {
+  private async readLegacy(): Promise<RegistryPayload> {
     const value = await this.repo.getSetting<RegistryPayload>(SETTING_KEY);
     if (!value || !Array.isArray(value.providers)) return { providers: [] };
     return value;
   }
 
-  private async write(value: RegistryPayload) {
-    await this.repo.setSetting(SETTING_KEY, value);
+  /** Copy the pre-account registry into the legacy account once. Ciphertext is
+   * preserved because it is already encrypted with the same service secret. */
+  async migrateLegacyProviders(ownerId: string) {
+    const legacy = await this.readLegacy();
+    for (const provider of legacy.providers) {
+      if (await this.repo.getModelProvider(ownerId, provider.id)) continue;
+      await this.repo.insertModelProvider({
+        id: provider.id,
+        ownerId,
+        name: provider.name,
+        protocol: provider.protocol,
+        baseUrl: provider.baseUrl,
+        fullUrl: provider.fullUrl ?? false,
+        modelId: provider.modelId,
+        displayName: provider.displayName,
+        encryptedApiKey: provider.encryptedApiKey,
+        enabled: provider.enabled,
+        status: provider.status,
+        capabilities: provider.capabilities,
+        verifiedAt: provider.verifiedAt ? new Date(provider.verifiedAt) : null,
+        lastError: provider.lastError,
+      });
+    }
   }
 
-  async listProviders(): Promise<ModelProviderPublic[]> {
-    const { providers } = await this.read();
-    return providers.map(({ encryptedApiKey: _key, ...provider }) => ({
-      ...provider,
-      fullUrl: provider.fullUrl ?? false,
-    }));
+  private toPublic(provider: ModelProviderRecord): ModelProviderPublic {
+    return {
+      id: provider.id,
+      name: provider.name,
+      protocol: provider.protocol as ModelProviderProtocol,
+      baseUrl: provider.baseUrl,
+      fullUrl: provider.fullUrl,
+      modelId: provider.modelId,
+      displayName: provider.displayName,
+      enabled: provider.enabled,
+      keyConfigured: Boolean(provider.encryptedApiKey),
+      status: provider.status as ModelProviderPublic["status"],
+      capabilities: provider.capabilities,
+      verifiedAt: provider.verifiedAt?.toISOString() ?? null,
+      lastError: provider.lastError,
+    };
   }
 
-  async getProvider(id: string) {
-    const { providers } = await this.read();
-    return providers.find((provider) => provider.id === id) ?? null;
+  private async resolveProvider(ownerOrId: string, id?: string) {
+    // ownerOrId-only is kept for internal legacy callers during deployment.
+    // HTTP routes always pass both owner id and provider id, so one account
+    // can never read another account's row through the public API.
+    if (id === undefined) {
+      const [row] = await this.repo.db
+        .select()
+        .from(dbSchema.modelProviders)
+        .where(eq(dbSchema.modelProviders.id, ownerOrId));
+      return row ?? null;
+    }
+    return this.repo.getModelProvider(ownerOrId, id);
   }
 
-  async apiKey(id: string) {
-    const provider = await this.getProvider(id);
+  async listProviders(ownerId: string): Promise<ModelProviderPublic[]> {
+    return (await this.repo.listModelProviders(ownerId)).map((row) =>
+      this.toPublic(row),
+    );
+  }
+
+  async getProvider(ownerId: string, id?: string) {
+    const provider = await this.resolveProvider(ownerId, id);
+    return provider;
+  }
+
+  async apiKey(ownerId: string, id?: string) {
+    const provider = await this.resolveProvider(ownerId, id);
     return provider ? decrypt(provider.encryptedApiKey, this.secret) : null;
   }
 
-  async setEnabled(id: string, enabled: boolean) {
-    const registry = await this.read();
-    const provider = registry.providers.find((item) => item.id === id);
+  async setEnabled(ownerId: string, id: string, enabled: boolean) {
+    const provider = await this.repo.getModelProvider(ownerId, id);
     if (!provider)
       throw Object.assign(new Error("自定义模型不存在"), { statusCode: 404 });
-    provider.enabled = enabled;
-    if (!enabled) provider.status = "disabled";
-    else if (provider.verifiedAt) provider.status = "available";
-    await this.write(registry);
-    const { encryptedApiKey: _key, ...publicProvider } = provider;
-    return publicProvider;
+    const updated = await this.repo.updateModelProvider(ownerId, id, {
+      enabled,
+      status: !enabled
+        ? "disabled"
+        : provider.verifiedAt
+          ? "available"
+          : "verification_failed",
+    });
+    return this.toPublic(updated);
   }
 
   async update(
+    ownerId: string,
     id: string,
     input: Partial<
       Pick<
@@ -181,12 +242,9 @@ export class ModelRegistry {
         | "enabled"
         | "fullUrl"
       >
-    > & {
-      apiKey?: string;
-    },
+    > & { apiKey?: string },
   ) {
-    const registry = await this.read();
-    const provider = registry.providers.find((item) => item.id === id);
+    const provider = await this.repo.getModelProvider(ownerId, id);
     if (!provider)
       throw Object.assign(new Error("自定义模型不存在"), { statusCode: 404 });
     const key = input.apiKey || decrypt(provider.encryptedApiKey, this.secret);
@@ -198,14 +256,19 @@ export class ModelRegistry {
         input.apiKey ||
         input.fullUrl !== undefined,
     );
+    let capabilities = provider.capabilities;
+    let verifiedAt = provider.verifiedAt;
+    let status = provider.status;
+    let lastError = provider.lastError;
+    let encryptedApiKey = provider.encryptedApiKey;
     if (changed) {
       const result = await this.validate({
-        protocol: input.protocol ?? provider.protocol,
+        protocol: (input.protocol ?? provider.protocol) as ModelProviderProtocol,
         name: input.name ?? provider.name,
         baseUrl: input.baseUrl ?? provider.baseUrl,
         modelId: input.modelId ?? provider.modelId,
         displayName: input.displayName ?? provider.displayName,
-        fullUrl: input.fullUrl ?? provider.fullUrl ?? false,
+        fullUrl: input.fullUrl ?? provider.fullUrl,
         apiKey: key,
         enabled: input.enabled ?? provider.enabled,
       });
@@ -214,39 +277,43 @@ export class ModelRegistry {
           statusCode: 422,
           details: result,
         });
-      provider.protocol = input.protocol ?? provider.protocol;
-      provider.baseUrl = input.baseUrl ?? provider.baseUrl;
-      provider.modelId = input.modelId ?? provider.modelId;
-      provider.displayName = input.displayName?.trim() || provider.displayName;
-      provider.fullUrl = input.fullUrl ?? provider.fullUrl ?? false;
-      provider.capabilities = result.capabilities;
-      provider.verifiedAt = new Date().toISOString();
-      provider.status = input.enabled === false ? "disabled" : "available";
-      provider.lastError = null;
-      provider.encryptedApiKey = encrypt(key, this.secret);
+      capabilities = result.capabilities;
+      verifiedAt = new Date();
+      status = input.enabled === false ? "disabled" : "available";
+      lastError = null;
+      encryptedApiKey = encrypt(key, this.secret);
     }
-    if (input.name?.trim()) provider.name = input.name.trim();
-    if (input.enabled !== undefined) {
-      provider.enabled = input.enabled;
-      provider.status = input.enabled
-        ? provider.verifiedAt
+    const enabled = input.enabled ?? provider.enabled;
+    if (input.enabled !== undefined)
+      status = input.enabled
+        ? verifiedAt
           ? "available"
           : "verification_failed"
         : "disabled";
-    }
-    await this.write(registry);
-    const { encryptedApiKey: _key, ...publicProvider } = provider;
-    return publicProvider;
+    const updated = await this.repo.updateModelProvider(ownerId, id, {
+      name: input.name?.trim() || provider.name,
+      protocol: input.protocol ?? provider.protocol,
+      baseUrl: input.baseUrl ?? provider.baseUrl,
+      modelId: input.modelId ?? provider.modelId,
+      displayName: input.displayName?.trim() || provider.displayName,
+      fullUrl: input.fullUrl ?? provider.fullUrl,
+      capabilities,
+      verifiedAt,
+      status,
+      lastError,
+      encryptedApiKey,
+      enabled,
+    });
+    return this.toPublic(updated);
   }
 
-  async retest(id: string) {
-    const registry = await this.read();
-    const provider = registry.providers.find((item) => item.id === id);
+  async retest(ownerId: string, id: string) {
+    const provider = await this.repo.getModelProvider(ownerId, id);
     if (!provider)
       throw Object.assign(new Error("自定义模型不存在"), { statusCode: 404 });
     const apiKey = decrypt(provider.encryptedApiKey, this.secret);
     const test = await this.validate({
-      protocol: provider.protocol,
+      protocol: provider.protocol as ModelProviderProtocol,
       name: provider.name,
       baseUrl: provider.baseUrl,
       fullUrl: provider.fullUrl ?? false,
@@ -257,23 +324,23 @@ export class ModelRegistry {
     });
     provider.capabilities = test.capabilities;
     provider.lastError = test.error;
-    if (test.ok) provider.verifiedAt = new Date().toISOString();
+    if (test.ok) provider.verifiedAt = new Date();
     provider.status = provider.enabled
       ? test.ok
         ? "available"
         : "verification_failed"
       : "disabled";
-    await this.write(registry);
-    const { encryptedApiKey: _key, ...publicProvider } = provider;
-    return { provider: publicProvider, test };
+    const updated = await this.repo.updateModelProvider(ownerId, id, {
+      capabilities: provider.capabilities,
+      lastError: provider.lastError,
+      verifiedAt: provider.verifiedAt,
+      status: provider.status,
+    });
+    return { provider: this.toPublic(updated), test };
   }
 
-  async remove(id: string) {
-    const registry = await this.read();
-    const next = registry.providers.filter((provider) => provider.id !== id);
-    if (next.length === registry.providers.length)
-      throw Object.assign(new Error("自定义模型不存在"), { statusCode: 404 });
-    await this.write({ providers: next });
+  async remove(ownerId: string, id: string) {
+    await this.repo.deleteModelProvider(ownerId, id);
   }
 
   async validate(input: ModelProviderInput): Promise<ModelTestResult> {
@@ -452,7 +519,7 @@ export class ModelRegistry {
     }
   }
 
-  async validateAndSave(input: ModelProviderInput) {
+  async validateAndSave(ownerId: string, input: ModelProviderInput) {
     const result = await this.validate(input);
     if (
       !result.ok ||
@@ -464,10 +531,11 @@ export class ModelRegistry {
         statusCode: 422,
         details: result,
       });
-    const now = new Date().toISOString();
+    const now = new Date();
     const id = `custom_${randomUUID()}`;
-    const provider: StoredProvider = {
+    const provider: ModelProviderRecord = {
       id,
+      ownerId,
       name: input.name,
       protocol: input.protocol,
       baseUrl: input.baseUrl,
@@ -475,28 +543,24 @@ export class ModelRegistry {
       modelId: input.modelId,
       displayName: input.displayName?.trim() || input.modelId,
       enabled: input.enabled,
-      keyConfigured: true,
       status: "available",
       capabilities: result.capabilities,
       verifiedAt: now,
       lastError: null,
       encryptedApiKey: encrypt(input.apiKey, this.secret),
     };
-    const registry = await this.read();
-    registry.providers.push(provider);
-    await this.write(registry);
-    const { encryptedApiKey: _key, ...publicProvider } = provider;
-    return { provider: publicProvider, test: result };
+    const saved = await this.repo.insertModelProvider(provider);
+    return { provider: this.toPublic(saved), test: result };
   }
 
-  async models(builtin: BuiltinModel[] = []): Promise<ModelOption[]> {
+  async models(ownerId: string, builtin: BuiltinModel[] = []): Promise<ModelOption[]> {
     const options: ModelOption[] = builtin.map((model) => ({
       providerId: model.providerId ?? "codex",
       providerName: model.providerName ?? "Codex",
       modelId: model.id,
       displayName: model.displayName || model.id,
       source: "builtin" as const,
-      status: "available" as const,
+      status: model.hasApiKey === false ? ("auth_required" as const) : ("available" as const),
       capabilities: {
         streaming: true,
         toolCalling: true,
@@ -506,9 +570,9 @@ export class ModelRegistry {
         ...model.capabilities,
       },
       verifiedAt: null,
-      selectable: true,
+      selectable: model.hasApiKey !== false,
     }));
-    for (const provider of await this.listProviders()) {
+    for (const provider of await this.listProviders(ownerId)) {
       options.push({
         providerId: provider.id,
         providerName: provider.name,
@@ -525,5 +589,19 @@ export class ModelRegistry {
       });
     }
     return options;
+  }
+
+  async assertSelectable(ownerId: string, selection?: ModelSelection) {
+    if (!selection || selection.mode === "auto" || selection.source === "builtin")
+      return;
+    const provider = await this.repo.getModelProvider(ownerId, selection.providerId);
+    if (
+      !provider ||
+      provider.modelId !== selection.modelId ||
+      !provider.enabled ||
+      provider.status !== "available" ||
+      !provider.capabilities.toolCalling
+    )
+      throw Object.assign(new Error("所选自定义模型不可用"), { statusCode: 422 });
   }
 }

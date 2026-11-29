@@ -82,7 +82,7 @@ export function ConnectionPage({
         <div className="eyebrow">研究工作台</div>
         <h1>连接研究服务</h1>
         <p className="auth-description">
-          连接这台电脑上的研究服务。连接后可创建研究、查看证据与共识，并跟踪独立复核。
+          连接常驻研究服务。连接后可创建研究、查看证据与共识，并跟踪独立复核。
         </p>
         <form onSubmit={submit} className="form-stack">
           <label className="field">
@@ -91,7 +91,7 @@ export function ConnectionPage({
               type="url"
               value={address}
               onChange={(event) => setAddress(event.target.value)}
-              placeholder="http://127.0.0.1:4311"
+              placeholder="https://agent.example.com"
               autoComplete="url"
               spellCheck={false}
               required

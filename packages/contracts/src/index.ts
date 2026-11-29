@@ -27,6 +27,9 @@ export const ResearchInput = z.object({
 export type ResearchInput = z.infer<typeof ResearchInput>;
 export const ResearchTask = z.object({
   id: z.string().uuid(),
+  // Nullable only for rows created before account isolation was introduced.
+  // API routes omit those rows unless the caller owns the migrated legacy account.
+  ownerId: z.string().uuid().nullable().optional(),
   parentTaskId: z.string().uuid().optional(),
   interactionMode: z.enum(["interactive", "legacy"]).optional(),
   title: z.string(),

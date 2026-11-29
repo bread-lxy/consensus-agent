@@ -111,14 +111,8 @@ export async function fetchSource(
   url: string,
   options: FetchSourceOptions,
 ): Promise<SourceDocument> {
-  if (
-    !isAbsolute(options.dataDir) ||
-    (process.platform === "win32" && !/^d:[\\/]/i.test(options.dataDir))
-  )
-    throw new SourceError(
-      "来源存储目录必须是 D 盘绝对路径",
-      "INVALID_DATA_PATH",
-    );
+  if (!isAbsolute(options.dataDir))
+    throw new SourceError("来源存储目录必须是绝对路径", "INVALID_DATA_PATH");
   const maxBytes = options.maxBytes ?? 10 * 1024 * 1024;
   const timeoutMs = options.timeoutMs ?? 45_000;
   if (

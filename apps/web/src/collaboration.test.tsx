@@ -290,7 +290,7 @@ describe("collaborative research controls", () => {
     await userEvent.click(screen.getByRole("button", { name: /已完成工作/ }));
     expect(screen.getByText(commentary.content)).toBeVisible();
   });
-  it("keeps technical failures collapsed while preserving the continue action", async () => {
+  it("shows technical failure details while preserving the continue action", async () => {
     const retry = vi.fn();
     const detail =
       "Runtime Error: thread 55555555-5555-4555-8555-555555555555 timed out";
@@ -299,7 +299,6 @@ describe("collaborative research controls", () => {
       "本轮工作未完成：Runtime Error: thread",
     );
     expect(screen.getByRole("alert")).toHaveTextContent(detail);
-    await userEvent.click(screen.getByText("错误详情"));
     expect(screen.getByText(detail)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "继续研究" }));
     expect(retry).toHaveBeenCalledOnce();

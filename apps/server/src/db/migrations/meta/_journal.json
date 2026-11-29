@@ -15,6 +15,13 @@
       "when": 1795838400000,
       "tag": "0001_accounts",
       "breakpoints": false
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795944835459,
+      "tag": "0002_multitenancy",
+      "breakpoints": false
     }
   ]
 }

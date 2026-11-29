@@ -1,10 +1,10 @@
-import { join } from "node:path";
 import type { ResearchTask } from "@consensus/contracts";
 import { PgBoss } from "pg-boss";
 import { z } from "zod";
 import type { Repository } from "./db/repository.js";
 import type { EngineOptions } from "./engine.js";
-import { CodexRuntime } from "./runtime/index.js";
+import type { ModelRegistry } from "./model-registry.js";
+import { AiSdkRuntime } from "./runtime/index.js";
 
 const queue = "research-title";
 const Title = z.object({
@@ -20,15 +20,42 @@ export type TitleGenerator = (
   signal: AbortSignal,
 ) => Promise<string>;
 
-export function codexTitleGenerator(options: EngineOptions): TitleGenerator {
+export function aiTitleGenerator(
+  options: EngineOptions,
+  registry?: ModelRegistry,
+): TitleGenerator {
   return async (task, signal) => {
-    const runtime = new CodexRuntime({
-      executable: options.executable,
-      dataDir: join(options.dataDir, "runtime", "titles"),
-      cwd: join(options.dataDir, "runtime", "titles", "workspace"),
-      model: options.model,
+    const selection = task.modelSelection;
+    let provider = options.defaultProvider;
+    let model = options.model ?? provider?.models[0]?.id;
+    if (selection?.mode === "explicit" && selection.source === "builtin") {
+      model = selection.modelId;
+    } else if (selection?.mode === "explicit" && selection.source === "custom" && registry && task.ownerId) {
+      const configured = await registry.getProvider(task.ownerId, selection.providerId);
+      const apiKey = configured ? await registry.apiKey(task.ownerId, configured.id) : null;
+      if (configured && apiKey) {
+        provider = {
+          protocol: configured.protocol as "openai_compatible" | "anthropic_messages",
+          baseUrl: configured.baseUrl,
+          apiKey,
+          providerId: configured.id,
+          fullUrl: configured.fullUrl,
+          models: [{ id: configured.modelId, displayName: configured.displayName }],
+        };
+        model = configured.modelId;
+      }
+    }
+    if (!provider?.apiKey || !model)
+      return task.question.split(/[\n。！？!?]/, 1)[0]?.trim().slice(0, 80) || "未命名研究";
+    const runtime = new AiSdkRuntime({
+      protocol: provider.protocol,
+      baseUrl: provider.baseUrl,
+      apiKey: provider.apiKey,
+      providerId: provider.providerId,
+      fullUrl: provider.fullUrl,
+      model,
       requestTimeoutMs: 30_000,
-      inactivityTimeoutMs: 60_000,
+      maxSteps: 1,
     });
     try {
       await runtime.start();

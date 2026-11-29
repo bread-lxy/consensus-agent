@@ -1,15 +1,13 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowUpRight,
   BookOpen,
   CheckCircle2,
   CircleHelp,
   GitBranch,
-  LoaderCircle,
   Plug,
   Settings,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Link,
   Navigate,
@@ -23,7 +21,7 @@ import { AuthPage } from "./AuthPage";
 import { AccountContext } from "./account";
 import { api } from "./api";
 import { ConnectionPage } from "./ConnectionPage";
-import { ErrorNotice, Loading, Modal, safeExternalUrl } from "./components";
+import { ErrorNotice, Loading } from "./components";
 import { getEndpoint, isPagesDeployment } from "./connection";
 import { ShellLayout } from "./layout";
 import { messageOf } from "./model";
@@ -104,33 +102,11 @@ function ConnectedApp({ onConnection }: { onConnection?: () => void }) {
 }
 
 function Workspace({ onConnection }: { onConnection?: () => void }) {
-  const client = useQueryClient();
   const runtime = useQuery({
     queryKey: ["runtime"],
     queryFn: api.runtime,
     refetchInterval: 10_000,
   });
-  const [connecting, setConnecting] = useState(false);
-  const [authUrl, setAuthUrl] = useState<string>();
-  const login = useMutation({
-    mutationFn: api.runtimeLogin,
-    onSuccess: (data) => {
-      const value = data.authUrl ?? data.loginUrl ?? data.url;
-      setAuthUrl(
-        typeof value === "string" ? safeExternalUrl(value) : undefined,
-      );
-      void client.invalidateQueries({ queryKey: ["runtime"] });
-    },
-  });
-  useEffect(() => {
-    if (runtime.data?.ready) setConnecting(false);
-  }, [runtime.data?.ready]);
-  const connect = () => {
-    setAuthUrl(undefined);
-    setConnecting(true);
-    login.reset();
-    if (!runtime.data?.authenticated) login.mutate();
-  };
   return (
     <div className="app-shell">
       <a href="#workspace-main" className="skip-link">
@@ -191,17 +167,6 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
                   <CheckCircle2 size={13} />
                 )}
               </div>
-              {runtime.data?.model && (
-                <p className="runtime-model">{runtime.data.model}</p>
-              )}
-              <button
-                type="button"
-                className="sidebar-action"
-                onClick={connect}
-              >
-                <Plug size={15} />
-                {runtime.data?.authenticated ? "查看连接" : "连接 Codex"}
-              </button>
             </div>
           </aside>
         }
@@ -218,13 +183,9 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
               <button
                 type="button"
                 className="text-button"
-                onClick={
-                  runtime.data?.authenticated
-                    ? () => void runtime.refetch()
-                    : connect
-                }
+                onClick={() => void runtime.refetch()}
               >
-                {runtime.data?.authenticated ? "刷新状态" : "连接 Codex"}
+                刷新状态
               </button>
             </div>
           )}
@@ -239,57 +200,6 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
       <div className="account-position">
         <AccountMenu />
       </div>
-      <Modal
-        open={connecting}
-        onOpenChange={setConnecting}
-        title="连接 Codex"
-        description="使用已有账号，在官方页面完成登录。"
-      >
-        {login.isPending ? (
-          <Loading label="正在取得登录链接…" />
-        ) : login.isError ? (
-          <ErrorNotice
-            message={messageOf(login.error)}
-            retry={() => login.mutate()}
-          />
-        ) : runtime.data?.ready ? (
-          <p className="connection-success">
-            <CheckCircle2 size={18} />
-            研究服务已连接。
-          </p>
-        ) : authUrl ? (
-          <div className="connection-instructions">
-            <p>登录完成后，工作台会自动更新连接状态。</p>
-            <a
-              className="button button-primary"
-              href={authUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              打开官方登录页面
-              <ArrowUpRight size={16} />
-            </a>
-          </div>
-        ) : (
-          <p>
-            {typeof login.data?.message === "string"
-              ? login.data.message
-              : runtime.data?.message ||
-                "已请求连接，请检查研究服务的登录状态。"}
-          </p>
-        )}
-        <footer className="form-actions">
-          <button
-            type="button"
-            className="button button-quiet"
-            onClick={() => void runtime.refetch()}
-            disabled={runtime.isFetching}
-          >
-            {runtime.isFetching && <LoaderCircle size={15} className="spin" />}
-            检查连接状态
-          </button>
-        </footer>
-      </Modal>
     </div>
   );
 }

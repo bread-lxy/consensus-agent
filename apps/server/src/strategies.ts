@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import type { StrategyVersion } from "@consensus/contracts";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
@@ -15,7 +14,7 @@ import {
   tasksetHash,
 } from "./domain/index.js";
 import type { EngineOptions, ResearchEngine } from "./engine.js";
-import { CodexRuntime } from "./runtime/index.js";
+import { AiSdkRuntime } from "./runtime/index.js";
 
 const proposalSchema = z
   .object({
@@ -65,11 +64,19 @@ export class StrategyService {
         };
       }),
     );
-    const runtime = new CodexRuntime({
-      executable: this.options.executable,
-      dataDir: join(this.options.dataDir, "runtime", "state"),
-      cwd: join(this.options.dataDir, "runs", "strategy"),
-      model: this.options.model,
+    const provider = this.options.defaultProvider;
+    const model = this.options.model ?? provider?.models[0]?.id;
+    if (!provider?.apiKey || !model)
+      throw Object.assign(new Error("请先配置服务端默认模型 API Key"), {
+        statusCode: 503,
+      });
+    const runtime = new AiSdkRuntime({
+      protocol: provider.protocol,
+      baseUrl: provider.baseUrl,
+      apiKey: provider.apiKey,
+      providerId: provider.providerId,
+      fullUrl: provider.fullUrl,
+      model,
     });
     try {
       const status = await runtime.start();

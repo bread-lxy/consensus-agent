@@ -17,6 +17,31 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool, type PoolClient } from "pg";
 import * as schema from "./schema.js";
 
+export interface ModelProviderRecord {
+  id: string;
+  ownerId: string;
+  name: string;
+  protocol: string;
+  baseUrl: string;
+  fullUrl: boolean;
+  modelId: string;
+  displayName: string;
+  encryptedApiKey: string;
+  enabled: boolean;
+  status: string;
+  capabilities: {
+    streaming: boolean;
+    toolCalling: boolean;
+    longContext: boolean;
+    vision: boolean;
+    reasoning: boolean;
+  };
+  verifiedAt: Date | null;
+  lastError: string | null;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
 export class Repository implements ResearchRepository {
   readonly pool: Pool;
   readonly db;
@@ -148,6 +173,7 @@ export class Repository implements ResearchRepository {
         | "parentTaskId"
       >
     > = {},
+    ownerId: string | null = null,
   ) {
     const now = new Date().toISOString();
     const active = (await this.listStrategies()).find(
@@ -155,6 +181,7 @@ export class Repository implements ResearchRepository {
     );
     const task: ResearchTask = {
       id: randomUUID(),
+      ownerId,
       title:
         input.title?.trim() ||
         (input.language === "en" ? "Untitled research" : "未命名研究"),
@@ -179,24 +206,58 @@ export class Repository implements ResearchRepository {
       error: null,
       ...initial,
     };
-    await this.db.insert(schema.tasks).values({ id: task.id, payload: task });
+    await this.db
+      .insert(schema.tasks)
+      .values({ id: task.id, ownerId, payload: task });
     return task;
+  }
+  private hydrateTask(row: { payload: ResearchTask; ownerId: string | null }) {
+    // Keep ownership in both the indexed column and the JSON contract. The
+    // column is used for filtering; the payload keeps old domain consumers
+    // working without a second fetch.
+    return { ...row.payload, ownerId: row.ownerId };
   }
   async getTask(id: string) {
     const [row] = await this.db
       .select()
       .from(schema.tasks)
       .where(eq(schema.tasks.id, id));
-    return row?.payload ?? null;
+    return row ? this.hydrateTask(row) : null;
   }
-  async listTasks() {
+  async getTaskForOwner(id: string, ownerId: string) {
+    const [row] = await this.db
+      .select()
+      .from(schema.tasks)
+      .where(and(eq(schema.tasks.id, id), eq(schema.tasks.ownerId, ownerId)));
+    return row ? this.hydrateTask(row) : null;
+  }
+  async listTasks(ownerId?: string) {
+    const rows = await this.db
+      .select()
+      .from(schema.tasks)
+      .where(ownerId ? eq(schema.tasks.ownerId, ownerId) : undefined)
+      .orderBy(desc(schema.tasks.createdAt))
+      .limit(100);
+    return rows.map((r) => this.hydrateTask(r));
+  }
+  async listTasksForOwner(ownerId: string) {
+    return this.listTasks(ownerId);
+  }
+  async taskOwnedBy(id: string, ownerId: string) {
+    const [row] = await this.db
+      .select({ id: schema.tasks.id })
+      .from(schema.tasks)
+      .where(and(eq(schema.tasks.id, id), eq(schema.tasks.ownerId, ownerId)));
+    return Boolean(row);
+  }
+  async listTasksLegacy() {
     return (
       await this.db
         .select()
         .from(schema.tasks)
         .orderBy(desc(schema.tasks.createdAt))
         .limit(100)
-    ).map((r) => r.payload);
+    ).map((r) => this.hydrateTask(r));
   }
   async updateTask(id: string, patch: Partial<ResearchTask>) {
     const { id: _id, createdAt: _created, revision, ...safe } = patch;
@@ -495,5 +556,74 @@ export class Repository implements ResearchRepository {
       .insert(schema.settings)
       .values({ key, value })
       .onConflictDoUpdate({ target: schema.settings.key, set: { value } });
+  }
+
+  async listModelProviders(ownerId: string): Promise<ModelProviderRecord[]> {
+    return this.db
+      .select()
+      .from(schema.modelProviders)
+      .where(eq(schema.modelProviders.ownerId, ownerId))
+      .orderBy(desc(schema.modelProviders.updatedAt));
+  }
+
+  async getModelProvider(ownerId: string, id: string) {
+    const [row] = await this.db
+      .select()
+      .from(schema.modelProviders)
+      .where(
+        and(
+          eq(schema.modelProviders.ownerId, ownerId),
+          eq(schema.modelProviders.id, id),
+        ),
+      );
+    return row ?? null;
+  }
+
+  async insertModelProvider(record: ModelProviderRecord) {
+    const [row] = await this.db
+      .insert(schema.modelProviders)
+      .values({
+        ...record,
+        verifiedAt: record.verifiedAt ?? null,
+        createdAt: record.createdAt ?? new Date(),
+        updatedAt: record.updatedAt ?? new Date(),
+      })
+      .returning();
+    if (!row) throw new Error("模型配置保存失败");
+    return row;
+  }
+
+  async updateModelProvider(
+    ownerId: string,
+    id: string,
+    patch: Partial<Omit<ModelProviderRecord, "id" | "ownerId">>,
+  ) {
+    const [row] = await this.db
+      .update(schema.modelProviders)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.modelProviders.ownerId, ownerId),
+          eq(schema.modelProviders.id, id),
+        ),
+      )
+      .returning();
+    if (!row)
+      throw Object.assign(new Error("自定义模型不存在"), { statusCode: 404 });
+    return row;
+  }
+
+  async deleteModelProvider(ownerId: string, id: string) {
+    const deleted = await this.db
+      .delete(schema.modelProviders)
+      .where(
+        and(
+          eq(schema.modelProviders.ownerId, ownerId),
+          eq(schema.modelProviders.id, id),
+        ),
+      )
+      .returning({ id: schema.modelProviders.id });
+    if (!deleted.length)
+      throw Object.assign(new Error("自定义模型不存在"), { statusCode: 404 });
   }
 }

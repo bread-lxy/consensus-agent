@@ -3,7 +3,11 @@ import { config as dotenv } from "dotenv";
 import { z } from "zod";
 
 dotenv({
-  path: process.env.CONSENSUS_ENV_FILE ?? "D:/AgentData/consensus-agent/.env",
+  path:
+    process.env.CONSENSUS_ENV_FILE ??
+    (process.platform === "win32"
+      ? "D:/AgentData/consensus-agent/.env"
+      : "/data/.env"),
   quiet: true,
 });
 const webOrigin = z
@@ -16,11 +20,10 @@ const webOrigin = z
   }, "Expected an exact HTTP(S) origin without credentials, path or query");
 const Env = z.object({
   DATABASE_URL: z.string().min(1),
-  DATA_DIR: z.string().default("D:/AgentData/consensus-agent"),
-  CODEX_EXECUTABLE: z
+  DATA_DIR: z
     .string()
     .default(
-      "D:/AgentData/consensus-agent/runtime/codex-npm/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
+      process.platform === "win32" ? "D:/AgentData/consensus-agent" : "/data",
     ),
   HOST: z.string().default("127.0.0.1"),
   PORT: z.coerce.number().default(4311),
@@ -42,7 +45,27 @@ const Env = z.object({
   MCP_SECRET: z.string().min(32),
   MODEL_SECRET: z.string().min(32).optional(),
   MODEL: z.string().optional(),
+  MODEL_API_KEY: z.string().optional(),
+  MODEL_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
+  MODEL_PROTOCOL: z
+    .enum(["openai_compatible", "anthropic_messages"])
+    .default("openai_compatible"),
+  MODEL_PROVIDER_NAME: z.string().min(1).default("Server provider"),
+  BUILTIN_MODELS: z.string().default("gpt-4.1-mini"),
   MAX_CONCURRENT_RESEARCH: z.coerce.number().int().min(1).max(8).default(2),
 });
 export const config = Env.parse(process.env);
 export const projectRoot = resolve(import.meta.dirname, "../../..");
+
+export const builtinModels = config.BUILTIN_MODELS.split(",")
+  .map((id) => id.trim())
+  .filter(Boolean)
+  .map((id) => ({
+    id,
+    displayName: id,
+    providerId: "server-default",
+    providerName: config.MODEL_PROVIDER_NAME,
+    protocol: config.MODEL_PROTOCOL,
+    baseUrl: config.MODEL_BASE_URL,
+    hasApiKey: Boolean(config.MODEL_API_KEY),
+  }));

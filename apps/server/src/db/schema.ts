@@ -11,6 +11,7 @@ import {
 } from "drizzle-orm/pg-core";
 export const tasks = pgTable("research_tasks", {
   id: uuid("id").primaryKey(),
+  ownerId: uuid("owner_id").references(() => users.id, { onDelete: "cascade" }),
   payload: jsonb("payload").$type<ResearchTask>().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
@@ -69,3 +70,43 @@ export const sessions = pgTable("app_sessions", {
     .references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });
+
+/**
+ * Per-account model connections. The API key is stored in encryptedApiKey and
+ * is deliberately absent from the public contract and all browser responses.
+ * Provider ids stay text because legacy custom_* ids are migrated unchanged.
+ */
+export const modelProviders = pgTable(
+  "model_providers",
+  {
+    id: text("id").primaryKey(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    protocol: text("protocol").notNull(),
+    baseUrl: text("base_url").notNull(),
+    fullUrl: boolean("full_url").notNull().default(false),
+    modelId: text("model_id").notNull(),
+    displayName: text("display_name").notNull(),
+    encryptedApiKey: text("encrypted_api_key").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    status: text("status").notNull().default("verification_failed"),
+    capabilities: jsonb("capabilities").$type<{
+      streaming: boolean;
+      toolCalling: boolean;
+      longContext: boolean;
+      vision: boolean;
+      reasoning: boolean;
+    }>().notNull(),
+    verifiedAt: timestamp("verified_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("model_providers_owner_idx").on(t.ownerId, t.updatedAt)],
+);

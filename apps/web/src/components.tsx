@@ -78,6 +78,24 @@ export function TechnicalFailure({
       : "";
   const incompleteAbortRecord =
     structuredMessage === "研究执行已中断" && signalReason === structuredMessage;
+  const failureDetails =
+    structured?.details &&
+    typeof structured.details === "object" &&
+    !Array.isArray(structured.details)
+      ? (structured.details as Record<string, unknown>)
+      : null;
+  const runtimeError =
+    failureDetails?.runtimeError &&
+    typeof failureDetails.runtimeError === "object" &&
+    !Array.isArray(failureDetails.runtimeError)
+      ? (failureDetails.runtimeError as Record<string, unknown>)
+      : null;
+  const lastOperation =
+    failureDetails?.lastOperation &&
+    typeof failureDetails.lastOperation === "object" &&
+    !Array.isArray(failureDetails.lastOperation)
+      ? (failureDetails.lastOperation as Record<string, unknown>)
+      : null;
   const readableReason = incompleteAbortRecord
     ? "本轮只记录了中断状态，没有保存底层运行时的具体错误；请展开错误详情查看已记录的执行事件，重新研究会使用新的诊断记录。"
     : structuredMessage || detail.trim() || "运行过程中出现未知错误。";
@@ -101,6 +119,29 @@ export function TechnicalFailure({
           {typeof structured.message === "string" && (
             <div><dt>原因</dt><dd>{structured.message}</dd></div>
           )}
+          {runtimeError && (
+            <div>
+              <dt>运行时错误</dt>
+              <dd>
+                {String(runtimeError.method ?? "运行时事件")}
+                {typeof runtimeError.details === "object"
+                  ? ` · ${JSON.stringify(runtimeError.details)}`
+                  : ""}
+              </dd>
+            </div>
+          )}
+          {lastOperation && (
+            <div>
+              <dt>最后操作</dt>
+              <dd>
+                {typeof lastOperation.command === "string"
+                  ? lastOperation.command
+                  : typeof lastOperation.method === "string"
+                    ? lastOperation.method
+                    : JSON.stringify(lastOperation)}
+              </dd>
+            </div>
+          )}
           {typeof structured.retryable === "boolean" && (
             <div>
               <dt>是否可以重试</dt>
@@ -109,7 +150,7 @@ export function TechnicalFailure({
           )}
         </dl>
       )}
-      <details>
+      <details open>
         <summary>错误详情</summary>
         <pre>{detail}</pre>
       </details>

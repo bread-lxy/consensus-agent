@@ -1,5 +1,6 @@
 export const defaultEndpoint =
-  import.meta.env.VITE_API_ORIGIN ?? "http://127.0.0.1:4311";
+  import.meta.env.VITE_API_ORIGIN ??
+  (import.meta.env.VITE_DEPLOYMENT === "pages" ? "" : "http://127.0.0.1:4311");
 
 export function isPagesDeployment(): boolean {
   return import.meta.env.VITE_DEPLOYMENT === "pages";

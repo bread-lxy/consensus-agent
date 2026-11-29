@@ -66,6 +66,9 @@ const options: EngineOptions = {
   origin: "http://127.0.0.1:4311",
   secret: "test-only-secret",
   concurrency: 2,
+  // These tests exercise provider tool events and interruption races. The
+  // production default remains immediate durable interaction cards.
+  interactiveCardsImmediate: false,
 };
 let engine: ResearchEngine | undefined;
 beforeEach(() => {
@@ -143,6 +146,44 @@ describe("research lifecycle", () => {
     expect(result!.reportMarkdown).toBe(original);
     expect(mock.review).not.toHaveBeenCalled();
     expect(mock.stop).toHaveBeenCalled();
+  });
+  it("persists the runtime event and last operation in a stalled-run failure", async () => {
+    const { repo, task, dispatch } = await readyFixture();
+    const conversation = new ConversationService(repo as unknown as Repository);
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "请继续检查本次研究的运行状态。",
+      priority: "immediate",
+    });
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      await args.onEvent?.({
+        method: "runtime/noProgress",
+        params: {
+          command: "webSearch 具身智能产业链",
+          cwd: "D:/AgentData/consensus-agent/runs",
+          reason: "provider stream stopped",
+        },
+      } as never);
+      return {
+        threadId: args.threadId,
+        turnId: randomUUID(),
+        status: "interrupted" as const,
+        text: "",
+      };
+    });
+    await dispatch();
+    expect(mock.run).toHaveBeenCalledTimes(1);
+    const state = await conversation.state(task.id);
+    const run = state.runs.at(-1);
+    expect(run?.failure?.code).toBe("RUNTIME_NO_PROGRESS");
+    expect(run?.failure?.message).toContain("连续 5 分钟没有返回事件");
+    expect(run?.failure?.details?.runtimeError).toMatchObject({
+      method: "runtime/noProgress",
+    });
+    expect(run?.failure?.details?.lastOperation).toMatchObject({
+      method: "runtime/noProgress",
+      command: "webSearch 具身智能产业链",
+    });
   });
   it("preserves progress on quota or authentication unavailability", async () => {
     const { repo, task, dispatch } = await readyFixture();
