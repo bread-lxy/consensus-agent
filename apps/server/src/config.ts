@@ -2,15 +2,12 @@ import { resolve } from "node:path";
 import { config as dotenv } from "dotenv";
 import { z } from "zod";
 
+export const projectRoot = resolve(import.meta.dirname, "../../..");
+
 dotenv({
-  path:
-    process.env.CONSENSUS_ENV_FILE ??
-    (process.platform === "win32"
-      ? "D:/AgentData/consensus-agent/.env"
-      : "/data/.env"),
+  path: process.env.CONSENSUS_ENV_FILE ?? resolve(projectRoot, ".env"),
   quiet: true,
 });
-export const projectRoot = resolve(import.meta.dirname, "../../..");
 
 const webOrigin = z
   .string()
@@ -70,5 +67,7 @@ export const builtinModels = config.BUILTIN_MODELS.split(",")
     baseUrl: config.MODEL_BASE_URL,
     hasApiKey: Boolean(config.MODEL_API_KEY),
   }));
+
+
 
 
