@@ -252,7 +252,7 @@ export function ResearchDetail() {
   return (
     <div className="research-detail collaboration-detail">
       <ResearchLayout
-        toolbar={
+        toolbar={(detailsSection) => (
           <header className="detail-header">
             <div className="detail-navigation">
               <Link className="back-link" to="/research">
@@ -272,6 +272,7 @@ export function ResearchDetail() {
               <h1>{research.title}</h1>
               <StatusTag status={research.status} />
             </div>
+            {detailsSection}
             <div className="detail-actions">
               <div className="task-menu-actions compact-task-actions">
                 {(busyStatuses.has(research.status) ||
@@ -385,7 +386,7 @@ export function ResearchDetail() {
               />
             )}
           </header>
-        }
+        )}
         details={
           <>
             <h2>研究问题与范围</h2>

@@ -100,7 +100,7 @@ export function ResearchLayout({
   children,
   artifact,
 }: {
-  toolbar: ReactNode;
+  toolbar: (details: ReactNode) => ReactNode;
   details: ReactNode;
   children: ReactNode;
   artifact: ReactNode;
@@ -128,33 +128,38 @@ export function ResearchLayout({
       conversationPanel.current?.resize(`${readSize(splitKey, 48, 20, 80)}%`);
     previousSplit.current = hasSplit;
   }, [hasSplit, splitKey, conversationPanel]);
+  const detailsSection = (
+    <section className="research-details-section">
+      <button
+        type="button"
+        className="research-details-toggle"
+        aria-expanded={expanded}
+        aria-controls="research-details-content"
+        onClick={() => setExpanded((value) => !value)}
+      >
+        <ChevronDown
+          size={17}
+          aria-hidden="true"
+          className={expanded ? "chevron-expanded" : ""}
+        />
+        <span>研究详情</span>
+        <span className="research-details-summary" aria-hidden="true">
+          研究问题 · 截止时间 · 研究策略
+        </span>
+      </button>
+      <div
+        id="research-details-content"
+        className="research-details-content"
+        aria-hidden={!expanded}
+        hidden={!expanded}
+      >
+        {details}
+      </div>
+    </section>
+  );
   return (
     <>
-      {toolbar}
-      <section className="research-details-section">
-        <button
-          type="button"
-          className="research-details-toggle"
-          aria-expanded={expanded}
-          aria-controls="research-details-content"
-          onClick={() => setExpanded((value) => !value)}
-        >
-          <ChevronDown
-            size={17}
-            aria-hidden="true"
-            className={expanded ? "chevron-expanded" : ""}
-          />
-          <span>研究详情</span>
-        </button>
-        <div
-          id="research-details-content"
-          className="research-details-content"
-          aria-hidden={!expanded}
-          hidden={!expanded}
-        >
-          {details}
-        </div>
-      </section>
+      {toolbar(detailsSection)}
       <div className="research-body">
         <Group
           className={`collaboration-workspace ${overlay ? "artifact-overlay" : ""}`}

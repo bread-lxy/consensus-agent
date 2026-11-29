@@ -3641,16 +3641,18 @@ button.research-stage:hover {
 }
 .research-details-section {
   flex-shrink: 0;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  background: white;
+  margin: 8px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fbfdfb;
+  overflow: hidden;
 }
 .research-details-toggle {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 10px 28px;
+  padding: 9px 12px;
   color: var(--text);
   font-size: 13px;
   font-weight: 550;
@@ -3669,9 +3671,15 @@ button.research-stage:hover {
   flex-shrink: 0;
   transition: transform 120ms ease;
 }
+.research-details-summary {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
 .research-details-content {
   max-height: min(280px, 32vh);
-  padding: 0 28px 16px;
+  padding: 0 12px 14px;
   overflow: auto;
 }
 .research-details-content h2 {
@@ -3778,10 +3786,13 @@ button.research-stage:hover {
 @media (max-width: 640px) {
   .research-details-content {
     max-height: min(220px, 30vh);
-    padding: 0 16px 14px;
+    padding: 0 12px 12px;
   }
   .research-details-toggle {
-    padding: 10px 16px;
+    padding: 9px 12px;
+  }
+  .research-details-summary {
+    display: none;
   }
   .collaboration-detail .detail-navigation {
     padding-right: 0;

@@ -21,14 +21,15 @@ describe("research detail disclosure", () => {
   it("starts expanded and toggles only from the disclosure row", async () => {
     render(
       <ResearchLayout
-        toolbar={
+        toolbar={(detailsSection) => (
           <header>
+            {detailsSection}
             <div className="task-menu-actions">
               <button type="button">停止研究</button>
               <button type="button">创建关联研究</button>
             </div>
           </header>
-        }
+        )}
         details={
           <>
             <h2>研究问题与范围</h2>
@@ -64,7 +65,12 @@ describe("research detail disclosure", () => {
   it("keeps the disclosure row separate from layout separators", () => {
     render(
       <ResearchLayout
-        toolbar={<header>标题</header>}
+        toolbar={(detailsSection) => (
+          <header>
+            {detailsSection}
+            标题
+          </header>
+        )}
         details={<p>详情内容</p>}
         artifact={<aside>成果</aside>}
       >
