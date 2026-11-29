@@ -54,7 +54,7 @@ function OperationDisclosure({
 }: {
   event: ResearchEvent;
   openEvent: (eventId: string) => void;
-  runStatus: WorkRun["status"];
+  runStatus?: WorkRun["status"];
 }) {
   const status =
     runStatus === "interrupted" && event.data.status === "running"
