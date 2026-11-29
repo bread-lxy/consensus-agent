@@ -143,6 +143,7 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
                 帮助
               </NavLink>
             </nav>
+            <div id="sidebar-network" className="sidebar-network" />
             <div className="sidebar-footer">
               {onConnection && (
                 <button

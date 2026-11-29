@@ -291,8 +291,8 @@ try {
   });
   await page.getByRole("heading", { name: task.title, exact: true }).waitFor();
   await page.getByText("已整理公开样本。", { exact: false }).waitFor();
-  await page.getByRole("heading", { name: "执行脉络", exact: true }).waitFor();
-  await page.getByRole("button", { name: "收起", exact: true }).waitFor();
+  await page.locator("#sidebar-network .agent-network-sidebar").waitFor();
+  await page.locator("#sidebar-network .agent-network-canvas svg").waitFor();
   await save("process-desktop");
   await page.getByRole("button", { name: "查看成果", exact: true }).click();
   await page.getByRole("heading", { name: "研究总览", exact: true }).waitFor();
@@ -338,9 +338,7 @@ try {
   await page.getByRole("button", { name: "关闭成果面板" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
 
-  const networkToggle = page.getByRole("button", { name: "展开", exact: true });
-  await networkToggle.waitFor();
-  assert.equal(await networkToggle.getAttribute("aria-expanded"), "false");
+  assert.equal(await page.locator("#sidebar-network").isVisible(), false);
   await save("process-mobile");
   const dimensions = await page.evaluate(() => ({
     width: window.innerWidth,

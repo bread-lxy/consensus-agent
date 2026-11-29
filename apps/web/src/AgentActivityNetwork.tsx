@@ -6,6 +6,7 @@ import type {
   WorkRun,
 } from "@consensus/contracts";
 import { ChevronDown, Circle, Radio, Sparkles } from "lucide-react";
+import { createPortal } from "react-dom";
 import { useEffect, useMemo, useState } from "react";
 import { eventSummary, phaseLabel } from "./model";
 import "./AgentActivityNetwork.css";
@@ -236,24 +237,41 @@ export function AgentActivityNetwork({
     return () => media.removeEventListener?.("change", sync);
   }, []);
 
-  const stageX = [76, 230, 380, 530, 684];
+  const stagePoints = [
+    { x: 110, y: 72 },
+    { x: 176, y: 132 },
+    { x: 148, y: 258 },
+    { x: 72, y: 258 },
+    { x: 44, y: 132 },
+  ];
+  const ambientNodes = Array.from({ length: 18 }, (_, index) => {
+    const hash = stableNumber(`ambient:${task.id}:${index}`);
+    const angle = (hash % 360) * (Math.PI / 180);
+    const radiusX = 70 + (hash % 42);
+    const radiusY = 88 + (hash % 68);
+    return {
+      x: Math.max(12, Math.min(208, 110 + Math.cos(angle) * radiusX)),
+      y: Math.max(32, Math.min(390, 184 + Math.sin(angle) * radiusY)),
+      size: 2 + (hash % 7),
+      color: ["#121512", "#d6ad16", "#f07936", "#77812f"][hash % 4]!,
+    };
+  });
   const eventPositions = eventNodes.map((node, index) => {
-    const sameStage = eventNodes.filter(
-      (candidate) => candidate.stageIndex === node.stageIndex,
-    );
-    const slot = sameStage.findIndex(
-      (candidate) => candidate.event.id === node.event.id,
-    );
-    const direction = slot % 2 === 0 ? -1 : 1;
-    const distance = 34 + Math.floor(slot / 2) * 25;
-    const x = (stageX[node.stageIndex] ?? stageX[0]!) + direction * distance;
-    const y = 46 + ((stableNumber(node.event.id) + index) % 3) * 25;
+    const point = stagePoints[node.stageIndex] ?? stagePoints[0]!;
+    const angle = ((stableNumber(node.event.id) + index) % 360) * (Math.PI / 180);
+    const radius = 24 + (stableNumber(node.operationId) % 32);
+    const x = Math.max(12, Math.min(208, point.x + Math.cos(angle) * radius));
+    const y = Math.max(32, Math.min(390, point.y + Math.sin(angle) * radius));
     return { node, x, y };
   });
 
-  return (
+  const target =
+    typeof document !== "undefined"
+      ? document.getElementById("sidebar-network")
+      : null;
+  const content = (
     <section
-      className="agent-network-card"
+      className={`agent-network-card ${target ? "agent-network-sidebar" : ""}`}
       aria-labelledby="agent-network-title"
     >
       <header className="agent-network-header">
@@ -290,42 +308,65 @@ export function AgentActivityNetwork({
       <div id="agent-network-content" hidden={!expanded}>
         <div className="agent-network-canvas">
           <svg
-            viewBox="0 0 760 180"
+            viewBox="0 0 220 420"
             role="img"
             aria-labelledby="agent-network-graphic-title agent-network-graphic-desc"
           >
-            <title id="agent-network-graphic-title">
-              研究阶段与近期执行事件
-            </title>
+            <title id="agent-network-graphic-title">研究执行脉络</title>
             <desc id="agent-network-graphic-desc">
-              五个研究阶段由细线连接，近期执行事件以彩色节点显示，选择节点可以查看完整事件。
+              研究阶段和近期执行事件以中心聚合网络显示，选择事件节点可以查看完整记录。
             </desc>
-            {stageX.slice(0, -1).map((x, index) => {
-              const stage = STAGES[index]!;
-              const nextX = stageX[index + 1]!;
+            {ambientNodes.slice(0, 13).map((node, index) => (
+              <line
+                key={`ambient-edge-${index}`}
+                className="agent-network-ambient-edge"
+                x1="110"
+                y1="184"
+                x2={node.x}
+                y2={node.y}
+              />
+            ))}
+            {STAGES.map((stageItem, index) => {
+              const point = stagePoints[index]!;
               return (
                 <line
-                  key={`stage-edge-${stage.id}`}
+                  key={`stage-edge-${stageItem.id}`}
                   className={`agent-network-edge ${index < activeIndex ? "is-complete" : ""}`}
-                  x1={x + 23}
-                  y1="100"
-                  x2={nextX - 23}
-                  y2="100"
+                  x1="110"
+                  y1="184"
+                  x2={point.x}
+                  y2={point.y}
                 />
               );
             })}
-            {eventPositions.map(({ node, x, y }) => (
-              <line
-                key={`event-edge-${node.event.id}`}
-                className={`agent-network-event-edge status-${node.status}`}
-                x1={stageX[node.stageIndex] ?? stageX[0]!}
-                y1="100"
-                x2={x}
-                y2={y}
+            {eventPositions.map(({ node, x, y }) => {
+              const point = stagePoints[node.stageIndex] ?? stagePoints[0]!;
+              return (
+                <line
+                  key={`event-edge-${node.event.id}`}
+                  className={`agent-network-event-edge status-${node.status}`}
+                  x1={point.x}
+                  y1={point.y}
+                  x2={x}
+                  y2={y}
+                />
+              );
+            })}
+            {ambientNodes.map((node, index) => (
+              <circle
+                key={`ambient-${index}`}
+                className="agent-network-ambient"
+                cx={node.x}
+                cy={node.y}
+                r={node.size}
+                fill={node.color}
+                style={{ animationDelay: `${(index % 7) * -0.65}s` }}
               />
             ))}
-            {stageX.map((x, index) => {
-              const stage = STAGES[index]!;
+            <circle className="agent-network-hub-ring" cx="110" cy="184" r="18" />
+            <circle className="agent-network-hub" cx="110" cy="184" r="4" />
+            {STAGES.map((stageItem, index) => {
+              const point = stagePoints[index]!;
               const status: NetworkStatus =
                 index < activeIndex
                   ? "completed"
@@ -333,27 +374,22 @@ export function AgentActivityNetwork({
                     ? currentStatus
                     : "idle";
               return (
-                <g
-                  key={stage.id}
-                  className={`agent-network-stage status-${status}`}
-                >
-                  <circle cx={x} cy="100" r="22" />
-                  <text x={x} y="104" textAnchor="middle">
+                <g key={stageItem.id} className={`agent-network-stage status-${status}`}>
+                  <circle cx={point.x} cy={point.y} r={index === activeIndex ? 12 : 9} />
+                  <text x={point.x} y={point.y + 4} textAnchor="middle">
                     {index + 1}
                   </text>
-                  <text
-                    className="agent-network-stage-label"
-                    x={x}
-                    y="145"
-                    textAnchor="middle"
-                  >
-                    {stage.label}
-                  </text>
+                  {index === activeIndex && (
+                    <text className="agent-network-stage-label" x={point.x} y={point.y + 26} textAnchor="middle">
+                      {stageItem.label}
+                    </text>
+                  )}
+                  <title>{`${stageItem.label} · ${statusLabel(status)}`}</title>
                 </g>
               );
             })}
             {eventPositions.map(({ node, x, y }) => {
-              const labelOnLeft = x > 610;
+              const labelOnLeft = x > 110;
               return (
                 <g
                   key={node.event.id}
@@ -370,19 +406,13 @@ export function AgentActivityNetwork({
                     }
                   }}
                 >
-                  <circle
-                    cx={x}
-                    cy={y}
-                    r={5 + (stableNumber(node.operationId) % 5)}
-                  />
-                  <text
-                    className="agent-network-event-label"
-                    x={labelOnLeft ? x - 10 : x + 10}
-                    y={y - 8}
-                    textAnchor={labelOnLeft ? "end" : "start"}
-                  >
-                    {node.label}
-                  </text>
+                  <circle cx={x} cy={y} r={4 + (stableNumber(node.operationId) % 5)} />
+                  <g className="agent-network-node-tag">
+                    <rect x={labelOnLeft ? x - 92 : x + 8} y={y - 19} width="84" height="17" rx="3" />
+                    <text x={labelOnLeft ? x - 86 : x + 14} y={y - 7}>
+                      {node.label}
+                    </text>
+                  </g>
                   <title>{`${node.label} · ${statusLabel(node.status)}${node.detail ? ` · ${node.detail}` : ""}`}</title>
                 </g>
               );
@@ -435,4 +465,5 @@ export function AgentActivityNetwork({
       </footer>
     </section>
   );
+  return target ? createPortal(content, target) : content;
 }

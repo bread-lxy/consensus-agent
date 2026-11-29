@@ -429,3 +429,263 @@
     animation: none;
   }
 }
+
+/* Desktop sidebar visual layer: the trace never participates in the conversation layout. */
+.sidebar {
+  position: relative;
+  overflow: hidden;
+}
+
+.sidebar-network {
+  position: absolute;
+  z-index: 0;
+  inset: 176px 5px 82px;
+  pointer-events: none;
+}
+
+.sidebar > *:not(.sidebar-network) {
+  position: relative;
+  z-index: 2;
+}
+
+.sidebar-network .agent-network-sidebar {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: visible;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.agent-network-sidebar .agent-network-header {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 5px;
+  right: 5px;
+  display: block;
+  padding: 0;
+  border: 0;
+}
+
+.agent-network-sidebar .agent-network-header h2,
+.agent-network-sidebar .agent-network-header p,
+.agent-network-sidebar .agent-network-toggle,
+.agent-network-sidebar .agent-network-footer {
+  display: none;
+}
+
+.agent-network-sidebar .agent-network-kicker {
+  color: rgba(47, 56, 48, 0.58);
+  font-size: 8px;
+  letter-spacing: 0.18em;
+}
+
+.agent-network-sidebar .agent-network-summary {
+  position: absolute;
+  right: 5px;
+  bottom: 0;
+  left: 5px;
+  display: flex;
+  gap: 6px;
+  padding: 0;
+  color: rgba(47, 56, 48, 0.62);
+  background: transparent;
+  font-size: 10px;
+}
+
+.agent-network-sidebar .agent-network-activity {
+  max-width: 104px;
+}
+
+.agent-network-sidebar #agent-network-content {
+  display: block;
+  height: 100%;
+}
+
+.agent-network-sidebar .agent-network-canvas {
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.agent-network-sidebar .agent-network-canvas svg {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: visible;
+}
+
+.agent-network-sidebar .agent-network-mobile-list {
+  display: none;
+}
+
+.agent-network-sidebar .agent-network-edge,
+.agent-network-sidebar .agent-network-ambient-edge,
+.agent-network-sidebar .agent-network-event-edge {
+  fill: none;
+  stroke: rgba(48, 57, 49, 0.16);
+  stroke-width: 0.8;
+}
+
+.agent-network-sidebar .agent-network-edge.is-complete {
+  stroke: rgba(49, 68, 56, 0.5);
+}
+
+.agent-network-sidebar .agent-network-event-edge.status-active {
+  stroke: rgba(236, 118, 54, 0.76);
+  stroke-dasharray: 3 5;
+  animation: agent-network-sidebar-pulse 2.6s linear infinite;
+}
+
+.agent-network-sidebar .agent-network-event-edge.status-failed {
+  stroke: rgba(166, 77, 72, 0.62);
+}
+
+.agent-network-sidebar .agent-network-ambient-edge {
+  stroke: rgba(48, 57, 49, 0.1);
+}
+
+.agent-network-sidebar .agent-network-ambient {
+  opacity: 0.86;
+  animation: agent-network-sidebar-drift 7s ease-in-out infinite;
+}
+
+.agent-network-sidebar .agent-network-hub-ring {
+  fill: none;
+  stroke: rgba(49, 68, 56, 0.18);
+  stroke-width: 1;
+}
+
+.agent-network-sidebar .agent-network-hub {
+  fill: var(--accent, #314438);
+}
+
+.agent-network-sidebar .agent-network-stage circle {
+  fill: var(--surface-raised, #fff);
+  stroke: rgba(48, 57, 49, 0.24);
+  stroke-width: 1;
+}
+
+.agent-network-sidebar .agent-network-stage text {
+  fill: rgba(47, 56, 48, 0.64);
+  font: 600 7px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.agent-network-sidebar .agent-network-stage.status-completed circle {
+  fill: #17221b;
+  stroke: #17221b;
+}
+
+.agent-network-sidebar .agent-network-stage.status-completed text {
+  fill: #fff;
+}
+
+.agent-network-sidebar .agent-network-stage.status-active circle {
+  fill: #e7bd26;
+  stroke: #cf9e11;
+  animation: agent-network-sidebar-breathe 2.7s ease-in-out infinite;
+}
+
+.agent-network-sidebar .agent-network-stage.status-active text {
+  fill: #211e16;
+}
+
+.agent-network-sidebar .agent-network-stage.status-waiting circle {
+  fill: #e5c849;
+  stroke: #d2a91a;
+}
+
+.agent-network-sidebar .agent-network-stage-label {
+  fill: rgba(47, 56, 48, 0.76) !important;
+  font: 600 8px/1 ui-sans-serif, system-ui, sans-serif !important;
+}
+
+.agent-network-sidebar .agent-network-event {
+  pointer-events: auto;
+  cursor: pointer;
+  outline: none;
+}
+
+.agent-network-sidebar .agent-network-event circle {
+  fill: #121512;
+  stroke: rgba(255, 255, 255, 0.82);
+  stroke-width: 1.2;
+  transition: transform 180ms ease, fill 180ms ease;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.agent-network-sidebar .agent-network-event.status-active circle {
+  fill: #f07936;
+  animation: agent-network-sidebar-breathe 2.4s ease-in-out infinite;
+}
+
+.agent-network-sidebar .agent-network-event.status-waiting circle {
+  fill: #d6ad16;
+}
+
+.agent-network-sidebar .agent-network-event.status-failed circle {
+  fill: #a64d48;
+}
+
+.agent-network-sidebar .agent-network-event:hover circle,
+.agent-network-sidebar .agent-network-event:focus-visible circle {
+  transform: scale(1.45);
+  stroke: var(--accent, #314438);
+}
+
+.agent-network-sidebar .agent-network-node-tag {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.agent-network-sidebar .agent-network-event:hover .agent-network-node-tag,
+.agent-network-sidebar .agent-network-event:focus-visible .agent-network-node-tag {
+  opacity: 1;
+}
+
+.agent-network-sidebar .agent-network-node-tag rect {
+  fill: rgba(250, 250, 246, 0.94);
+  stroke: rgba(48, 57, 49, 0.16);
+  stroke-width: 0.6;
+}
+
+.agent-network-sidebar .agent-network-node-tag text {
+  fill: rgba(29, 33, 30, 0.82);
+  font: 600 7px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@keyframes agent-network-sidebar-breathe {
+  0%, 100% { opacity: 0.76; }
+  50% { opacity: 1; }
+}
+
+@keyframes agent-network-sidebar-pulse {
+  to { stroke-dashoffset: -16; }
+}
+
+@keyframes agent-network-sidebar-drift {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(1.5px, -2px); }
+}
+
+@media (max-width: 900px) {
+  .sidebar-network {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-network-sidebar .agent-network-ambient,
+  .agent-network-sidebar .agent-network-event-edge.status-active,
+  .agent-network-sidebar .agent-network-stage.status-active circle,
+  .agent-network-sidebar .agent-network-event.status-active circle {
+    animation: none;
+  }
+}
