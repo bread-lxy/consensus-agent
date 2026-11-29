@@ -1,5 +1,4 @@
 import type { Evidence, TaskStatus } from "@consensus/contracts";
-import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -17,6 +16,8 @@ import { api } from "./api";
 import { formatDate, statusLabels } from "./model";
 import { remarkEvidence } from "./remarkEvidence";
 import { remarkImageLinks } from "./remarkImageLinks";
+import { Dialog } from "./components/ui/dialog";
+import { IconButton } from "./components/ui/button";
 
 export function Loading({ label = "正在读取…" }: { label?: string }) {
   return (
@@ -358,13 +359,13 @@ export function EvidenceReader({
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
-              <button
+              <IconButton
                 type="button"
                 className="icon-button"
                 aria-label="关闭证据"
               >
                 <X size={19} />
-              </button>
+              </IconButton>
             </Dialog.Close>
           </header>
           <div className="sheet-body">
@@ -477,13 +478,13 @@ export function Modal({
               <Dialog.Description>{description}</Dialog.Description>
             </div>
             <Dialog.Close asChild>
-              <button
+              <IconButton
                 type="button"
                 className="icon-button"
                 aria-label="关闭窗口"
               >
                 <X size={19} />
-              </button>
+              </IconButton>
             </Dialog.Close>
           </div>
           {children}

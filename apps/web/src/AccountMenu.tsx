@@ -1,4 +1,3 @@
-import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { LogOut, Settings } from "lucide-react";
 import { useState } from "react";
@@ -7,6 +6,8 @@ import { accountInitial, useAccount } from "./account";
 import { api, type Session } from "./api";
 import { ModelSettings } from "./ModelSettings";
 import { messageOf } from "./model";
+import { DropdownMenu as Dropdown } from "./components/ui/dropdown-menu";
+import { IconButton } from "./components/ui/button";
 
 export function AccountMenu() {
   const account = useAccount();
@@ -31,14 +32,14 @@ export function AccountMenu() {
   return (
     <Dropdown.Root>
       <Dropdown.Trigger asChild>
-        <button
+        <IconButton
           className="account-avatar icon-button"
           type="button"
           aria-label={`账户：${account.username}`}
           title={account.username}
         >
           {accountInitial(account.username)}
-        </button>
+        </IconButton>
       </Dropdown.Trigger>
       <Dropdown.Portal>
         <Dropdown.Content
