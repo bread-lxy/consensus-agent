@@ -22,8 +22,6 @@ const { positionals, values } = parseArgs({
 });
 const command = positionals[0];
 const dataDir = resolve(values["data-dir"]);
-if (process.platform === "win32" && !/^D:[\\/]/i.test(dataDir))
-  throw new Error("Use a data directory on D:");
 const envPath = process.env.CONSENSUS_ENV_FILE ?? join(dataDir, ".env");
 if (existsSync(envPath)) process.loadEnvFile(envPath);
 const databaseUrl = new URL(
@@ -154,4 +152,5 @@ if (
   throw new Error(
     "Commands: start | status | install-startup | uninstall-startup | doctor | backup | restore --file PATH --database NEW_DATABASE",
   );
+
 

@@ -32,3 +32,4 @@ describe("web origin configuration", () => {
     await expect(import("../src/config.js")).rejects.toThrow();
   });
 });
+

@@ -82,9 +82,7 @@ describe("public source boundaries", () => {
     await expect(
       fetchSource("https://example.com", {
         dataDir:
-          process.platform === "win32"
-            ? "D:/AgentData/consensus-agent/tests"
-            : tmpdir(),
+          tmpdir(),
         signal: controller.signal,
       }),
     ).rejects.toMatchObject({ code: "ABORTED" });
@@ -208,4 +206,5 @@ describe("public structured data", parserTestOptions, () => {
     ).rejects.toThrow();
   });
 });
+
 

@@ -189,7 +189,7 @@ describe("research lifecycle", () => {
         method: "runtime/noProgress",
         params: {
           command: "webSearch 具身智能产业链",
-          cwd: "D:/AgentData/consensus-agent/runs",
+          cwd: "test-runtime-scratch",
           reason: "provider stream stopped",
         },
       } as never);
@@ -1233,3 +1233,5 @@ describe("durable collaborative research", () => {
     expect((await repo.getTask(task.id))!.status).toBe("completed");
   });
 });
+
+

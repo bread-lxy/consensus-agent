@@ -100,9 +100,7 @@ beforeEach(async () => {
   protocol.nextThread = 0;
   protocol.autoComplete = true;
   directory = join(
-    process.platform === "win32"
-      ? "D:/AgentData/consensus-agent/tests"
-      : tmpdir(),
+    tmpdir(),
     "runtime-" + crypto.randomUUID(),
   );
   await mkdir(directory, { recursive: true });
@@ -120,9 +118,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await runtime.stop();
   const expectedRoot = resolve(
-    process.platform === "win32"
-      ? "D:/AgentData/consensus-agent/tests"
-      : tmpdir(),
+    tmpdir(),
   );
   if (dirname(resolve(directory)) !== expectedRoot)
     throw new Error("Refusing unsafe test cleanup");
@@ -376,4 +372,5 @@ describe("Codex lifecycle orchestration (protocol fixtures, no model calls)", ()
     ).toBe(true);
   });
 });
+
 

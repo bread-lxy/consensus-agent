@@ -32,9 +32,7 @@ import { downloadPublicSource } from "../src/sources/http.js";
 import { fetchSource } from "../src/sources/index.js";
 
 const testRoot = resolve(
-  process.platform === "win32"
-    ? "D:/AgentData/consensus-agent/tests"
-    : tmpdir(),
+  tmpdir(),
 );
 const directories: string[] = [];
 const activeReads: {
@@ -82,4 +80,5 @@ describe("source storage and integrity", () => {
     ).toBe(false);
   });
 });
+
 

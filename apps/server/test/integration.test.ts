@@ -127,9 +127,7 @@ beforeAll(async () => {
     mcp: createMcpHandler(repo, {
       secret: testSecret,
       dataDir:
-        process.platform === "win32"
-          ? "D:/AgentData/consensus-agent/test-fixtures"
-          : tmpdir(),
+        tmpdir(),
       signalFor: () => undefined,
     }),
   });
@@ -1031,7 +1029,7 @@ describe("MCP collaboration approval boundary", () => {
 });
 
 describe("independent accounts in the shared workspace", () => {
-  it("normalizes usernames, prevents duplicate registration, and preserves shared research", async () => {
+  it("normalizes usernames, prevents duplicate registration, and isolates research", async () => {
     const first = await ownerCookie();
     const task = await newTask();
     const registered = await app.inject({
@@ -1053,8 +1051,16 @@ describe("independent accounts in the shared workspace", () => {
     };
     expect(
       (await app.inject({ url: "/api/research", headers: second })).json()
-        .tasks[0].id,
-    ).toBe(task.id);
+        .tasks,
+    ).toEqual([]);
+    expect(
+      (
+        await app.inject({
+          url: `/api/research/${task.id}`,
+          headers: second,
+        })
+      ).statusCode,
+    ).toBe(404);
     expect(
       (
         await app.inject({
@@ -1109,8 +1115,10 @@ describe("independent accounts in the shared workspace", () => {
     );
     const token = "original-session-token";
     const sessionHash = createHash("sha256").update(token).digest("hex");
+    // Recreate the pre-account schema without guessing generated constraint names.
+    // CASCADE removes only the dependent foreign-key constraints and indexes.
     await repo.pool.query(
-      "ALTER TABLE app_sessions DROP COLUMN user_id; DROP TABLE app_users",
+      "ALTER TABLE app_sessions DROP COLUMN user_id CASCADE; ALTER TABLE research_tasks DROP COLUMN owner_id CASCADE; DROP TABLE app_users CASCADE",
     );
     await repo.pool.query(
       "INSERT INTO app_settings(key,value) VALUES ('owner',$1)",
@@ -1287,4 +1295,5 @@ describe("research title metadata", () => {
     expect(enqueued).toHaveLength(0);
   });
 });
+
 
