@@ -8,10 +8,10 @@ import {
 import type {
   ModelCapabilities,
   ModelOption,
-  ModelSelection,
   ModelProviderInput,
   ModelProviderProtocol,
   ModelProviderPublic,
+  ModelSelection,
 } from "@consensus/contracts";
 import type { ModelProviderRecord, Repository } from "./db/repository.js";
 
@@ -253,7 +253,8 @@ export class ModelRegistry {
     let encryptedApiKey = provider.encryptedApiKey;
     if (changed) {
       const result = await this.validate({
-        protocol: (input.protocol ?? provider.protocol) as ModelProviderProtocol,
+        protocol: (input.protocol ??
+          provider.protocol) as ModelProviderProtocol,
         name: input.name ?? provider.name,
         baseUrl: input.baseUrl ?? provider.baseUrl,
         modelId: input.modelId ?? provider.modelId,
@@ -354,13 +355,13 @@ export class ModelRegistry {
           input.protocol === "anthropic_messages"
             ? {
                 model: input.modelId,
-                max_tokens: 8,
+                max_tokens: 16,
                 stream: true,
                 messages: [{ role: "user", content: "Reply with OK." }],
               }
             : {
                 model: input.modelId,
-                max_tokens: 8,
+                max_tokens: 16,
                 stream: true,
                 messages: [{ role: "user", content: "Reply with OK." }],
               };
@@ -477,7 +478,7 @@ export class ModelRegistry {
           headers,
           body: JSON.stringify({
             model: input.modelId,
-            max_tokens: 8,
+            max_tokens: 16,
             messages: [
               { role: "user", content: `Context probe: ${"x".repeat(8192)}` },
             ],
@@ -543,14 +544,20 @@ export class ModelRegistry {
     return { provider: this.toPublic(saved), test: result };
   }
 
-  async models(ownerId: string, builtin: BuiltinModel[] = []): Promise<ModelOption[]> {
+  async models(
+    ownerId: string,
+    builtin: BuiltinModel[] = [],
+  ): Promise<ModelOption[]> {
     const options: ModelOption[] = builtin.map((model) => ({
       providerId: model.providerId ?? "codex",
       providerName: model.providerName ?? "服务端默认模型",
       modelId: model.id,
       displayName: model.displayName || model.id,
       source: "builtin" as const,
-      status: model.hasApiKey === false ? ("auth_required" as const) : ("available" as const),
+      status:
+        model.hasApiKey === false
+          ? ("auth_required" as const)
+          : ("available" as const),
       capabilities: {
         streaming: true,
         toolCalling: true,
@@ -582,9 +589,16 @@ export class ModelRegistry {
   }
 
   async assertSelectable(ownerId: string, selection?: ModelSelection) {
-    if (!selection || selection.mode === "auto" || selection.source === "builtin")
+    if (
+      !selection ||
+      selection.mode === "auto" ||
+      selection.source === "builtin"
+    )
       return;
-    const provider = await this.repo.getModelProvider(ownerId, selection.providerId);
+    const provider = await this.repo.getModelProvider(
+      ownerId,
+      selection.providerId,
+    );
     if (
       !provider ||
       provider.modelId !== selection.modelId ||
@@ -592,6 +606,8 @@ export class ModelRegistry {
       provider.status !== "available" ||
       !provider.capabilities.toolCalling
     )
-      throw Object.assign(new Error("所选自定义模型不可用"), { statusCode: 422 });
+      throw Object.assign(new Error("所选自定义模型不可用"), {
+        statusCode: 422,
+      });
   }
 }
