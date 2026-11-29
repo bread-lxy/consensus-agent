@@ -6,8 +6,14 @@ import type {
   WorkRun,
 } from "@consensus/contracts";
 import { ChevronDown, Circle, Radio, Sparkles } from "lucide-react";
+import {
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
-import { useEffect, useMemo, useState } from "react";
 import { eventSummary, phaseLabel } from "./model";
 import "./AgentActivityNetwork.css";
 
@@ -52,6 +58,11 @@ type EventNode = {
   stageIndex: number;
   status: NetworkStatus;
   operationId: string;
+};
+
+type NetworkPoint = {
+  x: number;
+  y: number;
 };
 
 export type AgentActivityNetworkProps = {
@@ -119,6 +130,31 @@ function stableNumber(value: string): number {
     hash = (hash * 31 + value.charCodeAt(index)) | 0;
   }
   return Math.abs(hash);
+}
+
+function seededUnit(value: number): number {
+  const sample = Math.sin(value * 12.9898 + 78.233) * 43758.5453;
+  return sample - Math.floor(sample);
+}
+
+function displacePoint(
+  point: NetworkPoint,
+  pointer: NetworkPoint | null,
+  maxOffset: number,
+  influenceRadius: number,
+): NetworkPoint {
+  if (!pointer) return point;
+  const dx = point.x - pointer.x;
+  const dy = point.y - pointer.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance >= influenceRadius) return point;
+  const influence = 1 - distance / influenceRadius;
+  const directionX = distance === 0 ? 0 : dx / distance;
+  const directionY = distance === 0 ? 0 : dy / distance;
+  return {
+    x: point.x + directionX * influence * maxOffset,
+    y: point.y + directionY * influence * maxOffset,
+  };
 }
 
 function compactText(value: string, limit = 34): string {
@@ -197,6 +233,8 @@ export function AgentActivityNetwork({
   onOpenEvent,
 }: AgentActivityNetworkProps) {
   const [expanded, setExpanded] = useState(true);
+  const [selectedNode, setSelectedNode] = useState<string | null>(null);
+  const [pointer, setPointer] = useState<NetworkPoint | null>(null);
   const activeRun = useMemo(
     () =>
       runs.find(
@@ -237,7 +275,7 @@ export function AgentActivityNetwork({
     return () => media.removeEventListener?.("change", sync);
   }, []);
 
-  const stagePoints = [
+  const stagePoints: NetworkPoint[] = [
     { x: 110, y: 72 },
     { x: 176, y: 132 },
     { x: 148, y: 258 },
@@ -245,25 +283,99 @@ export function AgentActivityNetwork({
     { x: 44, y: 132 },
   ];
   const ambientNodes = Array.from({ length: 18 }, (_, index) => {
-    const hash = stableNumber(`ambient:${task.id}:${index}`);
-    const angle = (hash % 360) * (Math.PI / 180);
-    const radiusX = 70 + (hash % 42);
-    const radiusY = 88 + (hash % 68);
+    const seed = stableNumber(`ambient:${task.id}:${index}`);
+    const ring = Math.floor(index / 6);
+    const angle =
+      seededUnit(stableNumber(`ambient-phase:${task.id}`)) * Math.PI * 2 +
+      (index % 6) * (Math.PI / 3) +
+      (seededUnit(seed + 1) - 0.5) * 0.22;
+    const radiusX = 46 + ring * 25 + seededUnit(seed + 2) * 8;
+    const radiusY = 48 + ring * 30 + seededUnit(seed + 3) * 8;
     return {
-      x: Math.max(12, Math.min(208, 110 + Math.cos(angle) * radiusX)),
-      y: Math.max(32, Math.min(390, 184 + Math.sin(angle) * radiusY)),
-      size: 2 + (hash % 7),
-      color: ["#121512", "#d6ad16", "#f07936", "#77812f"][hash % 4]!,
+      x: 110 + Math.cos(angle) * radiusX,
+      y: 184 + Math.sin(angle) * radiusY,
+      size: 2 + Math.floor(seededUnit(seed + 4) * 7),
+      color:
+        ["#121512", "#d6ad16", "#f07936", "#77812f"][
+          Math.floor(seededUnit(seed + 5) * 4)
+        ] ?? "#121512",
     };
   });
-  const eventPositions = eventNodes.map((node, index) => {
+  const eventPositions = eventNodes.map((node) => {
     const point = stagePoints[node.stageIndex] ?? stagePoints[0]!;
-    const angle = ((stableNumber(node.event.id) + index) % 360) * (Math.PI / 180);
-    const radius = 24 + (stableNumber(node.operationId) % 32);
-    const x = Math.max(12, Math.min(208, point.x + Math.cos(angle) * radius));
-    const y = Math.max(32, Math.min(390, point.y + Math.sin(angle) * radius));
+    const sameStage = eventNodes.filter(
+      (candidate) => candidate.stageIndex === node.stageIndex,
+    );
+    const slot = sameStage.findIndex(
+      (candidate) => candidate.event.id === node.event.id,
+    );
+    const direction = Math.atan2(point.y - 184, point.x - 110);
+    const spread =
+      sameStage.length > 1
+        ? Math.min(0.9, Math.PI / (sameStage.length + 1))
+        : 0;
+    const angle = direction + (slot - (sameStage.length - 1) / 2) * spread;
+    const radius =
+      34 + Math.floor(slot / 3) * 20 + (stableNumber(node.operationId) % 7);
+    const x = point.x + Math.cos(angle) * radius;
+    const y = point.y + Math.sin(angle) * radius;
     return { node, x, y };
   });
+  const displayAmbientNodes = ambientNodes.map((node) => ({
+    ...node,
+    ...displacePoint(node, pointer, 14, 108),
+  }));
+  const displayStagePoints = stagePoints.map((point) =>
+    displacePoint(point, pointer, 8, 120),
+  );
+  const displayEventPositions = eventPositions.map(({ node, x, y }) => ({
+    node,
+    ...displacePoint({ x, y }, pointer, 14, 120),
+  }));
+
+  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    setPointer({
+      x: ((event.clientX - rect.left) / rect.width) * 220,
+      y: ((event.clientY - rect.top) / rect.height) * 420,
+    });
+  };
+
+  const handleSvgClick = (event: ReactMouseEvent<SVGSVGElement>) => {
+    const target = event.target as Element;
+    if (
+      target.closest(
+        ".agent-network-ambient-node, .agent-network-stage, .agent-network-event",
+      )
+    ) {
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const point = {
+      x: ((event.clientX - rect.left) / rect.width) * 220,
+      y: ((event.clientY - rect.top) / rect.height) * 420,
+    };
+    const nearestEvent = displayEventPositions
+      .map((item) => ({
+        ...item,
+        distance: Math.hypot(item.x - point.x, item.y - point.y),
+      }))
+      .sort((left, right) => left.distance - right.distance)[0];
+    if (nearestEvent && nearestEvent.distance <= 18) {
+      setSelectedNode(`event-${nearestEvent.node.event.id}`);
+      onOpenEvent(nearestEvent.node.event.id);
+      return;
+    }
+    const nearestAmbient = displayAmbientNodes
+      .map((item, index) => ({
+        index,
+        distance: Math.hypot(item.x - point.x, item.y - point.y),
+      }))
+      .sort((left, right) => left.distance - right.distance)[0];
+    if (nearestAmbient && nearestAmbient.distance <= 16) {
+      setSelectedNode(`ambient-${nearestAmbient.index}`);
+    }
+  };
 
   const target =
     typeof document !== "undefined"
@@ -308,15 +420,19 @@ export function AgentActivityNetwork({
       <div id="agent-network-content" hidden={!expanded}>
         <div className="agent-network-canvas">
           <svg
+            className={pointer ? "is-pointer-active" : undefined}
             viewBox="0 0 220 420"
             role="img"
             aria-labelledby="agent-network-graphic-title agent-network-graphic-desc"
+            onPointerMove={handlePointerMove}
+            onPointerLeave={() => setPointer(null)}
+            onClick={handleSvgClick}
           >
             <title id="agent-network-graphic-title">研究执行脉络</title>
             <desc id="agent-network-graphic-desc">
               研究阶段和近期执行事件以中心聚合网络显示，选择事件节点可以查看完整记录。
             </desc>
-            {ambientNodes.slice(0, 13).map((node, index) => (
+            {displayAmbientNodes.slice(0, 13).map((node, index) => (
               <line
                 key={`ambient-edge-${index}`}
                 className="agent-network-ambient-edge"
@@ -327,7 +443,7 @@ export function AgentActivityNetwork({
               />
             ))}
             {STAGES.map((stageItem, index) => {
-              const point = stagePoints[index]!;
+              const point = displayStagePoints[index]!;
               return (
                 <line
                   key={`stage-edge-${stageItem.id}`}
@@ -339,8 +455,9 @@ export function AgentActivityNetwork({
                 />
               );
             })}
-            {eventPositions.map(({ node, x, y }) => {
-              const point = stagePoints[node.stageIndex] ?? stagePoints[0]!;
+            {displayEventPositions.map(({ node, x, y }) => {
+              const point =
+                displayStagePoints[node.stageIndex] ?? displayStagePoints[0]!;
               return (
                 <line
                   key={`event-edge-${node.event.id}`}
@@ -352,21 +469,69 @@ export function AgentActivityNetwork({
                 />
               );
             })}
-            {ambientNodes.map((node, index) => (
-              <circle
+            {displayAmbientNodes.map((node, index) => (
+              <g
                 key={`ambient-${index}`}
-                className="agent-network-ambient"
-                cx={node.x}
-                cy={node.y}
-                r={node.size}
-                fill={node.color}
-                style={{ animationDelay: `${(index % 7) * -0.65}s` }}
-              />
+                className={`agent-network-ambient-node ${selectedNode === `ambient-${index}` ? "is-selected" : ""}`}
+                // biome-ignore lint/a11y/useSemanticElements: SVG groups preserve the network layout while exposing keyboard activation.
+                role="button"
+                tabIndex={0}
+                aria-label={`研究网络节点 ${index + 1}，点击聚焦`}
+                onPointerDown={(event) => {
+                  event.stopPropagation();
+                  setSelectedNode(`ambient-${index}`);
+                }}
+                onClick={() => setSelectedNode(`ambient-${index}`)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setSelectedNode(`ambient-${index}`);
+                  }
+                }}
+              >
+                <circle
+                  className="agent-network-ambient"
+                  cx={node.x}
+                  cy={node.y}
+                  r={node.size}
+                  fill={node.color}
+                  style={{ animationDelay: `${(index % 7) * -0.65}s` }}
+                  onPointerDown={(event) => {
+                    event.stopPropagation();
+                    setSelectedNode(`ambient-${index}`);
+                  }}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setSelectedNode(`ambient-${index}`);
+                  }}
+                />
+                <g className="agent-network-node-tag agent-network-ambient-tag">
+                  <rect
+                    x={node.x > 110 ? node.x - 78 : node.x + 8}
+                    y={node.y - 18}
+                    width="70"
+                    height="16"
+                    rx="3"
+                  />
+                  <text
+                    x={node.x > 110 ? node.x - 72 : node.x + 14}
+                    y={node.y - 7}
+                  >
+                    研究节点 {index + 1}
+                  </text>
+                </g>
+                <title>研究网络节点 · 点击聚焦</title>
+              </g>
             ))}
-            <circle className="agent-network-hub-ring" cx="110" cy="184" r="18" />
+            <circle
+              className="agent-network-hub-ring"
+              cx="110"
+              cy="184"
+              r="18"
+            />
             <circle className="agent-network-hub" cx="110" cy="184" r="4" />
             {STAGES.map((stageItem, index) => {
-              const point = stagePoints[index]!;
+              const point = displayStagePoints[index]!;
               const status: NetworkStatus =
                 index < activeIndex
                   ? "completed"
@@ -374,13 +539,49 @@ export function AgentActivityNetwork({
                     ? currentStatus
                     : "idle";
               return (
-                <g key={stageItem.id} className={`agent-network-stage status-${status}`}>
-                  <circle cx={point.x} cy={point.y} r={index === activeIndex ? 12 : 9} />
+                <g
+                  key={stageItem.id}
+                  className={`agent-network-stage status-${status} ${selectedNode === `stage-${index}` ? "is-selected" : ""}`}
+                  // biome-ignore lint/a11y/useSemanticElements: SVG groups preserve the network layout while exposing keyboard activation.
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${stageItem.label}，${statusLabel(status)}。点击聚焦`}
+                  onPointerDown={(event) => {
+                    event.stopPropagation();
+                    setSelectedNode(`stage-${index}`);
+                  }}
+                  onClick={() => setSelectedNode(`stage-${index}`)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setSelectedNode(`stage-${index}`);
+                    }
+                  }}
+                >
+                  <circle
+                    cx={point.x}
+                    cy={point.y}
+                    r={index === activeIndex ? 12 : 9}
+                    onPointerDown={(event) => {
+                      event.stopPropagation();
+                      setSelectedNode(`stage-${index}`);
+                    }}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setSelectedNode(`stage-${index}`);
+                    }}
+                  />
                   <text x={point.x} y={point.y + 4} textAnchor="middle">
                     {index + 1}
                   </text>
-                  {index === activeIndex && (
-                    <text className="agent-network-stage-label" x={point.x} y={point.y + 26} textAnchor="middle">
+                  {(index === activeIndex ||
+                    selectedNode === `stage-${index}`) && (
+                    <text
+                      className="agent-network-stage-label"
+                      x={point.x}
+                      y={point.y + 26}
+                      textAnchor="middle"
+                    >
                       {stageItem.label}
                     </text>
                   )}
@@ -388,7 +589,7 @@ export function AgentActivityNetwork({
                 </g>
               );
             })}
-            {eventPositions.map(({ node, x, y }) => {
+            {displayEventPositions.map(({ node, x, y }) => {
               const labelOnLeft = x > 110;
               return (
                 <g
@@ -398,17 +599,44 @@ export function AgentActivityNetwork({
                   role="button"
                   tabIndex={0}
                   aria-label={`${node.label}，${statusLabel(node.status)}。点击查看详细事件`}
-                  onClick={() => onOpenEvent(node.event.id)}
+                  onPointerDown={(event) => {
+                    event.stopPropagation();
+                    setSelectedNode(`event-${node.event.id}`);
+                  }}
+                  onClick={() => {
+                    setSelectedNode(`event-${node.event.id}`);
+                    onOpenEvent(node.event.id);
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
+                      setSelectedNode(`event-${node.event.id}`);
                       onOpenEvent(node.event.id);
                     }
                   }}
                 >
-                  <circle cx={x} cy={y} r={4 + (stableNumber(node.operationId) % 5)} />
+                  <circle
+                    cx={x}
+                    cy={y}
+                    r={4 + (stableNumber(node.operationId) % 5)}
+                    onPointerDown={(event) => {
+                      event.stopPropagation();
+                      setSelectedNode(`event-${node.event.id}`);
+                    }}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setSelectedNode(`event-${node.event.id}`);
+                      onOpenEvent(node.event.id);
+                    }}
+                  />
                   <g className="agent-network-node-tag">
-                    <rect x={labelOnLeft ? x - 92 : x + 8} y={y - 19} width="84" height="17" rx="3" />
+                    <rect
+                      x={labelOnLeft ? x - 92 : x + 8}
+                      y={y - 19}
+                      width="84"
+                      height="17"
+                      rx="3"
+                    />
                     <text x={labelOnLeft ? x - 86 : x + 14} y={y - 7}>
                       {node.label}
                     </text>

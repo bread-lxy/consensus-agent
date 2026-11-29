@@ -268,6 +268,14 @@ await page.route("**/api/**", async (route) => {
         }) +
         "\n\n",
     });
+  if (path.match(/\/events\/[^/]+$/))
+    return respond({
+      id: "1",
+      taskId: task.id,
+      type: "phase",
+      timestamp: now,
+      data: { phase: "completed", status: "completed" },
+    });
   if (path.includes("/evidence/"))
     return respond({
       ...source,
@@ -292,7 +300,58 @@ try {
   await page.getByRole("heading", { name: task.title, exact: true }).waitFor();
   await page.getByText("已整理公开样本。", { exact: false }).waitFor();
   await page.locator("#sidebar-network .agent-network-sidebar").waitFor();
-  await page.locator("#sidebar-network .agent-network-canvas svg").waitFor();
+  const networkSvg = page.locator("#sidebar-network .agent-network-canvas svg");
+  await networkSvg.waitFor();
+  const ambientNodes = page.locator(
+    "#sidebar-network .agent-network-ambient-node",
+  );
+  assert.equal(await ambientNodes.count(), 18);
+  const ambientCenters = await ambientNodes.evaluateAll((nodes) =>
+    nodes.map((node) => {
+      const circle = node.querySelector("circle");
+      const rect = circle?.getBoundingClientRect();
+      return [Math.round(rect?.x ?? 0), Math.round(rect?.y ?? 0)].join(":");
+    }),
+  );
+  assert.ok(
+    new Set(ambientCenters).size >= 12,
+    "Ambient network nodes should remain spatially separated",
+  );
+  const svgBox = await networkSvg.boundingBox();
+  const firstAmbient = ambientNodes.first().locator("circle");
+  const beforePointer = await firstAmbient.boundingBox();
+  if (svgBox && beforePointer) {
+    await page.mouse.move(
+      svgBox.x + svgBox.width / 2,
+      svgBox.y + svgBox.height / 2,
+    );
+    await page.waitForTimeout(100);
+    const afterPointer = await firstAmbient.boundingBox();
+    assert.ok(
+      afterPointer &&
+        Math.hypot(
+          afterPointer.x - beforePointer.x,
+          afterPointer.y - beforePointer.y,
+        ) > 0.2,
+      "Pointer movement should displace the network nodes",
+    );
+  }
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(80);
+  await firstAmbient.click({ force: true });
+  assert.equal(
+    await page
+      .locator("#sidebar-network .agent-network-ambient-node.is-selected")
+      .count(),
+    1,
+    "Clicking a network node should leave a visible selection",
+  );
+  const eventNodes = page.locator("#sidebar-network .agent-network-event");
+  if ((await eventNodes.count()) > 0) {
+    await eventNodes.first().click({ force: true });
+    await page.getByRole("dialog").waitFor();
+    await page.getByRole("button", { name: "关闭窗口" }).click();
+  }
   await save("process-desktop");
   await page.getByRole("button", { name: "查看成果", exact: true }).click();
   await page.getByRole("heading", { name: "研究总览", exact: true }).waitFor();

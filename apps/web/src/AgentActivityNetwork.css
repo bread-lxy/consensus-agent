@@ -231,7 +231,10 @@
 
 .agent-network-event-label {
   fill: var(--muted, #747b73);
-  font: 600 10px/1 ui-sans-serif, system-ui, sans-serif;
+  font:
+    600 10px / 1 ui-sans-serif,
+    system-ui,
+    sans-serif;
   pointer-events: none;
 }
 
@@ -440,7 +443,7 @@
   position: absolute;
   z-index: 0;
   inset: 176px 5px 82px;
-  pointer-events: none;
+  pointer-events: auto;
 }
 
 .sidebar > *:not(.sidebar-network) {
@@ -518,6 +521,8 @@
   height: 100%;
   min-height: 0;
   overflow: visible;
+  cursor: crosshair;
+  touch-action: none;
 }
 
 .agent-network-sidebar .agent-network-mobile-list {
@@ -530,6 +535,24 @@
   fill: none;
   stroke: rgba(48, 57, 49, 0.16);
   stroke-width: 0.8;
+  transition:
+    stroke 180ms ease,
+    stroke-width 180ms ease,
+    opacity 180ms ease;
+}
+
+.agent-network-sidebar
+  .agent-network-canvas
+  svg.is-pointer-active
+  .agent-network-ambient-edge {
+  stroke: rgba(48, 57, 49, 0.18);
+}
+
+.agent-network-sidebar
+  .agent-network-canvas
+  svg.is-pointer-active
+  .agent-network-edge {
+  stroke-width: 1.1;
 }
 
 .agent-network-sidebar .agent-network-edge.is-complete {
@@ -552,7 +575,31 @@
 
 .agent-network-sidebar .agent-network-ambient {
   opacity: 0.86;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    transform 180ms ease,
+    opacity 180ms ease,
+    filter 180ms ease;
   animation: agent-network-sidebar-drift 7s ease-in-out infinite;
+}
+
+.agent-network-sidebar .agent-network-ambient-node {
+  cursor: pointer;
+  outline: none;
+  pointer-events: bounding-box;
+}
+
+.agent-network-sidebar .agent-network-ambient-node:hover .agent-network-ambient,
+.agent-network-sidebar
+  .agent-network-ambient-node:focus-visible
+  .agent-network-ambient,
+.agent-network-sidebar
+  .agent-network-ambient-node.is-selected
+  .agent-network-ambient {
+  opacity: 1;
+  filter: drop-shadow(0 0 3px rgba(49, 68, 56, 0.34));
+  transform: scale(1.55);
 }
 
 .agent-network-sidebar .agent-network-hub-ring {
@@ -569,11 +616,35 @@
   fill: var(--surface-raised, #fff);
   stroke: rgba(48, 57, 49, 0.24);
   stroke-width: 1;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    transform 180ms ease,
+    stroke 180ms ease,
+    stroke-width 180ms ease;
+}
+
+.agent-network-sidebar .agent-network-stage {
+  pointer-events: bounding-box;
+  cursor: pointer;
+  outline: none;
+}
+
+.agent-network-sidebar .agent-network-stage:hover circle,
+.agent-network-sidebar .agent-network-stage:focus-visible circle,
+.agent-network-sidebar .agent-network-stage.is-selected circle {
+  stroke: var(--accent, #314438);
+  stroke-width: 1.8;
+  transform: scale(1.18);
 }
 
 .agent-network-sidebar .agent-network-stage text {
   fill: rgba(47, 56, 48, 0.64);
-  font: 600 7px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font:
+    600 7px / 1 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
 }
 
 .agent-network-sidebar .agent-network-stage.status-completed circle {
@@ -602,11 +673,14 @@
 
 .agent-network-sidebar .agent-network-stage-label {
   fill: rgba(47, 56, 48, 0.76) !important;
-  font: 600 8px/1 ui-sans-serif, system-ui, sans-serif !important;
+  font:
+    600 8px / 1 ui-sans-serif,
+    system-ui,
+    sans-serif !important;
 }
 
 .agent-network-sidebar .agent-network-event {
-  pointer-events: auto;
+  pointer-events: bounding-box;
   cursor: pointer;
   outline: none;
 }
@@ -615,7 +689,9 @@
   fill: #121512;
   stroke: rgba(255, 255, 255, 0.82);
   stroke-width: 1.2;
-  transition: transform 180ms ease, fill 180ms ease;
+  transition:
+    transform 180ms ease,
+    fill 180ms ease;
   transform-box: fill-box;
   transform-origin: center;
 }
@@ -646,7 +722,18 @@
 }
 
 .agent-network-sidebar .agent-network-event:hover .agent-network-node-tag,
-.agent-network-sidebar .agent-network-event:focus-visible .agent-network-node-tag {
+.agent-network-sidebar
+  .agent-network-event:focus-visible
+  .agent-network-node-tag,
+.agent-network-sidebar
+  .agent-network-ambient-node:hover
+  .agent-network-node-tag,
+.agent-network-sidebar
+  .agent-network-ambient-node:focus-visible
+  .agent-network-node-tag,
+.agent-network-sidebar
+  .agent-network-ambient-node.is-selected
+  .agent-network-node-tag {
   opacity: 1;
 }
 
@@ -658,21 +745,37 @@
 
 .agent-network-sidebar .agent-network-node-tag text {
   fill: rgba(29, 33, 30, 0.82);
-  font: 600 7px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font:
+    600 7px / 1 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
 }
 
 @keyframes agent-network-sidebar-breathe {
-  0%, 100% { opacity: 0.76; }
-  50% { opacity: 1; }
+  0%,
+  100% {
+    opacity: 0.76;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 @keyframes agent-network-sidebar-pulse {
-  to { stroke-dashoffset: -16; }
+  to {
+    stroke-dashoffset: -16;
+  }
 }
 
 @keyframes agent-network-sidebar-drift {
-  0%, 100% { transform: translate(0, 0); }
-  50% { transform: translate(1.5px, -2px); }
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(1.5px, -2px);
+  }
 }
 
 @media (max-width: 900px) {
