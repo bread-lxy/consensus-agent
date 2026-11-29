@@ -340,9 +340,31 @@ code {
   font-size: 12px;
   border-radius: 5px;
 }
+.secondary-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 13px;
+  color: #778079;
+  font-size: 12px;
+  border-radius: 5px;
+  text-align: left;
+  transition: color 180ms ease, background 180ms ease, transform 180ms ease;
+}
 .secondary-nav a:hover {
   color: var(--accent);
   background: #eef1eb;
+}
+.secondary-nav button:hover {
+  color: var(--accent);
+  background: #eef1eb;
+  transform: translateX(2px);
+}
+.secondary-nav button.is-active {
+  color: var(--accent);
+  background: #e8efe7;
+  font-weight: 600;
 }
 .secondary-nav a.active {
   color: var(--accent);
@@ -2212,8 +2234,12 @@ select {
   color: var(--ink);
   font-size: 13px;
   font-weight: 600;
-  transition: color 180ms ease, background 180ms ease, border-color 180ms ease,
-    box-shadow 180ms ease, transform 180ms ease;
+  transition:
+    color 180ms ease,
+    background 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
 }
 
 .ui-button:hover:not(:disabled) {
@@ -2276,7 +2302,9 @@ select {
   color: var(--text);
   font-size: 13px;
   outline: none;
-  transition: border-color 180ms ease, box-shadow 180ms ease;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease;
 }
 
 .ui-input,
@@ -4785,7 +4813,10 @@ button {
 .main-nav a,
 .secondary-nav a {
   border-radius: var(--radius-sm);
-  transition: color 180ms ease, background 180ms ease, transform 180ms ease;
+  transition:
+    color 180ms ease,
+    background 180ms ease,
+    transform 180ms ease;
 }
 
 .main-nav a {
@@ -4804,7 +4835,9 @@ button {
 .secondary-nav a.active {
   color: var(--ink);
   background: var(--surface-raised);
-  box-shadow: inset 3px 0 0 var(--accent), var(--shadow-sm);
+  box-shadow:
+    inset 3px 0 0 var(--accent),
+    var(--shadow-sm);
 }
 
 .secondary-nav {
@@ -4885,8 +4918,12 @@ button {
   padding: 10px 15px;
   border-radius: var(--radius-sm);
   font-size: 13px;
-  transition: color 180ms ease, background 180ms ease, border-color 180ms ease,
-    box-shadow 180ms ease, transform 180ms ease;
+  transition:
+    color 180ms ease,
+    background 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
 }
 
 .button:hover:not(:disabled) {
@@ -4918,7 +4955,10 @@ button {
 .icon-button {
   border-radius: var(--radius-sm);
   color: var(--muted);
-  transition: color 180ms ease, background 180ms ease, transform 180ms ease;
+  transition:
+    color 180ms ease,
+    background 180ms ease,
+    transform 180ms ease;
 }
 
 .icon-button:hover {
@@ -4974,7 +5014,9 @@ select:focus,
   min-height: 116px;
   padding: 24px 15px;
   border-bottom-color: var(--line);
-  transition: background 180ms ease, padding 180ms ease;
+  transition:
+    background 180ms ease,
+    padding 180ms ease;
 }
 
 .research-row:hover {
@@ -5024,7 +5066,9 @@ select:focus,
 
 .back-link {
   color: var(--muted);
-  transition: color 180ms ease, transform 180ms ease;
+  transition:
+    color 180ms ease,
+    transform 180ms ease;
 }
 
 .back-link:hover {
@@ -5092,7 +5136,9 @@ select:focus,
   padding: 13px 16px;
   color: var(--muted);
   border-right: 1px solid var(--line);
-  transition: color 180ms ease, background 180ms ease;
+  transition:
+    color 180ms ease,
+    background 180ms ease;
 }
 
 .research-stage:last-child {
@@ -5223,7 +5269,9 @@ button.research-stage:hover {
 
 .composer:focus-within {
   border-color: #8ba58e;
-  box-shadow: 0 0 0 3px #e4ece1, var(--shadow-sm);
+  box-shadow:
+    0 0 0 3px #e4ece1,
+    var(--shadow-sm);
 }
 
 .send-button {
@@ -5281,7 +5329,9 @@ button.research-stage:hover {
 .evidence-row {
   padding: 25px 14px;
   border-bottom-color: var(--line);
-  transition: background 180ms ease, padding 180ms ease;
+  transition:
+    background 180ms ease,
+    padding 180ms ease;
 }
 
 .evidence-row:hover {
@@ -5352,7 +5402,10 @@ button.research-stage:hover {
   border-color: var(--line-strong);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
-  transition: border-color 180ms ease, background 180ms ease, transform 180ms ease;
+  transition:
+    border-color 180ms ease,
+    background 180ms ease,
+    transform 180ms ease;
 }
 
 .question-option:hover,
@@ -5519,7 +5572,8 @@ button.research-stage:hover {
   }
 
   .main-nav a,
-  .secondary-nav a {
+  .secondary-nav a,
+  .secondary-nav button {
     padding: 8px 9px;
     font-size: 11px;
   }

@@ -29,6 +29,7 @@ import { ResearchDetail } from "./ResearchDetail";
 import { ResearchList } from "./ResearchList";
 import { Strategies } from "./Strategies";
 import { UsageGuide } from "./UsageGuide";
+import { ModelSettings } from "./ModelSettings";
 
 export function App() {
   const location = useLocation();
@@ -106,6 +107,7 @@ function ConnectedApp({ onConnection }: { onConnection?: () => void }) {
 }
 
 function Workspace({ onConnection }: { onConnection?: () => void }) {
+  const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const runtime = useQuery({
     queryKey: ["runtime"],
     queryFn: api.runtime,
@@ -134,6 +136,16 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
               </NavLink>
             </nav>
             <nav className="secondary-nav" aria-label="工作台设置">
+              <button
+                type="button"
+                className={`sidebar-nav-button ${modelSettingsOpen ? "is-active" : ""}`}
+                aria-haspopup="dialog"
+                aria-expanded={modelSettingsOpen}
+                onClick={() => setModelSettingsOpen(true)}
+              >
+                <Settings size={16} />
+                模型设置
+              </button>
               <NavLink to="/strategies">
                 <GitBranch size={16} />
                 研究方法与评估
@@ -202,6 +214,10 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
           </Routes>
         </main>
       </ShellLayout>
+      <ModelSettings
+        open={modelSettingsOpen}
+        onOpenChange={setModelSettingsOpen}
+      />
       <div className="account-position">
         <AccountMenu />
       </div>
