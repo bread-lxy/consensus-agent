@@ -21,6 +21,11 @@ import {
   requestTarget,
   saveToken,
 } from "./connection";
+import type {
+  ModelOption,
+  ModelProviderSummary,
+  ModelSelection,
+} from "./modelTypes";
 
 export interface Account {
   id: string;
@@ -173,10 +178,54 @@ export const api = {
   },
   runtime: () => request<RuntimeStatus>("/api/runtime"),
   runtimeLogin: () => post<Record<string, unknown>>("/api/runtime/login"),
+  models: () =>
+    request<{ models: ModelOption[]; providers: ModelProviderSummary[] }>(
+      "/api/models",
+    ),
+  modelProviders: () =>
+    request<{ providers: ModelProviderSummary[] }>("/api/model-providers"),
+  validateAndSaveModelProvider: (input: {
+    name: string;
+    protocol: "openai_compatible" | "anthropic_messages";
+    baseUrl: string;
+    modelId: string;
+    displayName?: string;
+    apiKey: string;
+    fullUrl?: boolean;
+  }) =>
+    post<{ provider: ModelProviderSummary; test: { ok: boolean } }>(
+      "/api/model-providers/validate-and-save",
+      input,
+    ),
+  testModelProvider: (id: string) =>
+    post<{ test: { ok: boolean } }>(
+      `/api/model-providers/${encodeURIComponent(id)}/test`,
+    ),
+  updateModelProvider: (
+    id: string,
+    input: {
+      enabled?: boolean;
+      name?: string;
+      protocol?: "openai_compatible" | "anthropic_messages";
+      baseUrl?: string;
+      fullUrl?: boolean;
+      modelId?: string;
+      displayName?: string;
+      apiKey?: string;
+    },
+  ) =>
+    request<{ provider: ModelProviderSummary }>(
+      `/api/model-providers/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify(input) },
+    ),
+  deleteModelProvider: (id: string) =>
+    request<void>(`/api/model-providers/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
   tasks: () => request<{ tasks: ResearchTask[] }>("/api/research"),
-  create: (input: ResearchInput) =>
+  create: (input: ResearchInput & { model?: ModelSelection }) =>
     post<{ task: ResearchTask }>("/api/research", input),
-  followUp: (id: string, input: ResearchInput) =>
+  followUp: (id: string, input: ResearchInput & { model?: ModelSelection }) =>
     post<{ task: ResearchTask }>(
       `/api/research/${encodeURIComponent(id)}/follow-up`,
       input,
@@ -206,6 +255,7 @@ export const api = {
       message: string;
       priority: MessagePriority;
       selection?: ArtifactSelection;
+      model?: ModelSelection;
     },
   ) =>
     post<{ message: ConversationMessage; accepted: true }>(

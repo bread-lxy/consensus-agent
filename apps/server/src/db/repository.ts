@@ -167,7 +167,10 @@ export class Repository implements ResearchRepository {
       asOf: input.asOf || now,
       createdAt: now,
       updatedAt: now,
-      model: null,
+      model: input.model?.mode === "explicit" ? input.model.modelId : null,
+      modelSelection: input.model ?? { mode: "auto" },
+      modelProvider:
+        input.model?.mode === "explicit" ? input.model.providerId : null,
       threadId: null,
       turnId: null,
       strategyVersion: active?.id || "baseline-v1",

@@ -43,6 +43,19 @@ export interface CodexRuntimeOptions {
   dataDir: string;
   cwd: string;
   model?: string;
+  /** Provider id passed to thread/start and model/list. */
+  modelProvider?: string;
+  /** Per-process custom gateway metadata. The API key is passed only through env. */
+  customProvider?: {
+    id: string;
+    name: string;
+    baseUrl: string;
+    fullUrl?: boolean;
+    envKey: string;
+    wireApi?: "chat" | "responses";
+  };
+  /** Per-runtime secrets, injected only into the child process environment. */
+  env?: NodeJS.ProcessEnv;
   mcp?: { url: string; bearerToken: string; toolNames?: string[] };
   onEvent?: (event: RuntimeEvent) => void | Promise<void>;
   requestTimeoutMs?: number;
@@ -51,6 +64,7 @@ export interface CodexRuntimeOptions {
 export interface RuntimeThread {
   threadId: string;
   model: string | null;
+  modelProvider?: string | null;
 }
 export interface ThreadOptions {
   cwd?: string;
@@ -190,11 +204,21 @@ export class CodexRuntime {
       "features.remote_plugin": false,
       "features.skill_mcp_dependency_install": false,
     };
+    if (this.options.customProvider) {
+      config[`model_providers.${this.options.customProvider.id}`] = {
+        name: this.options.customProvider.name,
+        base_url: this.options.customProvider.baseUrl,
+        env_key: this.options.customProvider.envKey,
+        wire_api: this.options.customProvider.wireApi ?? "chat",
+      };
+      config.model_provider = this.options.customProvider.id;
+    }
     const args = ["app-server"];
     for (const [key, value] of Object.entries(config))
       args.push("-c", key + "=" + JSON.stringify(value));
     const env: NodeJS.ProcessEnv = {
       ...process.env,
+      ...(this.options.env ?? {}),
       TMP: join(this.options.dataDir, "tmp"),
       TEMP: join(this.options.dataDir, "tmp"),
     };
@@ -332,12 +356,15 @@ export class CodexRuntime {
   accountRateLimits(): Promise<ObjectValue> {
     return this.request("account/rateLimits/read", {});
   }
-  async models(): Promise<ObjectValue[]> {
+  async models(providerId?: string): Promise<ObjectValue[]> {
     const models: ObjectValue[] = [];
     let cursor: string | undefined;
     do {
       const response = await this.request<ObjectValue>("model/list", {
         limit: 100,
+        ...((providerId ?? this.options.modelProvider)
+          ? { modelProvider: providerId ?? this.options.modelProvider }
+          : {}),
         ...(cursor ? { cursor } : {}),
       });
       if (Array.isArray(response.data))
@@ -359,7 +386,12 @@ export class CodexRuntime {
         "PROTOCOL_ERROR",
       );
     this.threadOptions.set(id, options);
-    return { threadId: id, model: string(response.model) ?? this.defaultModel };
+    return {
+      threadId: id,
+      model: string(response.model) ?? this.defaultModel,
+      modelProvider:
+        string(response.modelProvider) ?? this.options.modelProvider ?? null,
+    };
   }
 
   async resumeThread(
@@ -382,7 +414,12 @@ export class CodexRuntime {
         "PROTOCOL_ERROR",
       );
     this.threadOptions.set(id, options);
-    return { threadId: id, model: string(response.model) ?? this.defaultModel };
+    return {
+      threadId: id,
+      model: string(response.model) ?? this.defaultModel,
+      modelProvider:
+        string(response.modelProvider) ?? this.options.modelProvider ?? null,
+    };
   }
 
   readThread(threadId: string): Promise<ObjectValue> {
@@ -547,6 +584,9 @@ export class CodexRuntime {
         options.metadata || options.review ? "read-only" : "workspace-write",
       ...((this.options.model ?? this.defaultModel)
         ? { model: this.options.model ?? this.defaultModel }
+        : {}),
+      ...(this.options.modelProvider
+        ? { modelProvider: this.options.modelProvider }
         : {}),
       developerInstructions:
         SAFETY_INSTRUCTIONS +

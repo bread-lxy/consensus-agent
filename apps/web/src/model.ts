@@ -1,4 +1,8 @@
-import type { ResearchEvent, TaskStatus } from "@consensus/contracts";
+import type {
+  ModelSelection,
+  ResearchEvent,
+  TaskStatus,
+} from "@consensus/contracts";
 
 export const statusLabels: Record<TaskStatus, string> = {
   queued: "等待开始",
@@ -84,6 +88,7 @@ export function researchInput(values: {
   title: string;
   asOf: string;
   language: "zh" | "en";
+  model?: ModelSelection;
 }) {
   const question = values.question.trim();
   if (question.length < 5) throw new Error("请用至少 5 个字符描述研究问题。");
@@ -97,6 +102,7 @@ export function researchInput(values: {
   return {
     question,
     language: values.language,
+    ...(values.model ? { model: values.model } : {}),
     ...(values.title.trim() ? { title: values.title.trim() } : {}),
     ...(date ? { asOf: date.toISOString() } : {}),
   };
@@ -277,7 +283,8 @@ export function eventSummary(event: ResearchEvent): {
       const reason = detailText("reason") || detailText("message");
       if (method === "runtime/requestApproval")
         return {
-          label: details.autoApproved === true ? "命令已自动批准" : "命令等待审批",
+          label:
+            details.autoApproved === true ? "命令已自动批准" : "命令等待审批",
           detail: [command && `命令：${command}`, cwd && `目录：${cwd}`, reason]
             .filter(Boolean)
             .join(" · "),
@@ -301,7 +308,6 @@ export function eventSummary(event: ResearchEvent): {
       };
   }
 }
-
 
 function toolSummary(
   event: ResearchEvent,

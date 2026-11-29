@@ -40,6 +40,7 @@ const Env = z.object({
     .default("false")
     .transform((value) => value === "true"),
   MCP_SECRET: z.string().min(32),
+  MODEL_SECRET: z.string().min(32).optional(),
   MODEL: z.string().optional(),
   MAX_CONCURRENT_RESEARCH: z.coerce.number().int().min(1).max(8).default(2),
 });

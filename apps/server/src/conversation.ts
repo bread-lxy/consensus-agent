@@ -209,7 +209,8 @@ export class ConversationService {
         if (
           existing.role !== "user" ||
           existing.content !== value.content ||
-          !same(existing.selection, value.selection)
+          !same(existing.selection, value.selection) ||
+          !same(existing.model, value.model)
         )
           throw conflict(
             "MESSAGE_ID_REUSED",
@@ -240,6 +241,14 @@ export class ConversationService {
         artifactIds: [],
       };
       await repo.saveEntity("conversation_messages", message);
+      if (value.model) {
+        await repo.updateTask(taskId, {
+          modelSelection: value.model,
+          model: value.model.mode === "explicit" ? value.model.modelId : null,
+          modelProvider:
+            value.model.mode === "explicit" ? value.model.providerId : null,
+        });
+      }
       await this.schedule(repo, taskId);
       await repo.appendEvent(taskId, "message.user", {
         text: message.content,
@@ -249,6 +258,7 @@ export class ConversationService {
         priority: message.priority,
         status: message.status,
         runId: null,
+        ...(message.model ? { model: message.model } : {}),
       });
       return { message, changed: true };
     });

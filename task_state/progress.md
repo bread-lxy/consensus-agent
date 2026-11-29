@@ -46,3 +46,9 @@ Actual HTTPS Pages with the production service passed old-research access, 232 c
 
 - 已完成账号迁移、注册登录、右上角账户菜单、独立标题队列、研究详情折叠和三个可调整区域。
 - 验证结果：类型检查通过；完整 Vitest 回归 292 项通过；独立 PostgreSQL UI 服务的真实 Chrome 检查通过，包含账号切换、草稿隔离、拖动和键盘调整、刷新恢复、390px 窄屏、需求回答、报告滚动和 JSON 导出；真实 Codex 标题任务生成“具身智能产业现状与发展趋势”，研究状态仍为 queued、revision 仍为 0。
+
+## 2026-11-29 模型配置与选择
+
+已确认采用混合运行架构：内置模型和 OpenAI-compatible provider 复用 Codex app-server，Anthropic Messages 使用统一 Agent 事件接口的适配器。Auto 只覆盖内置模型；研究开始后冻结 provider/model，对话下一轮允许切换。后端与前端模型功能正在并行实现，待完成后运行完整类型、单元、构建和浏览器验证。
+
+实现完成：模型设置、连接测试、加密密钥保存、启用/禁用/编辑/删除、内置与自定义模型目录、研究开始前模型选择、对话下一轮切换、Codex custom gateway 配置和 Anthropic Messages 流式工具调用适配器已接入。验证结果：全仓 TypeScript 检查通过；模型适配器和网页工作流专项测试通过；生产构建通过。完整回归中有 17 项既有交互引擎测试失败，集中在此前提交的即时澄清与计划行为，待后续相关任务完成后统一处理。模型 API Key 不返回浏览器，测试和运行时只在服务端使用。

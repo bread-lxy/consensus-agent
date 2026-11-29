@@ -1,6 +1,8 @@
 export * from "./conversation.js";
+export * from "./models.js";
 
 import { z } from "zod";
+import { ModelSelection } from "./models.js";
 
 export const TaskStatus = z.enum([
   "queued",
@@ -14,11 +16,13 @@ export const TaskStatus = z.enum([
   "cancelled",
 ]);
 export type TaskStatus = z.infer<typeof TaskStatus>;
+
 export const ResearchInput = z.object({
   question: z.string().trim().min(5).max(12000),
   title: z.string().trim().max(180).optional(),
   asOf: z.string().datetime().optional(),
   language: z.enum(["zh", "en"]).default("zh"),
+  model: ModelSelection.optional(),
 });
 export type ResearchInput = z.infer<typeof ResearchInput>;
 export const ResearchTask = z.object({
@@ -37,6 +41,8 @@ export const ResearchTask = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   model: z.string().nullable(),
+  modelSelection: ModelSelection.optional(),
+  modelProvider: z.string().nullable().optional(),
   threadId: z.string().nullable(),
   turnId: z.string().nullable(),
   strategyVersion: z.string(),

@@ -5,6 +5,7 @@ import { config, projectRoot } from "./config.js";
 import { Repository } from "./db/repository.js";
 import { ResearchEngine } from "./engine.js";
 import { exportReportPdf } from "./export.js";
+import { ModelRegistry } from "./model-registry.js";
 import { StrategyService } from "./strategies.js";
 import { codexTitleGenerator, TitleService } from "./titles.js";
 import { createMcpHandler } from "./tools.js";
@@ -24,7 +25,11 @@ const options = {
   model: config.MODEL,
   concurrency: config.MAX_CONCURRENT_RESEARCH,
 };
-const engine = new ResearchEngine(repo, options);
+const modelRegistry = new ModelRegistry(
+  repo,
+  config.MODEL_SECRET ?? config.MCP_SECRET,
+);
+const engine = new ResearchEngine(repo, { ...options, modelRegistry });
 const titles = new TitleService(
   repo,
   config.DATABASE_URL,
@@ -40,6 +45,8 @@ const app = await createApp({
   webRoot: resolve(projectRoot, "apps/web/dist"),
   runtimeStatus: () => engine.runtimeStatus(),
   loginRuntime: () => engine.loginRuntime(),
+  modelRegistry,
+  builtinModels: () => engine.models(),
   enqueue: (id, message) => engine.enqueue(id, message),
   enqueueTitle: (id) => titles.enqueue(id),
   receive: (id) => engine.receive(id),

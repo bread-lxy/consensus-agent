@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ModelSelection } from "./models.js";
 
 export const MessagePriority = z.enum(["immediate", "queued"]);
 export type MessagePriority = z.infer<typeof MessagePriority>;
@@ -13,6 +14,7 @@ export const ConversationMessageInput = z.object({
   content: z.string().trim().min(1).max(12000),
   priority: MessagePriority.default("immediate"),
   selection: ArtifactSelection.optional(),
+  model: ModelSelection.optional(),
 });
 export type ConversationMessageInput = z.infer<typeof ConversationMessageInput>;
 export const ConversationMessage = z.object({
@@ -30,6 +32,7 @@ export const ConversationMessage = z.object({
   updatedAt: z.string(),
   artifactIds: z.array(z.string()).default([]),
   selection: ArtifactSelection.optional(),
+  model: ModelSelection.optional(),
 });
 export type ConversationMessage = z.infer<typeof ConversationMessage>;
 export const WorkRunKind = z.enum([

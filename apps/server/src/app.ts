@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import {
   ConversationMessageInput,
   MessagePriority,
+  ModelProviderInput,
   PlanContent,
   type ResearchEvent,
   ResearchInput,
@@ -17,6 +18,7 @@ import { ZodError, z } from "zod";
 import { Auth, Username } from "./auth.js";
 import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
+import type { ModelRegistry } from "./model-registry.js";
 import { exportMarkdown } from "./report-markdown.js";
 
 export interface ApplicationServices {
@@ -37,6 +39,8 @@ export interface ApplicationServices {
   activateStrategy(id: string, runId: string): Promise<unknown>;
   mcp(request: unknown, reply: unknown): Promise<unknown>;
   exportPdf?(taskId: string): Promise<Buffer>;
+  modelRegistry?: ModelRegistry;
+  builtinModels?(): Promise<import("./model-registry.js").BuiltinModel[]>;
 }
 const identifier = z.string().uuid();
 export async function createApp(services: ApplicationServices) {
@@ -168,6 +172,65 @@ export async function createApp(services: ApplicationServices) {
   });
   app.get("/api/runtime", async () => services.runtimeStatus());
   app.post("/api/runtime/login", async () => services.loginRuntime());
+  app.get("/api/model-providers", async (_request, reply) => {
+    if (!services.modelRegistry)
+      return reply.code(503).send({ error: "模型服务尚未配置" });
+    return { providers: await services.modelRegistry.listProviders() };
+  });
+  app.get("/api/models", async (_request, reply) => {
+    if (!services.modelRegistry)
+      return reply.code(503).send({ error: "模型服务尚未配置" });
+    const builtins = (await services.builtinModels?.()) ?? [];
+    return { models: await services.modelRegistry.models(builtins) };
+  });
+  app.post("/api/model-providers/validate-and-save", async (request, reply) => {
+    if (!services.modelRegistry)
+      return reply.code(503).send({ error: "模型服务尚未配置" });
+    const input = ModelProviderInput.parse(request.body);
+    return reply
+      .code(201)
+      .send(await services.modelRegistry.validateAndSave(input));
+  });
+  app.post("/api/model-providers/:id/test", async (request, reply) => {
+    if (!services.modelRegistry)
+      return reply.code(503).send({ error: "模型服务尚未配置" });
+    const { id } = z
+      .object({ id: z.string().min(1).max(200) })
+      .parse(request.params);
+    return services.modelRegistry.retest(id);
+  });
+  app.patch("/api/model-providers/:id", async (request, reply) => {
+    if (!services.modelRegistry)
+      return reply.code(503).send({ error: "模型服务尚未配置" });
+    const { id } = z
+      .object({ id: z.string().min(1).max(200) })
+      .parse(request.params);
+    const body = z
+      .object({
+        enabled: z.boolean().optional(),
+        name: z.string().trim().min(1).max(120).optional(),
+        protocol: ModelProviderInput.shape.protocol.optional(),
+        baseUrl: z.string().url().max(2000).optional(),
+        fullUrl: z.boolean().optional(),
+        modelId: z.string().trim().min(1).max(300).optional(),
+        displayName: z.string().trim().max(160).optional(),
+        apiKey: z.string().min(1).max(4096).optional(),
+      })
+      .refine((value) =>
+        Object.values(value).some((item) => item !== undefined),
+      )
+      .parse(request.body);
+    return { provider: await services.modelRegistry.update(id, body) };
+  });
+  app.delete("/api/model-providers/:id", async (request, reply) => {
+    if (!services.modelRegistry)
+      return reply.code(503).send({ error: "模型服务尚未配置" });
+    const { id } = z
+      .object({ id: z.string().min(1).max(200) })
+      .parse(request.params);
+    await services.modelRegistry.remove(id);
+    return { deleted: true };
+  });
   app.get("/api/research", async () => ({
     tasks: await services.repo.listTasks(),
   }));
@@ -180,6 +243,7 @@ export async function createApp(services: ApplicationServices) {
       id: randomUUID(),
       content: input.question,
       priority: "immediate",
+      model: input.model,
     });
     await services.enqueue(task.id);
     // Title recovery also covers a transient queue failure, without failing task creation.
@@ -235,6 +299,7 @@ export async function createApp(services: ApplicationServices) {
         message: z.string(),
         priority: MessagePriority.optional(),
         selection: ConversationMessageInput.shape.selection,
+        model: ConversationMessageInput.shape.model,
       })
       .parse(request.body);
     const result = await conversation.acceptMessage(
@@ -243,6 +308,7 @@ export async function createApp(services: ApplicationServices) {
         ...body,
         id: body.id ?? randomUUID(),
         content: body.message,
+        model: body.model,
       }),
     );
     if (result.changed) await receive(id);
@@ -322,6 +388,7 @@ export async function createApp(services: ApplicationServices) {
       id: randomUUID(),
       content: input.question,
       priority: "immediate",
+      model: input.model,
     });
     await services.repo.appendEvent(id, "research.follow_up", {
       taskId: task.id,

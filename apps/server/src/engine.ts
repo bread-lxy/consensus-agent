@@ -997,11 +997,9 @@ export class ResearchEngine {
           planning = nextPlanning;
         }
         const bundle = await this.repo.getBundle(taskId);
-        // Scope confirmation and plan approval are durable interaction states,
-        // not open-ended research. Create them immediately so a slow or
-        // tool-noncompliant provider cannot leave the user staring at a blank
-        // run for minutes. The model receives the confirmed context on the
-        // following research turn.
+        // Clarification and plan approval are durable interaction states. Create
+        // them before contacting a model so a slow provider cannot leave the
+        // user without the question or plan card.
         if (kind === "clarification") {
           await this.conversation.reply(taskId, run.id, {
             content:
@@ -1098,7 +1096,34 @@ export class ResearchEngine {
         }
         await this.eventTails.get(taskId);
         await this.repo.updateTask(taskId, { turnId: turn.turnId });
-        const after = await this.conversation.state(taskId);
+        let after = await this.conversation.state(taskId);
+        // A clarification or planning turn is only complete when the runtime
+        // has persisted its user-facing state. Some providers occasionally
+        // write a readable Markdown answer but omit the tool call, so persist
+        // the same durable entity as a bounded fallback.
+        if (
+          kind === "clarification" &&
+          after.stage === "clarification" &&
+          !after.questions.some((item) => item.status === "pending")
+        ) {
+          await this.conversation.ask(
+            taskId,
+            run.id,
+            defaultClarificationQuestions(bundle.task.question),
+          );
+          after = await this.conversation.state(taskId);
+        } else if (
+          kind === "planning" &&
+          after.stage === "planning" &&
+          !after.plans.some((item) => item.status === "draft")
+        ) {
+          await this.conversation.proposePlan(
+            taskId,
+            run.id,
+            defaultResearchPlan(bundle.task.question),
+          );
+          after = await this.conversation.state(taskId);
+        }
         if (
           turn.text.trim() &&
           !after.messages.some(
@@ -1133,6 +1158,13 @@ export class ResearchEngine {
           execution.phase = "review";
         }
         await persistExecution();
+        if (kind === "clarification" || kind === "planning") {
+          planningAttempts++;
+          if (!waiting && planningAttempts >= 3)
+            throw new Error(
+              "助手未能提交需要回答的问题或可确认的研究计划，请重新发送需求",
+            );
+        }
         // Inputs arriving during the turn are processed before any assessment or isolated review.
         continue;
       }

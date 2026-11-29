@@ -5,6 +5,7 @@ import { type FormEvent, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "./api";
 import { Empty, ErrorNotice, Loading, Modal, StatusTag } from "./components";
+import { ModelPicker } from "./ModelPicker";
 import {
   busyStatuses,
   formatDate,
@@ -12,6 +13,7 @@ import {
   messageOf,
   researchInput,
 } from "./model";
+import { autoModel, type ModelSelection } from "./modelTypes";
 
 export function NewResearch({ close }: { close: () => void }) {
   const navigate = useNavigate();
@@ -20,10 +22,11 @@ export function NewResearch({ close }: { close: () => void }) {
   const [title, setTitle] = useState("");
   const [asOf, setAsOf] = useState(localDateTime);
   const [language, setLanguage] = useState<"zh" | "en">("zh");
+  const [model, setModel] = useState<ModelSelection>(autoModel);
   const [error, setError] = useState("");
   const create = useMutation({
     mutationFn: () =>
-      api.create(researchInput({ question, title, asOf, language })),
+      api.create(researchInput({ question, title, asOf, language, model })),
     onSuccess: ({ task }) => {
       void client.invalidateQueries({ queryKey: ["tasks"] });
       close();
@@ -93,6 +96,13 @@ export function NewResearch({ close }: { close: () => void }) {
         <p className="field-hint">
           截止时间用于界定研究可使用的信息，按本机时区填写。
         </p>
+        <div className="model-selection-field">
+          <span className="field-label">研究模型</span>
+          <ModelPicker value={model} onChange={setModel} label="研究模型" />
+          <p className="field-hint">
+            研究开始后会记录实际使用的 provider 和模型。
+          </p>
+        </div>
         {error && <ErrorNotice message={error} />}
         <footer className="form-actions">
           <button
