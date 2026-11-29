@@ -62,9 +62,13 @@ export function TechnicalFailure({
   } catch {
     structured = null;
   }
+  const readableReason =
+    (structured && typeof structured.message === "string"
+      ? structured.message
+      : detail.trim()) || "运行过程中出现未知错误。";
   return (
     <div className="technical-failure">
-      <p role="alert">本轮工作未完成，已保存的资料可以继续使用。</p>
+      <p role="alert">本轮工作未完成：{readableReason}</p>
       {structured && (
         <dl className="failure-summary">
           {typeof structured.code === "string" && (
@@ -81,6 +85,12 @@ export function TechnicalFailure({
           )}
           {typeof structured.message === "string" && (
             <div><dt>原因</dt><dd>{structured.message}</dd></div>
+          )}
+          {typeof structured.retryable === "boolean" && (
+            <div>
+              <dt>是否可以重试</dt>
+              <dd>{structured.retryable ? "可以重试" : "需要先处理原因"}</dd>
+            </div>
           )}
         </dl>
       )}

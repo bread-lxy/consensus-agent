@@ -24,6 +24,7 @@ import {
   QuestionsDialog,
 } from "./CollaborationControls";
 import { ErrorNotice, Loading, Markdown, TechnicalFailure } from "./components";
+import { ModelPicker } from "./ModelPicker";
 import {
   elapsedTime,
   isTechnicalFailure,
@@ -43,6 +44,7 @@ import {
   DeliveryLink,
   type SelectionRequest,
 } from "./ResearchArtifacts";
+import { autoModel, type ModelSelection } from "./modelTypes";
 import type { useResearchEvents } from "./useResearchEvents";
 
 function OperationDisclosure({
@@ -134,8 +136,17 @@ function WorkActivity({
   const active = run.status === "running";
   const confirmationReceived =
     run.status === "waiting_user" && !waitingForInput;
+  const activeFallback: Record<WorkRun["kind"], string> = {
+    clarification: "正在整理需要你确认的研究范围问题",
+    planning: "正在形成可确认的研究计划",
+    research: "正在检索公开资料并整理证据",
+    review: "正在核查报告、引用和待验证判断",
+    reply: "正在处理你的补充信息",
+  };
   const description = active
-    ? run.activity || runLabels[run.kind]
+    ? run.activity && run.activity !== "正在准备回答"
+      ? run.activity
+      : activeFallback[run.kind]
     : confirmationReceived
       ? "已收到你的确认，助手会按确认内容继续。"
       : run.summary || run.activity || runLabels[run.kind];
@@ -299,6 +310,9 @@ export function ResearchProcess({
     "",
   );
   const [priority, setPriority] = useState<MessagePriority>("immediate");
+  const [model, setModel] = useState<ModelSelection>(
+    () => task.modelSelection ?? autoModel,
+  );
   const [dismissed, setDismissed] = useStoredDraft<string[]>(
     draftKey(task.id, "dismissed-questions"),
     [],
@@ -327,6 +341,7 @@ export function ResearchProcess({
       message: string;
       priority: MessagePriority;
       selection?: SelectionRequest["selection"];
+      model?: ModelSelection;
     }) => api.sendMessage(task.id, value),
     onSuccess: ({ message: accepted }, sent) => {
       client.setQueryData<ConversationState>(
@@ -369,6 +384,7 @@ export function ResearchProcess({
     const payload = {
       message: message.trim(),
       priority,
+      model,
       ...(selection ? { selection: selection.selection } : {}),
     };
     const signature = JSON.stringify(payload);
@@ -831,6 +847,13 @@ export function ResearchProcess({
             }}
           />
           <footer>
+            <ModelPicker
+              value={model}
+              onChange={setModel}
+              compact
+              label="对话模型"
+              disabled={awaitingReply}
+            />
             <label className="message-priority">
               <span className="sr-only">消息处理方式</span>
               <select

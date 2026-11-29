@@ -1,8 +1,11 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
+  AskUserInput,
   Assessment,
   ConversationState,
+  ModelSelection,
+  PlanContent,
   ResearchTask,
   RuntimeStatus,
   StrategyVersion,
@@ -14,8 +17,13 @@ import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
 import { ResearchService } from "./domain/index.js";
 import { conversationPrompt, researchPrompt } from "./prompts.js";
-import { CodexRuntime, type RuntimeEvent } from "./runtime/index.js";
+import {
+  AnthropicRuntime,
+  CodexRuntime,
+  type RuntimeEvent,
+} from "./runtime/index.js";
 import { taskToken } from "./tools.js";
+import type { BuiltinModel, ModelRegistry } from "./model-registry.js";
 
 export interface EngineOptions {
   databaseUrl: string;
@@ -25,6 +33,7 @@ export interface EngineOptions {
   secret: string;
   model?: string;
   concurrency: number;
+  modelRegistry?: ModelRegistry;
 }
 interface ResearchJob {
   taskId: string;
@@ -32,7 +41,7 @@ interface ResearchJob {
 }
 interface ActiveResearch {
   controller: AbortController;
-  runtime: CodexRuntime;
+  runtime: CodexRuntime | AnthropicRuntime;
   jobId: string;
   budget?: { maxToolCalls: number; maxTokens: number; maxRevisions: number };
   toolCalls: number;
@@ -67,6 +76,137 @@ const record = (value: unknown): Record<string, unknown> =>
     : {};
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+
+/**
+ * The conversation contract requires a durable question entity before the
+ * browser can render a question card. A model can occasionally describe its
+ * questions in ordinary Markdown without calling ask_user. These defaults
+ * keep the interactive state machine usable while preserving the same scope
+ * decisions the prompt asks the model to collect.
+ */
+function defaultClarificationQuestions(question: string): AskUserInput {
+  return {
+    title: "请确认研究范围",
+    reason:
+      `为了把“${question}”研究成可执行的公开资料任务，请先确认研究用途、覆盖范围和交付形式。每项都可以直接填写补充要求。`,
+    questions: [
+      {
+        id: "purpose",
+        prompt: "本次研究主要用于什么决策？",
+        options: [
+          {
+            label: "技术与产业综合研究（推荐）",
+            description: "同时覆盖技术路线、产业链、代表企业和应用进展。",
+          },
+          {
+            label: "技术路线与论文进展",
+            description: "重点整理论文、专利、技术指标和研究机构。",
+          },
+          {
+            label: "产业格局、公司与市场",
+            description: "重点比较企业、产品、商业化和市场规模。",
+          },
+          {
+            label: "投资或企业战略决策",
+            description: "重点识别驱动因素、风险、机会和可验证判断。",
+          },
+        ],
+      },
+      {
+        id: "scope",
+        prompt: "研究范围希望覆盖哪些对象？",
+        options: [
+          {
+            label: "全球全领域，包括人形、移动操作、工业与服务机器人（推荐）",
+            description: "以全球公开资料为基础，按场景和技术路线组织内容。",
+          },
+          {
+            label: "中国企业与市场",
+            description: "重点覆盖中国企业、政策、市场和产业链。",
+          },
+          {
+            label: "聚焦人形机器人",
+            description: "集中分析人形机器人的技术、企业和落地进展。",
+          },
+          {
+            label: "聚焦具体场景，如家庭、仓储或制造",
+            description: "围绕一个或多个应用场景深入查证。",
+          },
+        ],
+      },
+      {
+        id: "delivery",
+        prompt: "你希望如何接收研究结果？",
+        options: [
+          {
+            label: "有来源的结构化长报告（推荐）",
+            description: "包含证据、共识、分歧、非共识判断和核查结果。",
+          },
+          {
+            label: "简明概览，突出定义、进展与代表企业",
+            description: "适合快速了解行业边界和主要参与者。",
+          },
+          {
+            label: "对比表，突出公司、技术路线与指标",
+            description: "适合横向比较企业和技术方案。",
+          },
+          {
+            label: "汇报提纲或演示文稿结构",
+            description: "适合后续制作内部汇报材料。",
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function defaultResearchPlan(question: string): PlanContent {
+  return {
+    title: "公开资料行业研究计划",
+    objective: `围绕“${question}”建立可追溯的共识画像，并从公开证据中筛选有明确机制、相反证据和失败条件的待验证判断。`,
+    scope:
+      "以用户确认的地区、对象、指标和期间为边界；优先使用监管文件、企业原始披露、论文与技术报告，再使用行业组织资料和独立报道补充。",
+    steps: [
+      {
+        id: "scope",
+        title: "固定研究范围",
+        description: "记录研究目的、对象、地区、期间、指标和信息截止时间。",
+      },
+      {
+        id: "evidence",
+        title: "采集并核查公开证据",
+        description: "保存原始来源、发布时间、发布者、摘录和原文入口，区分初始采样与定向查证。",
+      },
+      {
+        id: "consensus",
+        title: "建立共识与分歧快照",
+        description: "按具体命题统计独立主体的支持、反对和未确定观点，说明样本规则与局限。",
+      },
+      {
+        id: "hypotheses",
+        title: "挖掘待验证判断",
+        description: "从共识之外寻找机制、相反证据、替代解释、失败条件和可观测预测。",
+      },
+      {
+        id: "review",
+        title: "生成报告并进行质量核查",
+        description: "交付报告、证据关系、共识快照和判断清单，并运行 RSI 检查引用、时间口径和可证伪条件。",
+      },
+    ],
+    deliverables: [
+      "研究总览与当前结论",
+      "证据资料与来源关系",
+      "主要观点与分歧",
+      "待验证判断清单",
+      "研究报告与 RSI 核查结果",
+    ],
+    constraints: [
+      "所有重要判断必须关联可打开的公开来源。",
+      "非共识只表示相对于已固定共识存在差异，不表示判断已经成立。",
+      "每条待验证判断必须列出最强相反证据、失败条件和验证日期。",
+    ],
+  };
+}
 const MAX_EVENT_VALUE_LENGTH = 16_384;
 const sensitiveKey =
   /(authorization|bearer|cookie|password|secret|token|api[-_]?key)/i;
@@ -237,17 +377,57 @@ export class ResearchEngine {
   async loginRuntime() {
     return (await this.controlRuntime()).accountLogin();
   }
+  async models(): Promise<BuiltinModel[]> {
+    const models = await (await this.controlRuntime()).models();
+    return models.flatMap((model) => {
+      const id = typeof model.id === "string"
+        ? model.id
+        : typeof model.model === "string"
+          ? model.model
+          : null;
+      if (!id) return [];
+      return [{
+        id,
+        displayName:
+          typeof model.displayName === "string"
+            ? model.displayName
+            : typeof model.name === "string"
+              ? model.name
+              : id,
+        providerId:
+          typeof model.modelProvider === "string" ? model.modelProvider : "codex",
+        providerName:
+          typeof model.providerName === "string" ? model.providerName : "Codex",
+      }];
+    });
+  }
   private async controlRuntime() {
     if (!this.control) this.control = this.runtime();
     await this.control.start();
     return this.control;
   }
-  private runtime(taskId?: string, model?: string) {
+  private runtime(
+    taskId?: string,
+    model?: string,
+    modelProvider?: string,
+    customProvider?: {
+      id: string;
+      name: string;
+      baseUrl: string;
+      fullUrl?: boolean;
+      envKey: string;
+      wireApi?: "chat" | "responses";
+    },
+    env?: NodeJS.ProcessEnv,
+  ) {
     return new CodexRuntime({
       executable: this.options.executable,
       dataDir: join(this.options.dataDir, "runtime", "state"),
       cwd: join(this.options.dataDir, "runs", taskId ?? "control"),
       model: model ?? this.options.model,
+      modelProvider,
+      customProvider,
+      env,
       ...(taskId
         ? { onEvent: (event: RuntimeEvent) => this.accountUsage(taskId, event) }
         : {}),
@@ -260,6 +440,58 @@ export class ResearchEngine {
           }
         : {}),
     });
+  }
+  private async taskRuntime(taskId: string, task: ResearchTask, model?: string) {
+    const selection = task.modelSelection;
+    if (
+      selection?.mode === "explicit" &&
+      selection.source === "custom" &&
+      this.options.modelRegistry
+    ) {
+      const provider = await this.options.modelRegistry.getProvider(
+        selection.providerId,
+      );
+      if (!provider || !provider.enabled || provider.status !== "available")
+        throw new Error("所选自定义模型不可用，请在模型设置中重新测试连接");
+      const apiKey = await this.options.modelRegistry.apiKey(provider.id);
+      if (!apiKey) throw new Error("所选自定义模型缺少 API Key");
+      const envKey = `CONSENSUS_PROVIDER_KEY_${provider.id
+        .replace(/[^A-Za-z0-9]/g, "_")
+        .toUpperCase()}`;
+      const mcp = {
+        url: this.options.origin + "/mcp/" + taskId,
+        bearerToken: taskToken(this.options.secret, taskId),
+      };
+      if (provider.protocol === "anthropic_messages")
+        return new AnthropicRuntime({
+          baseUrl: provider.baseUrl,
+          apiKey,
+          model: model ?? provider.modelId,
+          providerId: provider.id,
+          fullUrl: provider.fullUrl,
+          mcp,
+        });
+      return this.runtime(
+        taskId,
+        model ?? provider.modelId,
+        provider.id,
+        {
+          id: provider.id,
+          name: provider.name,
+          baseUrl: provider.baseUrl,
+          fullUrl: provider.fullUrl,
+          envKey,
+          wireApi: "chat",
+        },
+        { [envKey]: apiKey },
+      );
+    }
+    return this.runtime(
+      taskId,
+      model ??
+        (selection?.mode === "explicit" ? selection.modelId : undefined),
+      selection?.mode === "explicit" ? selection.providerId : undefined,
+    );
   }
   /** User messages are durable before this notification; interruption is only a scheduling hint. */
   async receive(taskId: string) {
@@ -631,12 +863,15 @@ export class ResearchEngine {
 
   private async executeConversation(
     taskId: string,
-    runtime: CodexRuntime,
+    runtime: CodexRuntime | AnthropicRuntime,
     authorThreadId: string,
     strategy: StrategyVersion,
     model: string | null,
     initialPlanning: boolean,
   ) {
+    let activeModelSelection: ModelSelection | undefined = (
+      await this.repo.getTask(taskId)
+    )?.modelSelection;
     let planning = initialPlanning;
     const active = this.active.get(taskId)!;
     let state = await this.conversation.state(taskId);
@@ -665,6 +900,33 @@ export class ResearchEngine {
       active.waitingForUser = false;
       state = await this.conversation.state(taskId);
       const pending = this.pendingMessages(state);
+      const requestedModel = pending.at(-1)?.model;
+      if (
+        requestedModel &&
+        JSON.stringify(requestedModel) !== JSON.stringify(activeModelSelection)
+      ) {
+        await runtime.stop();
+        const latestTask = await this.repo.getTask(taskId);
+        if (!latestTask) throw new Error("研究任务不存在");
+        runtime = await this.taskRuntime(
+          taskId,
+          latestTask,
+          requestedModel.mode === "explicit" ? requestedModel.modelId : undefined,
+        );
+        const nextStatus = await runtime.start();
+        const nextThread = await runtime.startThread({
+          instructions: strategy.instructions,
+          planning: state.stage !== "research",
+        });
+        authorThreadId = nextThread.threadId;
+        model = nextThread.model ?? nextStatus.model;
+        activeModelSelection = requestedModel;
+        await this.repo.updateTask(taskId, {
+          threadId: nextThread.threadId,
+          model: model,
+          modelProvider: nextThread.modelProvider ?? null,
+        });
+      }
       const awaiting = ["awaiting_answers", "awaiting_plan"].includes(
         state.stage,
       );
@@ -760,7 +1022,35 @@ export class ResearchEngine {
         }
         await this.eventTails.get(taskId);
         await this.repo.updateTask(taskId, { turnId: turn.turnId });
-        const after = await this.conversation.state(taskId);
+        let after = await this.conversation.state(taskId);
+        // A clarification or planning turn is only complete when the runtime
+        // has persisted its user-facing state. Some providers occasionally
+        // write a perfectly readable Markdown answer but omit the tool call.
+        // Persist the same durable entity here so the browser can show the
+        // question/plan card and the worker can genuinely wait for input.
+        if (
+          kind === "clarification" &&
+          after.stage === "clarification" &&
+          !after.questions.some((item) => item.status === "pending")
+        ) {
+          await this.conversation.ask(
+            taskId,
+            run.id,
+            defaultClarificationQuestions(bundle.task.question),
+          );
+          after = await this.conversation.state(taskId);
+        } else if (
+          kind === "planning" &&
+          after.stage === "planning" &&
+          !after.plans.some((item) => item.status === "draft")
+        ) {
+          await this.conversation.proposePlan(
+            taskId,
+            run.id,
+            defaultResearchPlan(bundle.task.question),
+          );
+          after = await this.conversation.state(taskId);
+        }
         if (
           turn.text.trim() &&
           !after.messages.some(
@@ -972,8 +1262,9 @@ export class ResearchEngine {
       job.signal.removeEventListener("abort", abort);
       return;
     }
-    const runtime = this.runtime(
+    const runtime = await this.taskRuntime(
       taskId,
+      task,
       evaluation?.model ?? task.model ?? undefined,
     );
     const usage = evaluation
@@ -1080,6 +1371,7 @@ export class ResearchEngine {
         await this.repo.updateTask(taskId, {
           threadId: thread.threadId,
           model: thread.model ?? status.model,
+          modelProvider: thread.modelProvider ?? null,
         });
         if (interactive) {
           await this.executeConversation(

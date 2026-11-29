@@ -296,9 +296,9 @@ describe("collaborative research controls", () => {
       "Runtime Error: thread 55555555-5555-4555-8555-555555555555 timed out";
     mount(<TechnicalFailure detail={detail} retry={retry} />);
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "本轮工作未完成，已保存的资料可以继续使用。",
+      "本轮工作未完成：Runtime Error: thread",
     );
-    expect(screen.getByText(detail)).not.toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(detail);
     await userEvent.click(screen.getByText("错误详情"));
     expect(screen.getByText(detail)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "继续研究" }));
