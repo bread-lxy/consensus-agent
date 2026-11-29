@@ -7,7 +7,6 @@ import type {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
-  ChevronDown,
   Download,
   FileText,
   LoaderCircle,
@@ -253,7 +252,7 @@ export function ResearchDetail() {
   return (
     <div className="research-detail collaboration-detail">
       <ResearchLayout
-        toolbar={(expanded, toggle) => (
+        toolbar={
           <header className="detail-header">
             <div className="detail-navigation">
               <Link className="back-link" to="/research">
@@ -274,54 +273,39 @@ export function ResearchDetail() {
               <StatusTag status={research.status} />
             </div>
             <div className="detail-actions">
-              <div className="detail-primary-actions">
-                <button
-                  type="button"
-                  className="button button-quiet details-toggle"
-                  aria-expanded={expanded}
-                  aria-controls="research-details-content"
-                  onClick={toggle}
-                >
-                  <ChevronDown
-                    size={18}
-                    className={expanded ? "chevron-expanded" : ""}
-                  />
-                  研究详情
-                </button>
-                <div className="task-menu-actions compact-task-actions">
-                  {(busyStatuses.has(research.status) ||
-                    research.status.startsWith("waiting")) && (
-                    <button
-                      type="button"
-                      className="button button-quiet"
-                      disabled={action.isPending}
-                      onClick={() => action.mutate("cancel")}
-                    >
-                      <Square size={14} />
-                      停止研究
-                    </button>
-                  )}
-                  {resumableStatuses.has(research.status) &&
-                    !conversation.isPending &&
-                    !waitingForUser && (
-                      <button
-                        type="button"
-                        className="button button-primary"
-                        disabled={action.isPending}
-                        onClick={() => action.mutate("resume")}
-                      >
-                        <Play size={15} />
-                        继续研究
-                      </button>
-                    )}
+              <div className="task-menu-actions compact-task-actions">
+                {(busyStatuses.has(research.status) ||
+                  research.status.startsWith("waiting")) && (
                   <button
                     type="button"
                     className="button button-quiet"
-                    onClick={() => setFollowUp("")}
+                    disabled={action.isPending}
+                    onClick={() => action.mutate("cancel")}
                   >
-                    创建关联研究
+                    <Square size={14} />
+                    停止研究
                   </button>
-                </div>
+                )}
+                {resumableStatuses.has(research.status) &&
+                  !conversation.isPending &&
+                  !waitingForUser && (
+                    <button
+                      type="button"
+                      className="button button-primary"
+                      disabled={action.isPending}
+                      onClick={() => action.mutate("resume")}
+                    >
+                      <Play size={15} />
+                      继续研究
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  className="button button-quiet"
+                  onClick={() => setFollowUp("")}
+                >
+                  创建关联研究
+                </button>
               </div>
               <div>
                 <button
@@ -401,7 +385,7 @@ export function ResearchDetail() {
               />
             )}
           </header>
-        )}
+        }
         details={
           <>
             <h2>研究问题与范围</h2>

@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import { accountStorageKey, useAccount } from "./account";
@@ -99,19 +100,15 @@ export function ResearchLayout({
   children,
   artifact,
 }: {
-  toolbar: (expanded: boolean, toggle: () => void) => ReactNode;
+  toolbar: ReactNode;
   details: ReactNode;
   children: ReactNode;
   artifact: ReactNode;
 }) {
-  const mobile = useMedia("(max-width: 900px)");
   const narrow = useMedia("(max-width: 1049px)");
-  const detailsKey = useSizeKey("details-height");
   const splitKey = useSizeKey("conversation-width");
-  const [expanded, setExpanded] = useState(false);
-  const height = useRef(readSize(detailsKey, 160, 112, 480));
+  const [expanded, setExpanded] = useState(true);
   const [initialSplit] = useState(() => readSize(splitKey, 48, 20, 80));
-  const detailsPanel = usePanelRef();
   const conversationPanel = usePanelRef();
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
@@ -131,112 +128,79 @@ export function ResearchLayout({
       conversationPanel.current?.resize(`${readSize(splitKey, 48, 20, 80)}%`);
     previousSplit.current = hasSplit;
   }, [hasSplit, splitKey, conversationPanel]);
-  const toggle = () => {
-    if (expanded) detailsPanel.current?.collapse();
-    else detailsPanel.current?.resize(height.current);
-  };
   return (
     <>
-      {toolbar(expanded, toggle)}
-      <Group
-        orientation="vertical"
-        className="research-panels"
-        disabled={mobile}
-        onLayoutChanged={(_layout, meta) => {
-          const size = detailsPanel.current?.getSize().inPixels ?? 0;
-          if (size >= 112 && meta.isUserInteraction) {
-            height.current = size;
-            saveSize(detailsKey, size);
-          }
-        }}
-      >
-        <Panel
-          id="research-details"
-          className="research-details-panel"
-          panelRef={detailsPanel}
-          collapsible
-          collapsedSize={0}
-          collapsedThreshold={24}
-          minSize={112}
-          maxSize="40%"
-          defaultSize={0}
-          groupResizeBehavior="preserve-pixel-size"
-          onResize={(size) => setExpanded(size.inPixels > 1)}
+      {toolbar}
+      <section className="research-details-section">
+        <button
+          type="button"
+          className="research-details-toggle"
+          aria-expanded={expanded}
+          aria-controls="research-details-content"
+          onClick={() => setExpanded((value) => !value)}
         >
-          <section
-            id="research-details-content"
-            className="research-details-content"
-            aria-hidden={!expanded}
-          >
-            {details}
-          </section>
-        </Panel>
-        <Separator
-          disabled={mobile}
-          className="resize-handle resize-vertical details-resize"
-          aria-label="调整研究详情高度"
-          title="向下拖动展开详情；双击折叠"
-          onDoubleClick={() => {
-            height.current = 160;
-            saveSize(detailsKey, 160);
-            detailsPanel.current?.collapse();
+          <ChevronDown
+            size={17}
+            aria-hidden="true"
+            className={expanded ? "chevron-expanded" : ""}
+          />
+          <span>研究详情</span>
+        </button>
+        <div
+          id="research-details-content"
+          className="research-details-content"
+          aria-hidden={!expanded}
+          hidden={!expanded}
+        >
+          {details}
+        </div>
+      </section>
+      <div className="research-body">
+        <Group
+          className={`collaboration-workspace ${overlay ? "artifact-overlay" : ""}`}
+          elementRef={setElement}
+          onLayoutChanged={(_layout, meta) => {
+            if (hasSplit && meta.isUserInteraction && conversationPanel.current)
+              saveSize(
+                splitKey,
+                conversationPanel.current.getSize().asPercentage,
+              );
           }}
-        />
-        <Panel
-          id="research-body"
-          minSize={mobile ? 160 : 220}
-          className="research-body"
         >
-          <Group
-            className={`collaboration-workspace ${overlay ? "artifact-overlay" : ""}`}
-            elementRef={setElement}
-            onLayoutChanged={(_layout, meta) => {
-              if (
-                hasSplit &&
-                meta.isUserInteraction &&
-                conversationPanel.current
-              )
-                saveSize(
-                  splitKey,
-                  conversationPanel.current.getSize().asPercentage,
-                );
-            }}
+          <Panel
+            id="conversation"
+            panelRef={conversationPanel}
+            className="conversation-region"
+            minSize={hasSplit ? 360 : 0}
+            defaultSize={hasSplit ? `${initialSplit}%` : "100%"}
           >
+            {children}
+          </Panel>
+          {artifact && (
+            <Separator
+              disabled={overlay}
+              className="resize-handle resize-horizontal artifact-resize"
+              aria-label="调整对话与成果宽度"
+              title="拖动调整宽度；双击恢复默认"
+              onDoubleClick={() => {
+                conversationPanel.current?.resize("48%");
+                saveSize(splitKey, 48);
+              }}
+            />
+          )}
+          {artifact && (
             <Panel
-              id="conversation"
-              panelRef={conversationPanel}
-              className="conversation-region"
-              minSize={hasSplit ? 360 : 0}
-              defaultSize={hasSplit ? `${initialSplit}%` : "100%"}
+              id="artifacts"
+              className="artifact-region"
+              minSize={overlay ? 0 : 400}
+              maxSize={overlay ? 0 : "100%"}
+              defaultSize={overlay ? 0 : `${100 - initialSplit}%`}
             >
-              {children}
+              {artifact}
             </Panel>
-            {artifact && (
-              <Separator
-                disabled={overlay}
-                className="resize-handle resize-horizontal artifact-resize"
-                aria-label="调整对话与成果宽度"
-                title="拖动调整宽度；双击恢复默认"
-                onDoubleClick={() => {
-                  conversationPanel.current?.resize("48%");
-                  saveSize(splitKey, 48);
-                }}
-              />
-            )}
-            {artifact && (
-              <Panel
-                id="artifacts"
-                className="artifact-region"
-                minSize={overlay ? 0 : 400}
-                maxSize={overlay ? 0 : "100%"}
-                defaultSize={overlay ? 0 : `${100 - initialSplit}%`}
-              >
-                {artifact}
-              </Panel>
-            )}
-          </Group>
-        </Panel>
-      </Group>
+          )}
+        </Group>
+      </div>
     </>
   );
 }
