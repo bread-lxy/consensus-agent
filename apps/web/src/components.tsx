@@ -62,10 +62,24 @@ export function TechnicalFailure({
   } catch {
     structured = null;
   }
-  const readableReason =
-    (structured && typeof structured.message === "string"
+  const structuredMessage =
+    structured && typeof structured.message === "string"
       ? structured.message
-      : detail.trim()) || "运行过程中出现未知错误。";
+      : "";
+  const signalReason =
+    structured &&
+    structured.details &&
+    typeof structured.details === "object" &&
+    !Array.isArray(structured.details) &&
+    typeof (structured.details as Record<string, unknown>).signalReason ===
+      "string"
+      ? (structured.details as Record<string, unknown>).signalReason
+      : "";
+  const incompleteAbortRecord =
+    structuredMessage === "研究执行已中断" && signalReason === structuredMessage;
+  const readableReason = incompleteAbortRecord
+    ? "本轮只记录了中断状态，没有保存底层运行时的具体错误；请展开错误详情查看已记录的执行事件，重新研究会使用新的诊断记录。"
+    : structuredMessage || detail.trim() || "运行过程中出现未知错误。";
   return (
     <div className="technical-failure">
       <p role="alert">本轮工作未完成：{readableReason}</p>
