@@ -103,8 +103,19 @@ export async function createApp(services: ApplicationServices) {
     return { user, task };
   };
   const assertModelSelection = async (ownerId: string, selection: ResearchInput["model"]) => {
-    if (!selection || selection.mode === "auto" || selection.source === "builtin")
+    if (!selection || selection.mode === "auto")
       return;
+    if (selection.source === "builtin") {
+      const builtin = (await services.builtinModels?.())?.find(
+        (model) =>
+          model.providerId === selection.providerId && model.id === selection.modelId,
+      );
+      if (!builtin || builtin.hasApiKey === false)
+        throw Object.assign(new Error("所选内置模型尚未配置服务端 API Key"), {
+          statusCode: 422,
+        });
+      return;
+    }
     if (!services.modelRegistry)
       throw Object.assign(new Error("模型服务尚未配置"), { statusCode: 503 });
     await services.modelRegistry.assertSelectable(ownerId, selection);
