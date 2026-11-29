@@ -10,7 +10,9 @@ dotenv({
       : "/data/.env"),
   quiet: true,
 });
-export const projectRoot = resolve(import.meta.dirname, "../../..");\n\nconst webOrigin = z
+export const projectRoot = resolve(import.meta.dirname, "../../..");
+
+const webOrigin = z
   .string()
   .url()
   .refine((value) => {
@@ -55,7 +57,6 @@ const Env = z.object({
   MAX_CONCURRENT_RESEARCH: z.coerce.number().int().min(1).max(8).default(2),
 });
 export const config = Env.parse(process.env);
-export const projectRoot = resolve(import.meta.dirname, "../../..");
 
 export const builtinModels = config.BUILTIN_MODELS.split(",")
   .map((id) => id.trim())
@@ -69,4 +70,5 @@ export const builtinModels = config.BUILTIN_MODELS.split(",")
     baseUrl: config.MODEL_BASE_URL,
     hasApiKey: Boolean(config.MODEL_API_KEY),
   }));
+
 
