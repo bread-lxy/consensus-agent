@@ -71,3 +71,7 @@ Actual HTTPS Pages with the production service passed old-research access, 232 c
 平台体验使用专用 OpenRouter 环境变量，启用前检查零价格、工具能力和实际往返。所有模型请求（包含验证和重试）计入数据库额度，账户每天一次新研究、全站最多45次请求、每分钟18次、单任务并发。额度不足或限流时保存任务并按恢复时间重试。完整研究及核查标准保持一致；真实历史示例随网页构建发布。
 
 验证：TypeScript全仓检查与服务端/网页/Pages构建通过；模型SDK、能力目录、加密Registry、Auto绑定、并发额度与任务控制的定向测试通过；网页完整回归87项通过，随后新增绑定展示的定向测试通过。实际供应商连接未用用户密钥进行额外研究调用。当前本机Docker/PostgreSQL未运行，HTTP/数据库集成加入独立GitHub Actions模型检查，使用一次性测试数据库。部署者仍需配置TRIAL_OPENROUTER_API_KEY，未配置时免费体验明确显示未启用。
+
+## 2026-11-30 容器发布修复
+
+补齐 Docker 构建需要的 `hackathon/report-demo`，忽略规则仅允许该公开示例目录进入构建。容器健康检查读取实际 PORT，适配 Render 的10000端口。新增真实生产镜像构建与独立 PostgreSQL 启动检查，验证 `/api/health` 和示例产物，覆盖完整工作区构建无法发现的打包遗漏。

@@ -13,6 +13,7 @@ COPY apps ./apps
 COPY packages ./packages
 COPY scripts ./scripts
 COPY evals ./evals
+COPY hackathon/report-demo ./hackathon/report-demo
 RUN pnpm install --frozen-lockfile
 RUN pnpm build
 RUN pnpm --filter @consensus/server exec playwright install --with-deps chromium
@@ -60,6 +61,6 @@ RUN mkdir -p /data
 EXPOSE 4311
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:4311/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||'4311')+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 CMD ["node", "apps/server/dist/index.js"]

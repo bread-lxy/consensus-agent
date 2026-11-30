@@ -1,0 +1,45 @@
+name: container-build
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/container-build.yml
+      - apps/web/vite.config.ts
+      - scripts/build-server.mjs
+      - hackathon/report-demo/**
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: consensus
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: consensus
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U consensus"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the production container
+        run: docker build --tag consensus-build-check .
+      - name: Check container startup and packaged example
+        run: |
+          docker run --detach --name consensus-smoke --network host \
+            -e DATABASE_URL=postgresql://consensus:test-only@127.0.0.1:5432/consensus \
+            -e MCP_SECRET=container-test-placeholder-never-used-in-production \
+            -e PORT=10000 consensus-build-check
+          curl --fail --retry 12 --retry-connrefused --retry-delay 2 --max-time 5 http://127.0.0.1:10000/api/health
+          curl --fail --silent --output /dev/null http://127.0.0.1:10000/report-demo/
+          docker exec consensus-smoke test -s /app/apps/web/dist/report-demo/data/embodied-intelligence-demo-raw.json
+          docker inspect --format '{{.Config.Healthcheck.Test}}' consensus-smoke
+      - name: Container logs
+        if: failure()
+        run: docker logs consensus-smoke || true

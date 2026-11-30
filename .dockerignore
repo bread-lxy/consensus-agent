@@ -11,7 +11,8 @@ playwright-report
 test-results
 .runtime
 .cache
-hackathon
+hackathon/*
+!hackathon/report-demo/
 task_state
 docs
 evals/*
