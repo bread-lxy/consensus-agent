@@ -190,7 +190,7 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
       >
         <main id="workspace-main" className="workspace-main" tabIndex={-1}>
           {(runtime.isError || (runtime.data && !runtime.data.ready)) && (
-            <div className="runtime-banner">
+            <div className="runtime-banner" role="status" aria-live="polite">
               <Plug size={16} />
               <p>
                 {runtime.isError
