@@ -3,6 +3,8 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import { accountStorageKey, useAccount } from "./account";
 
+const MOBILE_NAVIGATION_SIZE = 176;
+
 function readSize(key: string, fallback: number, min: number, max: number) {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
@@ -51,7 +53,9 @@ export function ShellLayout({
   const panel = usePanelRef();
   const desktopWidth = useRef(initialWidth);
   useEffect(() => {
-    panel.current?.resize(mobile ? 116 : desktopWidth.current);
+    panel.current?.resize(
+      mobile ? MOBILE_NAVIGATION_SIZE : desktopWidth.current,
+    );
   }, [mobile, panel]);
   return (
     <Group
@@ -69,9 +73,9 @@ export function ShellLayout({
         id="navigation"
         panelRef={panel}
         className="shell-navigation"
-        defaultSize={mobile ? 116 : initialWidth}
-        minSize={mobile ? 116 : 192}
-        maxSize={mobile ? 116 : 320}
+        defaultSize={mobile ? MOBILE_NAVIGATION_SIZE : initialWidth}
+        minSize={mobile ? MOBILE_NAVIGATION_SIZE : 192}
+        maxSize={mobile ? MOBILE_NAVIGATION_SIZE : 320}
         groupResizeBehavior="preserve-pixel-size"
       >
         {sidebar}

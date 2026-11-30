@@ -1914,7 +1914,7 @@ select {
     font-size: 12px;
   }
   .workspace-main {
-    height: calc(100svh - 116px);
+    height: calc(100svh - 176px);
   }
   .page-heading h1 {
     font-size: 26px;
@@ -5542,7 +5542,7 @@ button.research-stage:hover {
   }
 
   .sidebar {
-    min-height: 116px;
+    min-height: 176px;
     height: auto;
     padding: 20px 22px;
     border-right: 0;
@@ -5584,7 +5584,7 @@ button.research-stage:hover {
 
   .workspace-main {
     height: auto;
-    min-height: calc(100svh - 116px);
+    min-height: calc(100svh - 176px);
   }
 
   .account-position {
