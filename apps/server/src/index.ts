@@ -57,7 +57,7 @@ const app = await createApp({
   additionalOrigins: config.WEB_ORIGINS,
   secureCookies: config.COOKIE_SECURE,
   webRoot: resolve(projectRoot, "apps/web/dist"),
-  runtimeStatus: () => engine.runtimeStatus(),
+  runtimeStatus: (ownerId) => engine.runtimeStatus(ownerId),
   loginRuntime: () => engine.loginRuntime(),
   modelRegistry,
   builtinModels: () => engine.models(),

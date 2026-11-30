@@ -27,7 +27,7 @@ export interface ApplicationServices {
   additionalOrigins?: readonly string[];
   webRoot?: string;
   secureCookies?: boolean;
-  runtimeStatus(): Promise<unknown>;
+  runtimeStatus(ownerId?: string): Promise<unknown>;
   loginRuntime(): Promise<unknown>;
   enqueue(taskId: string, message?: string): Promise<void>;
   enqueueTitle?(taskId: string): Promise<void>;
@@ -208,7 +208,10 @@ export async function createApp(services: ApplicationServices) {
     if (!user) return reply.code(401).send({ error: "请先登录" });
     return { token: await auth.issue(reply, user.id) };
   });
-  app.get("/api/runtime", async () => services.runtimeStatus());
+  app.get("/api/runtime", async (request) => {
+    const user = await currentAccount(request);
+    return services.runtimeStatus(user.id);
+  });
   app.post("/api/runtime/login", async () => services.loginRuntime());
   app.get("/api/model-providers", async (request, reply) => {
     if (!services.modelRegistry)

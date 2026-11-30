@@ -391,10 +391,29 @@ export class ResearchEngine {
         ])
       : active?.controller.signal;
   }
-  async runtimeStatus(): Promise<RuntimeStatus> {
+  async runtimeStatus(ownerId?: string): Promise<RuntimeStatus> {
     try {
       const provider = this.options.defaultProvider;
-      if (!provider || !provider.apiKey)
+      if (!provider || !provider.apiKey) {
+        if (ownerId && this.options.modelRegistry) {
+          const accountProvider = (await this.options.modelRegistry.listProviders(
+            ownerId,
+          )).find(
+            (item) =>
+              item.enabled &&
+              item.status === "available" &&
+              item.capabilities.toolCalling,
+          );
+          if (accountProvider) {
+            return {
+              ready: true,
+              authenticated: true,
+              model: accountProvider.modelId,
+              version: "ai-sdk",
+              message: `已连接 ${accountProvider.displayName || accountProvider.name}`,
+            };
+          }
+        }
         return {
           ready: false,
           authenticated: false,
@@ -402,6 +421,7 @@ export class ResearchEngine {
           version: "ai-sdk",
           message: "请在模型设置中添加模型 API Key，或配置服务端默认模型",
         };
+      }
       const runtime = await this.controlRuntime();
       return runtime.status();
     } catch (error) {
@@ -498,6 +518,35 @@ export class ResearchEngine {
       );
       if (!builtin) throw new Error("所选内置模型不存在");
       return this.runtime(taskId, selection.modelId);
+    }
+    if (
+      selection?.mode !== "explicit" &&
+      !this.options.defaultProvider?.apiKey &&
+      this.options.modelRegistry &&
+      task.ownerId
+    ) {
+      const accountProvider = (
+        await this.options.modelRegistry.listProviders(task.ownerId)
+      ).find(
+        (item) =>
+          item.enabled &&
+          item.status === "available" &&
+          item.capabilities.toolCalling,
+      );
+      if (accountProvider) {
+        const apiKey = await this.options.modelRegistry.apiKey(
+          task.ownerId,
+          accountProvider.id,
+        );
+        if (apiKey)
+          return this.runtime(taskId, model ?? accountProvider.modelId, {
+            protocol: accountProvider.protocol,
+            baseUrl: accountProvider.baseUrl,
+            apiKey,
+            providerId: accountProvider.id,
+            fullUrl: accountProvider.fullUrl,
+          });
+      }
     }
     return this.runtime(
       taskId,

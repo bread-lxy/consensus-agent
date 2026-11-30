@@ -136,7 +136,7 @@ export function ModelPicker({
         >
           <span>
             <strong>Auto</strong>
-            <small>由研究服务配置的默认 provider 选择</small>
+            <small>优先使用服务端默认模型，否则使用账户中已验证的模型</small>
           </span>
           {value.mode === "auto" && <Check size={15} />}
         </button>
