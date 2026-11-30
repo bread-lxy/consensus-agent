@@ -53,7 +53,6 @@ Actual HTTPS Pages with the production service passed old-research access, 232 c
 
 实现完成：模型设置、连接测试、加密密钥保存、启用/禁用/编辑/删除、内置与自定义模型目录、研究开始前模型选择、对话下一轮切换、Codex custom gateway 配置和 Anthropic Messages 流式工具调用适配器已接入。验证结果：全仓 TypeScript 检查通过；模型适配器和网页工作流专项测试通过；生产构建通过。完整回归中有 17 项既有交互引擎测试失败，集中在此前提交的即时澄清与计划行为，待后续相关任务完成后统一处理。模型 API Key 不返回浏览器，测试和运行时只在服务端使用。
 
-
 ## 2026-11-30 模型菜单与窗口适配
 
 模型菜单改用现有 Radix DropdownMenu Portal，在页面顶层定位并按视口碰撞边界调整方向与高度；保留选择、刷新、不可用状态、键盘与焦点返回。长名称、模型标识和能力标签可换行。导出使用 Radix Popover Portal，保留原格式选择与下载接口。
@@ -83,3 +82,5 @@ Actual HTTPS Pages with the production service passed old-research access, 232 c
 服务商实际剩余额度与管理员剩余额度取较小值；负剩余额度归零，过期响应不能在同日补回请求。免费调用的 HTTP 429 同时读取 `Retry-After` 与 `X-RateLimit-Reset`，按照有效的较晚时间等待，零价格限制保持不变。
 
 验证：53 项定向测试通过，包含配置高于旧上限、多实例名额竞争、重启和旧数据迁移、降低配置、服务商额度与恢复时间；服务端、网页和契约 TypeScript 检查通过。新增 PostgreSQL 并发名额集成检查进入现有模型 CI。独立代码审阅通过。未调用真实模型，未修改其他分支遗留的本地 Codex 或界面改动。
+
+发布：功能提交 `694dafd` 已推送 main。GitHub Actions `46420448005` 通过 79 项模型与真实 PostgreSQL 集成测试、88 项网页测试、全仓类型检查和生产构建；Pages 发布 `46420447988` 成功。仓库常规格式检查仍有既有文件问题，本次涉及文件单独完成格式检查。Render 健康接口仍返回 `257bb42`，当前环境没有 Render 部署凭据，需要管理员部署最新 main 后才能使用新增环境变量。
