@@ -3,8 +3,6 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import { accountStorageKey, useAccount } from "./account";
 
-const MOBILE_NAVIGATION_SIZE = 176;
-
 function readSize(key: string, fallback: number, min: number, max: number) {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
@@ -53,14 +51,20 @@ export function ShellLayout({
   const panel = usePanelRef();
   const desktopWidth = useRef(initialWidth);
   useEffect(() => {
-    panel.current?.resize(
-      mobile ? MOBILE_NAVIGATION_SIZE : desktopWidth.current,
-    );
+    if (!mobile) panel.current?.resize(desktopWidth.current);
   }, [mobile, panel]);
+  if (mobile) {
+    return (
+      <div className="shell-panels shell-mobile">
+        <div className="shell-navigation">{sidebar}</div>
+        <div className="shell-content">{children}</div>
+      </div>
+    );
+  }
   return (
     <Group
       className="shell-panels"
-      orientation={mobile ? "vertical" : "horizontal"}
+      orientation="horizontal"
       disabled={mobile}
       onLayoutChanged={(_layout, meta) => {
         if (!mobile && meta.isUserInteraction && panel.current) {
@@ -73,9 +77,9 @@ export function ShellLayout({
         id="navigation"
         panelRef={panel}
         className="shell-navigation"
-        defaultSize={mobile ? MOBILE_NAVIGATION_SIZE : initialWidth}
-        minSize={mobile ? MOBILE_NAVIGATION_SIZE : 192}
-        maxSize={mobile ? MOBILE_NAVIGATION_SIZE : 320}
+        defaultSize={desktopWidth.current}
+        minSize={192}
+        maxSize={320}
         groupResizeBehavior="preserve-pixel-size"
       >
         {sidebar}
@@ -111,7 +115,9 @@ export function ResearchLayout({
 }) {
   const narrow = useMedia("(max-width: 1049px)");
   const splitKey = useSizeKey("conversation-width");
-  const [expanded, setExpanded] = useState(true);
+  const compactHeader = useMedia("(max-width: 900px), (max-height: 760px)");
+  const [expanded, setExpanded] = useState(!compactHeader);
+  useEffect(() => setExpanded(!compactHeader), [compactHeader]);
   const [initialSplit] = useState(() => readSize(splitKey, 48, 20, 80));
   const conversationPanel = usePanelRef();
   const [element, setElement] = useState<HTMLDivElement | null>(null);

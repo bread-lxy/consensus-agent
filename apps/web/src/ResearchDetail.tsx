@@ -4,6 +4,7 @@ import type {
   ResearchBundle,
   ResearchTask,
 } from "@consensus/contracts";
+import * as Popover from "@radix-ui/react-popover";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -359,40 +360,54 @@ export function ResearchDetail() {
                   <FileText size={15} />
                   查看成果
                 </button>
-                <details className="export-menu">
-                  <summary>
-                    <Download size={15} />
-                    <span>导出</span>
-                  </summary>
-                  <div className="export-control">
-                    <label className="sr-only" htmlFor="export-format">
-                      导出格式
-                    </label>
-                    <select
-                      id="export-format"
-                      value={format}
-                      onChange={(event) =>
-                        setFormat(event.target.value as ExportFormat)
-                      }
-                    >
-                      <option value="markdown">Markdown</option>
-                      <option value="json">完整 JSON</option>
-                      <option value="csv">CSV</option>
-                      <option value="pdf">PDF</option>
-                    </select>
+                <Popover.Root>
+                  <Popover.Trigger asChild>
                     <button
                       type="button"
-                      className="button button-quiet"
-                      disabled={downloading}
-                      onClick={() => void exportFile()}
+                      className="export-trigger"
+                      aria-label="导出研究"
                     >
-                      {downloading && (
-                        <LoaderCircle size={15} className="spin" />
-                      )}
-                      下载
+                      <Download size={15} />
+                      <span>导出</span>
                     </button>
-                  </div>
-                </details>
+                  </Popover.Trigger>
+                  <Popover.Portal>
+                    <Popover.Content
+                      className="export-control export-popover"
+                      sideOffset={8}
+                      align="end"
+                      collisionPadding={12}
+                      aria-label="导出研究"
+                    >
+                      <label className="sr-only" htmlFor="export-format">
+                        导出格式
+                      </label>
+                      <select
+                        id="export-format"
+                        value={format}
+                        onChange={(event) =>
+                          setFormat(event.target.value as ExportFormat)
+                        }
+                      >
+                        <option value="markdown">Markdown</option>
+                        <option value="json">完整 JSON</option>
+                        <option value="csv">CSV</option>
+                        <option value="pdf">PDF</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="button button-quiet"
+                        disabled={downloading}
+                        onClick={() => void exportFile()}
+                      >
+                        {downloading && (
+                          <LoaderCircle size={15} className="spin" />
+                        )}
+                        下载
+                      </button>
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
               </div>
             </div>
             <ResearchStageBar
