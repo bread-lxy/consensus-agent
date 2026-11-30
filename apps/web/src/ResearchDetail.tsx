@@ -40,6 +40,7 @@ import {
   phaseLabel,
   resumableStatuses,
 } from "./model";
+import { modelSourceLabel } from "./modelTypes";
 import {
   type ArtifactTarget,
   ResearchArtifacts,
@@ -445,9 +446,11 @@ export function ResearchDetail() {
               <div>
                 <dt>研究模型</dt>
                 <dd>
-                  {research.model
-                    ? `${research.modelProvider ?? "服务端模型"} · ${research.model}`
-                    : "Auto · 内置模型"}
+                  {research.modelBinding
+                    ? `${research.modelBinding.displayName} · ${modelSourceLabel(research.modelBinding.source)}`
+                    : research.model
+                      ? `${research.modelProvider ?? "服务端模型"} · ${research.model}`
+                      : "Auto · 等待选择模型"}
                 </dd>
               </div>
               <div>

@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import {
   ConversationMessageInput,
   MessagePriority,
+  ModelDiscoveryInput,
   ModelProviderInput,
   PlanContent,
   type ResearchEvent,
@@ -18,6 +19,7 @@ import { ZodError, z } from "zod";
 import { Auth, Username } from "./auth.js";
 import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
+import type { ModelAccess } from "./model-access.js";
 import type { ModelRegistry } from "./model-registry.js";
 import { exportMarkdown } from "./report-markdown.js";
 
@@ -40,7 +42,10 @@ export interface ApplicationServices {
   mcp(request: unknown, reply: unknown): Promise<unknown>;
   exportPdf?(taskId: string): Promise<Buffer>;
   modelRegistry?: ModelRegistry;
-  builtinModels?(): Promise<import("./model-registry.js").BuiltinModel[]>;
+  modelAccess?: ModelAccess;
+  builtinModels?(
+    ownerId?: string,
+  ): Promise<import("./model-registry.js").BuiltinModel[]>;
 }
 const identifier = z.string().uuid();
 export async function createApp(services: ApplicationServices) {
@@ -88,8 +93,7 @@ export async function createApp(services: ApplicationServices) {
     services.receive?.(id) ?? services.enqueue(id);
   const currentAccount = async (request: Parameters<typeof auth.user>[0]) => {
     const user = await auth.user(request);
-    if (!user)
-      throw Object.assign(new Error("请先登录"), { statusCode: 401 });
+    if (!user) throw Object.assign(new Error("请先登录"), { statusCode: 401 });
     return user;
   };
   const ownedTask = async (
@@ -102,13 +106,19 @@ export async function createApp(services: ApplicationServices) {
       throw Object.assign(new Error("研究任务不存在"), { statusCode: 404 });
     return { user, task };
   };
-  const assertModelSelection = async (ownerId: string, selection: ResearchInput["model"]) => {
-    if (!selection || selection.mode === "auto")
-      return;
+  const assertModelSelection = async (
+    ownerId: string,
+    selection: ResearchInput["model"],
+    taskId?: string,
+  ) => {
+    if (services.modelAccess)
+      return services.modelAccess.assertSelectable(ownerId, selection, taskId);
+    if (!selection || selection.mode === "auto") return;
     if (selection.source === "builtin") {
       const builtin = (await services.builtinModels?.())?.find(
         (model) =>
-          model.providerId === selection.providerId && model.id === selection.modelId,
+          model.providerId === selection.providerId &&
+          model.id === selection.modelId,
       );
       if (!builtin || builtin.hasApiKey === false)
         throw Object.assign(new Error("所选内置模型尚未配置服务端 API Key"), {
@@ -129,6 +139,12 @@ export async function createApp(services: ApplicationServices) {
     const code = (error as { statusCode?: number }).statusCode ?? 500;
     app.log.error(error);
     return reply.code(code).send({
+      ...((error as { code?: string }).code
+        ? { code: (error as { code?: string }).code }
+        : {}),
+      ...((error as { resetAt?: string }).resetAt
+        ? { resetAt: (error as { resetAt?: string }).resetAt }
+        : {}),
       error:
         code >= 500
           ? "操作失败，请查看任务记录或重试"
@@ -155,7 +171,11 @@ export async function createApp(services: ApplicationServices) {
     if (!(await auth.valid(request)))
       return reply.code(401).send({ error: "请先登录" });
   });
-  app.get("/api/health", async () => ({ status: "ok" }));
+  app.get("/api/health", async () => ({
+    status: "ok",
+    release: process.env.RENDER_GIT_COMMIT ?? null,
+    modelConfigurationVersion: 2,
+  }));
   app.get("/api/session", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     const user = await auth.user(request);
@@ -222,9 +242,47 @@ export async function createApp(services: ApplicationServices) {
   app.get("/api/models", async (request, reply) => {
     if (!services.modelRegistry)
       return reply.code(503).send({ error: "模型服务尚未配置" });
-    const builtins = (await services.builtinModels?.()) ?? [];
     const user = await currentAccount(request);
-    return { models: await services.modelRegistry.models(user.id, builtins) };
+    const builtins = (await services.builtinModels?.(user.id)) ?? [];
+    return {
+      models: await services.modelRegistry.models(user.id, builtins),
+      ...(services.modelAccess
+        ? {
+            ...(await services.modelAccess.preferences(user.id)),
+            auto: await services.modelAccess.auto(user.id),
+          }
+        : {}),
+    };
+  });
+  app.put("/api/model-preferences", async (request, reply) => {
+    if (!services.modelAccess)
+      return reply.code(503).send({ error: "模型服务尚未配置" });
+    const user = await currentAccount(request);
+    const { defaultProviderId } = z
+      .object({ defaultProviderId: z.string().min(1).max(160).nullable() })
+      .parse(request.body);
+    return services.modelAccess.setDefault(user.id, defaultProviderId);
+  });
+  app.post("/api/model-providers/discover", async (request, reply) => {
+    if (!services.modelRegistry)
+      return reply.code(503).send({ error: "模型服务尚未配置" });
+    const user = await currentAccount(request);
+    const body = ModelDiscoveryInput.omit({ apiKey: true })
+      .extend({
+        apiKey: z.string().max(4096).optional(),
+        providerId: z.string().max(160).optional(),
+      })
+      .parse(request.body);
+    const apiKey =
+      body.apiKey ||
+      (body.providerId
+        ? await services.modelRegistry.apiKey(user.id, body.providerId)
+        : null);
+    if (!apiKey)
+      return reply.code(422).send({ error: "请填写 API Key 后读取模型列表。" });
+    return services.modelRegistry.discover(
+      ModelDiscoveryInput.parse({ ...body, apiKey }),
+    );
   });
   app.post("/api/model-providers/validate-and-save", async (request, reply) => {
     if (!services.modelRegistry)
@@ -255,6 +313,8 @@ export async function createApp(services: ApplicationServices) {
         enabled: z.boolean().optional(),
         name: z.string().trim().min(1).max(120).optional(),
         protocol: ModelProviderInput.shape.protocol.optional(),
+        adapter: ModelProviderInput.shape.adapter,
+        profile: ModelProviderInput.shape.profile,
         baseUrl: z.string().url().max(2000).optional(),
         fullUrl: z.boolean().optional(),
         modelId: z.string().trim().min(1).max(300).optional(),
@@ -285,9 +345,13 @@ export async function createApp(services: ApplicationServices) {
     const user = await currentAccount(request);
     const input = ResearchInput.parse(request.body);
     await assertModelSelection(user.id, input.model);
-    const task = await services.repo.createTask(input, {
-      interactionMode: "interactive",
-    }, user.id);
+    const task = await services.repo.createTask(
+      input,
+      {
+        interactionMode: "interactive",
+      },
+      user.id,
+    );
     await conversation.acceptMessage(task.id, {
       id: randomUUID(),
       content: input.question,
@@ -342,7 +406,7 @@ export async function createApp(services: ApplicationServices) {
   });
   app.post("/api/research/:id/messages", async (request) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
-    const { user } = await ownedTask(request, id);
+    const { user, task } = await ownedTask(request, id);
     const body = z
       .object({
         id: identifier.optional(),
@@ -352,7 +416,7 @@ export async function createApp(services: ApplicationServices) {
         model: ConversationMessageInput.shape.model,
       })
       .parse(request.body);
-    await assertModelSelection(user.id, body.model);
+    await assertModelSelection(user.id, body.model ?? task.modelSelection, id);
     const result = await conversation.acceptMessage(
       id,
       ConversationMessageInput.parse({

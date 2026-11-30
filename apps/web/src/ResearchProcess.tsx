@@ -262,7 +262,7 @@ function WorkActivity({
               <OperationDisclosure
                 key={event.id}
                 event={event}
-                  runStatus={run.status}
+                runStatus={run.status}
                 openEvent={openEvent}
               />
             ))}
@@ -892,6 +892,7 @@ export function ResearchProcess({
           <footer>
             <ModelPicker
               value={model}
+              binding={task.modelBinding}
               onChange={setModel}
               compact
               label="对话模型"

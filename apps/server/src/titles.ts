@@ -25,29 +25,72 @@ export function aiTitleGenerator(
   registry?: ModelRegistry,
 ): TitleGenerator {
   return async (task, signal) => {
+    const fallbackTitle = () =>
+      task.question
+        .split(/[\n。！？!?]/, 1)[0]
+        ?.trim()
+        .slice(0, 80) || "未命名研究";
+    // Trial requests are reserved for research. The existing question is a truthful title.
+    if (
+      options.modelAccess &&
+      (await options.modelAccess.bind(task)).source === "trial"
+    )
+      return fallbackTitle();
     const selection = task.modelSelection;
     let provider = options.defaultProvider;
     let model = options.model ?? provider?.models[0]?.id;
-    if (selection?.mode === "explicit" && selection.source === "builtin") {
+    if (options.modelAccess) {
+      const connection = await options.modelAccess.connection(task);
+      provider = {
+        ...connection,
+        models: [{ id: connection.model, displayName: connection.model }],
+      };
+      model = connection.model;
+    } else if (
+      selection?.mode === "explicit" &&
+      selection.source === "builtin"
+    ) {
       model = selection.modelId;
-    } else if (selection?.mode === "explicit" && selection.source === "custom" && registry && task.ownerId) {
-      const configured = await registry.getProvider(task.ownerId, selection.providerId);
-      const apiKey = configured ? await registry.apiKey(task.ownerId, configured.id) : null;
+    } else if (
+      selection?.mode === "explicit" &&
+      selection.source === "custom" &&
+      registry &&
+      task.ownerId
+    ) {
+      const configured = await registry.getProvider(
+        task.ownerId,
+        selection.providerId,
+      );
+      const apiKey = configured
+        ? await registry.apiKey(task.ownerId, configured.id)
+        : null;
       if (configured && apiKey) {
         provider = {
-          protocol: configured.protocol as "openai_compatible" | "anthropic_messages",
+          protocol: configured.protocol as
+            | "openai_compatible"
+            | "anthropic_messages",
           baseUrl: configured.baseUrl,
           apiKey,
           providerId: configured.id,
           fullUrl: configured.fullUrl,
-          models: [{ id: configured.modelId, displayName: configured.displayName }],
+          adapter: configured.configuration?.adapter,
+          profile: configured.configuration?.profile,
+          models: [
+            { id: configured.modelId, displayName: configured.displayName },
+          ],
         };
         model = configured.modelId;
       }
     }
     if (!provider?.apiKey || !model)
-      return task.question.split(/[\n。！？!?]/, 1)[0]?.trim().slice(0, 80) || "未命名研究";
+      return (
+        task.question
+          .split(/[\n。！？!?]/, 1)[0]
+          ?.trim()
+          .slice(0, 80) || "未命名研究"
+      );
     const runtime = new AiSdkRuntime({
+      ...provider,
       protocol: provider.protocol,
       baseUrl: provider.baseUrl,
       apiKey: provider.apiKey,
@@ -56,6 +99,7 @@ export function aiTitleGenerator(
       model,
       requestTimeoutMs: 30_000,
       maxSteps: 1,
+      maxOutputTokens: 4096,
     });
     try {
       await runtime.start();

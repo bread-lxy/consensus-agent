@@ -51,6 +51,15 @@ const Env = z.object({
     .default("openai_compatible"),
   MODEL_PROVIDER_NAME: z.string().min(1).default("Server provider"),
   BUILTIN_MODELS: z.string().default("gpt-4.1-mini"),
+  TRIAL_OPENROUTER_API_KEY: z.string().optional(),
+  TRIAL_MODEL: z.string().default("nvidia/nemotron-3-ultra-550b-a55b:free"),
+  TRIAL_DAILY_REQUESTS: z.coerce.number().int().min(1).max(45).default(45),
+  TRIAL_DAILY_TASKS_PER_ACCOUNT: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(3)
+    .default(1),
   MAX_CONCURRENT_RESEARCH: z.coerce.number().int().min(1).max(8).default(2),
 });
 export const config = Env.parse(process.env);
@@ -67,7 +76,3 @@ export const builtinModels = config.BUILTIN_MODELS.split(",")
     baseUrl: config.MODEL_BASE_URL,
     hasApiKey: Boolean(config.MODEL_API_KEY),
   }));
-
-
-
-

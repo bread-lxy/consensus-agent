@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { createAnthropic } from "@ai-sdk/anthropic";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { RuntimeStatus } from "@consensus/contracts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -8,9 +6,16 @@ import {
   isStepCount,
   type JSONSchema7,
   jsonSchema,
+  type ModelMessage,
   streamText,
   tool,
 } from "ai";
+import {
+  createModel,
+  effectiveOutputTokens,
+  type ModelConnection,
+} from "./model-factory.js";
+import type { BeforeModelRequest } from "./model-network.js";
 
 type JsonObject = Record<string, unknown>;
 
@@ -52,28 +57,24 @@ export interface TurnResult {
   output?: unknown;
 }
 
-export interface ProviderRuntimeOptions {
-  /** Provider protocol supported by the selected endpoint. */
-  protocol: "openai_compatible" | "anthropic_messages";
-  baseUrl: string;
-  apiKey: string;
-  model: string;
+export interface ProviderRuntimeOptions extends ModelConnection {
   providerId: string;
-  /** Set when the endpoint already contains the complete chat/messages path. */
-  fullUrl?: boolean;
   mcp?: { url: string; bearerToken: string; toolNames?: string[] };
   onEvent?: (event: RuntimeEvent) => void | Promise<void>;
   requestTimeoutMs?: number;
   /** Maximum model/tool steps for a single turn. */
   maxSteps?: number;
   maxOutputTokens?: number;
+  maxRetries?: number;
+  /** Runs for each HTTP inference request, including SDK retries. */
+  beforeRequest?: BeforeModelRequest;
 }
 
 export type AiSdkRuntimeOptions = ProviderRuntimeOptions;
 
 interface ThreadState {
   options: ThreadOptions;
-  messages: Array<{ role: "user" | "assistant"; content: string }>;
+  messages: ModelMessage[];
 }
 
 const RESEARCH_TOOLS = new Set([
@@ -124,26 +125,6 @@ function textContent(value: unknown): string {
   return JSON.stringify(value ?? "");
 }
 
-function normalizeBaseUrl(
-  baseUrl: string,
-  protocol: ProviderRuntimeOptions["protocol"],
-  fullUrl = false,
-): string {
-  const value = baseUrl.replace(/\/+$/, "");
-  if (protocol === "anthropic_messages") {
-    const withoutMessages = value.endsWith("/messages")
-      ? value.slice(0, -"/messages".length)
-      : value;
-    return withoutMessages.endsWith("/v1")
-      ? withoutMessages
-      : `${withoutMessages}/v1`;
-  }
-  if (fullUrl && value.endsWith("/chat/completions")) {
-    return value.slice(0, -"/chat/completions".length);
-  }
-  return value.endsWith("/v1") ? value : `${value}/v1`;
-}
-
 function parseOutput(text: string): unknown {
   const candidate = text
     .trim()
@@ -167,6 +148,42 @@ function totalTokenCount(value: unknown): number | undefined {
   return typeof input === "number" && typeof output === "number"
     ? input + output
     : undefined;
+}
+
+/**
+ * UTF-8 bytes are a conservative allowance, not an exact model tokenizer.
+ * Remove only completed user rounds, keeping tool calls and results together.
+ */
+function fitConversation(
+  history: ModelMessage[],
+  current: ModelMessage,
+  system: string,
+  tools: unknown,
+  contextWindow: number | null | undefined,
+  outputBudget: number,
+): ModelMessage[] {
+  let messages = [...history, current];
+  if (contextWindow == null) return messages;
+  const inputAllowance = contextWindow - outputBudget - 1024;
+  const exceedsAllowance = () =>
+    Buffer.byteLength(JSON.stringify({ system, messages, tools }), "utf8") >
+    inputAllowance;
+  while (exceedsAllowance()) {
+    const nextRound = messages.findIndex(
+      (message, index) => index > 0 && message.role === "user",
+    );
+    if (nextRound < 0)
+      throw Object.assign(
+        new Error(
+          "当前研究输入按保守估算可能超过模型上下文上限，请缩小输入范围或配置更大上下文模型",
+        ),
+        {
+          code: "MODEL_CONTEXT_LIMIT",
+        },
+      );
+    messages = messages.slice(nextRound);
+  }
+  return messages;
 }
 
 /**
@@ -256,7 +273,9 @@ export class ProviderRuntime {
     options.signal?.addEventListener("abort", abort, { once: true });
     try {
       const tools = await this.tools(thread.options, timeout.signal);
-      const model = this.model();
+      const model = createModel(this.options, {
+        beforeRequest: this.options.beforeRequest,
+      });
       const system = [
         SAFETY_INSTRUCTIONS,
         thread.options.instructions,
@@ -266,21 +285,37 @@ export class ProviderRuntime {
       ]
         .filter(Boolean)
         .join("\n\n");
+      const reasoning =
+        this.options.profile?.features?.reasoning === "supported" ||
+        this.options.profile?.thinking === "enabled";
+      const outputBudget = effectiveOutputTokens(
+        this.options,
+        this.options.maxOutputTokens ??
+          (thread.options.metadata ? 4096 : reasoning ? 16_384 : 8192),
+      );
+      const messages = fitConversation(
+        thread.messages,
+        { role: "user", content: options.prompt },
+        system,
+        tools,
+        this.options.profile?.contextWindow,
+        outputBudget,
+      );
       const result = streamText({
         model,
         system,
-        messages: [
-          ...thread.messages,
-          { role: "user", content: options.prompt },
-        ],
+        messages,
         tools,
         stopWhen: isStepCount(this.options.maxSteps ?? 12),
         // MCP writes are task-scoped; serial execution prevents concurrent
         // claim/consensus updates from observing an inconsistent state.
         toolCallConcurrency: 1,
-        maxOutputTokens: this.options.maxOutputTokens ?? 12_000,
+        maxOutputTokens: outputBudget,
+        maxRetries: this.options.maxRetries ?? 1,
         abortSignal: timeout.signal,
-      } as unknown as Parameters<typeof streamText>[0]);
+        // The fullStream handler persists sanitized failures; avoid duplicate SDK stderr dumps.
+        onError: () => undefined,
+      });
 
       for await (const part of result.fullStream) {
         const chunk = record(part);
@@ -364,9 +399,44 @@ export class ProviderRuntime {
           case "error":
             throw chunk.error instanceof Error
               ? chunk.error
-              : new Error(textContent(chunk.error));
+              : Object.assign(
+                  new Error(textContent(chunk.error), { cause: chunk.error }),
+                  record(chunk.error),
+                );
         }
       }
+
+      const finishReason = await result.finishReason;
+      if (finishReason === "length")
+        throw Object.assign(
+          new Error("模型输出达到 token 上限，请提高输出预算后继续"),
+          {
+            code: "MODEL_OUTPUT_TRUNCATED",
+          },
+        );
+      if (finishReason === "content-filter")
+        throw Object.assign(
+          new Error("模型服务未返回本轮内容，请调整研究问题后重试"),
+          {
+            code: "MODEL_CONTENT_FILTERED",
+          },
+        );
+      if (
+        finishReason === "error" ||
+        finishReason === "other" ||
+        finishReason === "interrupted"
+      )
+        throw Object.assign(
+          new Error("模型响应未正常结束，请检查服务状态后重试"),
+          {
+            code: "MODEL_INCOMPLETE_RESPONSE",
+          },
+        );
+      const responseMessages = await result.responseMessages;
+      if (!responseMessages.length)
+        throw Object.assign(new Error("模型服务没有返回可用内容"), {
+          code: "MODEL_EMPTY_RESPONSE",
+        });
 
       const messageItemId = `${turnId}:message`;
       await this.emit(
@@ -389,10 +459,7 @@ export class ProviderRuntime {
           turn: { id: turnId, status: "completed" },
         }),
       );
-      thread.messages.push(
-        { role: "user", content: options.prompt },
-        { role: "assistant", content: finalText },
-      );
+      thread.messages = [...messages, ...responseMessages];
       return {
         threadId: options.threadId,
         turnId,
@@ -435,31 +502,6 @@ export class ProviderRuntime {
     const thread = await this.startThread({ review: true });
     const turn = await this.runTurn({ ...options, threadId: thread.threadId });
     return { ...turn, model: this.options.model };
-  }
-
-  private model() {
-    if (this.options.protocol === "anthropic_messages") {
-      const provider = createAnthropic({
-        apiKey: this.options.apiKey,
-        baseURL: normalizeBaseUrl(
-          this.options.baseUrl,
-          this.options.protocol,
-          this.options.fullUrl,
-        ),
-      });
-      return provider.messages(this.options.model);
-    }
-    const provider = createOpenAICompatible({
-      name: this.options.providerId,
-      apiKey: this.options.apiKey,
-      baseURL: normalizeBaseUrl(
-        this.options.baseUrl,
-        this.options.protocol,
-        this.options.fullUrl,
-      ),
-      includeUsage: true,
-    });
-    return provider.chatModel(this.options.model);
   }
 
   private async tools(options: ThreadOptions, signal: AbortSignal) {

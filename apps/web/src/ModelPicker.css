@@ -98,7 +98,8 @@
 .model-picker-option[data-highlighted] {
   background: #edf4ef;
 }
-.model-picker-option[data-disabled] {
+.model-picker-option[data-disabled],
+.model-picker-auto[data-disabled] {
   cursor: not-allowed;
   color: var(--muted);
 }

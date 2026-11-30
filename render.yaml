@@ -39,3 +39,11 @@ services:
         value: gpt-4.1-mini
       - key: MAX_CONCURRENT_RESEARCH
         value: "1"
+      - key: TRIAL_OPENROUTER_API_KEY
+        sync: false
+      - key: TRIAL_MODEL
+        value: nvidia/nemotron-3-ultra-550b-a55b:free
+      - key: TRIAL_DAILY_REQUESTS
+        value: "45"
+      - key: TRIAL_DAILY_TASKS_PER_ACCOUNT
+        value: "1"

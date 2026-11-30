@@ -1,16 +1,18 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { eq } from "drizzle-orm";
 import { createApp } from "./app.js";
 import { builtinModels, config, projectRoot } from "./config.js";
 import { Repository } from "./db/repository.js";
+import { users } from "./db/schema.js";
 import { ResearchEngine } from "./engine.js";
 import { exportReportPdf } from "./export.js";
+import { ModelAccess } from "./model-access.js";
 import { ModelRegistry } from "./model-registry.js";
-import { eq } from "drizzle-orm";
-import { users } from "./db/schema.js";
 import { StrategyService } from "./strategies.js";
 import { aiTitleGenerator, TitleService } from "./titles.js";
 import { createMcpHandler } from "./tools.js";
+import { TrialProvider } from "./trial-provider.js";
 
 const temporaryDirectory = join(config.DATA_DIR, "runtime", "tmp");
 await mkdir(temporaryDirectory, { recursive: true });
@@ -43,11 +45,27 @@ const [legacyAccount] = await repo.db
   .from(users)
   .where(eq(users.legacy, true));
 if (legacyAccount) await modelRegistry.migrateLegacyProviders(legacyAccount.id);
-const engine = new ResearchEngine(repo, { ...options, modelRegistry });
+const trial = new TrialProvider(repo, modelRegistry, {
+  apiKey: config.TRIAL_OPENROUTER_API_KEY,
+  model: config.TRIAL_MODEL,
+  dailyRequests: config.TRIAL_DAILY_REQUESTS,
+  dailyTasks: config.TRIAL_DAILY_TASKS_PER_ACCOUNT,
+});
+const modelAccess = new ModelAccess(
+  repo,
+  modelRegistry,
+  trial,
+  options.defaultProvider,
+);
+const engine = new ResearchEngine(repo, {
+  ...options,
+  modelRegistry,
+  modelAccess,
+});
 const titles = new TitleService(
   repo,
   config.DATABASE_URL,
-  aiTitleGenerator(options, modelRegistry),
+  aiTitleGenerator({ ...options, modelAccess }, modelRegistry),
 );
 const strategies = new StrategyService(repo, engine, options);
 engine.onTaskFinished = (taskId) => strategies.finished(taskId);
@@ -60,7 +78,8 @@ const app = await createApp({
   runtimeStatus: (ownerId) => engine.runtimeStatus(ownerId),
   loginRuntime: () => engine.loginRuntime(),
   modelRegistry,
-  builtinModels: () => engine.models(),
+  modelAccess,
+  builtinModels: (ownerId) => engine.models(ownerId),
   enqueue: (id, message) => engine.enqueue(id, message),
   enqueueTitle: (id) => titles.enqueue(id),
   receive: (id) => engine.receive(id),
@@ -78,6 +97,8 @@ const app = await createApp({
     exportReportPdf(await repo.getBundle(id), config.DATA_DIR),
 });
 await app.listen({ host: config.HOST, port: config.PORT });
+// Health and account configuration remain available while the trial provider is verified.
+void trial.refresh().catch((error: unknown) => app.log.error(error));
 await engine.start();
 await titles.start();
 await strategies.recoverPreparedTasks();

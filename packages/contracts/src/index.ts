@@ -45,6 +45,17 @@ export const ResearchTask = z.object({
   updatedAt: z.string(),
   model: z.string().nullable(),
   modelSelection: ModelSelection.optional(),
+  modelBinding: z
+    .object({
+      providerId: z.string(),
+      modelId: z.string(),
+      displayName: z.string(),
+      source: z.enum(["custom", "trial", "server"]),
+      selectedBy: ModelSelection,
+      boundAt: z.string().datetime(),
+    })
+    .optional(),
+  providerRetryAt: z.string().datetime().nullable().optional(),
   modelProvider: z.string().nullable().optional(),
   threadId: z.string().nullable(),
   turnId: z.string().nullable(),
@@ -204,6 +215,8 @@ export interface ResearchBundle {
   criteria: TaskCriteria[];
 }
 export interface RuntimeStatus {
+  connected?: boolean;
+  modelReady?: boolean;
   ready: boolean;
   authenticated: boolean;
   model: string | null;

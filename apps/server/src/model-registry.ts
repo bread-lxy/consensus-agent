@@ -6,14 +6,26 @@ import {
   randomUUID,
 } from "node:crypto";
 import type {
+  ModelAdapter,
   ModelCapabilities,
+  ModelDiscoveryInput,
   ModelOption,
+  ModelProfile,
   ModelProviderInput,
   ModelProviderProtocol,
   ModelProviderPublic,
   ModelSelection,
+  ModelVerification,
 } from "@consensus/contracts";
+import { isStepCount, streamText, tool } from "ai";
+import { z } from "zod";
 import type { ModelProviderRecord, Repository } from "./db/repository.js";
+import {
+  catalogModelProfile,
+  discoverModels,
+  mergeModelProfile,
+} from "./model-catalog.js";
+import { createModel, effectiveOutputTokens } from "./runtime/model-factory.js";
 
 const SETTING_KEY = "model-registry:v1";
 const DEFAULT_CAPABILITIES: ModelCapabilities = {
@@ -35,12 +47,16 @@ export interface BuiltinModel {
   baseUrl?: string;
   hasApiKey?: boolean;
   capabilities?: Partial<ModelCapabilities>;
+  adapter?: ModelAdapter;
+  profile?: ModelProfile;
 }
 
 export interface ModelTestResult {
   ok: boolean;
   capabilities: ModelCapabilities;
   error: string | null;
+  profile: ModelProfile;
+  verification: ModelVerification;
 }
 
 function keyFromSecret(secret: string) {
@@ -77,20 +93,6 @@ function decrypt(value: string, secret: string) {
   ]).toString("utf8");
 }
 
-function endpoint(
-  baseUrl: string,
-  protocol: ModelProviderProtocol,
-  fullUrl = false,
-) {
-  if (fullUrl) return baseUrl;
-  const normalized = baseUrl.replace(/\/+$/, "");
-  if (protocol === "anthropic_messages" && normalized.endsWith("/v1"))
-    return normalized + "/messages";
-  const suffix =
-    protocol === "anthropic_messages" ? "/v1/messages" : "/chat/completions";
-  return normalized.endsWith(suffix) ? normalized : normalized + suffix;
-}
-
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -99,25 +101,18 @@ function safeError(error: unknown, secret: string) {
   return errorMessage(error).replaceAll(secret, "[REDACTED]").slice(0, 1000);
 }
 
-async function readStream(
-  response: Response,
-  onChunk: (chunk: string) => void,
-) {
-  if (!response.body) return;
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      if (line.startsWith("data:")) onChunk(line.slice(5).trim());
-    }
-  }
-  if (buffer.startsWith("data:")) onChunk(buffer.slice(5).trim());
+function hasValidVerification(provider: ModelProviderRecord) {
+  return (
+    (provider.configuration?.verification
+      ? provider.configuration.verification.status === "passed"
+      : Boolean(
+          provider.verifiedAt &&
+            !provider.lastError &&
+            provider.status !== "verification_failed",
+        )) &&
+    provider.capabilities.streaming &&
+    provider.capabilities.toolCalling
+  );
 }
 
 /**
@@ -161,6 +156,11 @@ export class ModelRegistry {
         capabilities: provider.capabilities,
         verifiedAt: provider.verifiedAt ? new Date(provider.verifiedAt) : null,
         lastError: provider.lastError,
+        configuration: {
+          adapter: provider.adapter,
+          profile: provider.profile,
+          verification: provider.verification,
+        },
       });
     }
   }
@@ -170,6 +170,9 @@ export class ModelRegistry {
       id: provider.id,
       name: provider.name,
       protocol: provider.protocol as ModelProviderProtocol,
+      adapter: provider.configuration?.adapter,
+      profile: provider.configuration?.profile,
+      verification: provider.configuration?.verification,
       baseUrl: provider.baseUrl,
       fullUrl: provider.fullUrl,
       modelId: provider.modelId,
@@ -211,7 +214,7 @@ export class ModelRegistry {
       enabled,
       status: !enabled
         ? "disabled"
-        : provider.verifiedAt
+        : hasValidVerification(provider)
           ? "available"
           : "verification_failed",
     });
@@ -231,6 +234,8 @@ export class ModelRegistry {
         | "displayName"
         | "enabled"
         | "fullUrl"
+        | "adapter"
+        | "profile"
       >
     > & { apiKey?: string },
   ) {
@@ -242,19 +247,28 @@ export class ModelRegistry {
       input.protocol ||
         input.baseUrl ||
         input.modelId ||
-        input.displayName ||
         input.apiKey ||
-        input.fullUrl !== undefined,
+        input.fullUrl !== undefined ||
+        input.adapter !== undefined ||
+        input.profile !== undefined,
     );
     let capabilities = provider.capabilities;
     let verifiedAt = provider.verifiedAt;
     let status = provider.status;
     let lastError = provider.lastError;
     let encryptedApiKey = provider.encryptedApiKey;
+    let configuration = provider.configuration;
+    const connectionChanged = Boolean(
+      input.protocol || input.baseUrl || input.modelId || input.adapter,
+    );
     if (changed) {
       const result = await this.validate({
         protocol: (input.protocol ??
           provider.protocol) as ModelProviderProtocol,
+        adapter: input.adapter ?? provider.configuration?.adapter,
+        profile:
+          input.profile ??
+          (connectionChanged ? undefined : provider.configuration?.profile),
         name: input.name ?? provider.name,
         baseUrl: input.baseUrl ?? provider.baseUrl,
         modelId: input.modelId ?? provider.modelId,
@@ -270,14 +284,25 @@ export class ModelRegistry {
         });
       capabilities = result.capabilities;
       verifiedAt = new Date();
-      status = input.enabled === false ? "disabled" : "available";
+      status = (input.enabled ?? provider.enabled) ? "available" : "disabled";
       lastError = null;
       encryptedApiKey = encrypt(key, this.secret);
+      configuration = {
+        adapter: input.adapter ?? provider.configuration?.adapter,
+        profile: result.profile,
+        verification: result.verification,
+      };
     }
     const enabled = input.enabled ?? provider.enabled;
     if (input.enabled !== undefined)
       status = input.enabled
-        ? verifiedAt
+        ? hasValidVerification({
+            ...provider,
+            configuration,
+            capabilities,
+            verifiedAt,
+            lastError,
+          })
           ? "available"
           : "verification_failed"
         : "disabled";
@@ -294,6 +319,7 @@ export class ModelRegistry {
       lastError,
       encryptedApiKey,
       enabled,
+      configuration,
     });
     return this.toPublic(updated);
   }
@@ -305,6 +331,8 @@ export class ModelRegistry {
     const apiKey = decrypt(provider.encryptedApiKey, this.secret);
     const test = await this.validate({
       protocol: provider.protocol as ModelProviderProtocol,
+      adapter: provider.configuration?.adapter,
+      profile: provider.configuration?.profile,
       name: provider.name,
       baseUrl: provider.baseUrl,
       fullUrl: provider.fullUrl ?? false,
@@ -315,7 +343,7 @@ export class ModelRegistry {
     });
     provider.capabilities = test.capabilities;
     provider.lastError = test.error;
-    if (test.ok) provider.verifiedAt = new Date();
+    provider.verifiedAt = test.ok ? new Date() : null;
     provider.status = provider.enabled
       ? test.ok
         ? "available"
@@ -326,6 +354,11 @@ export class ModelRegistry {
       lastError: provider.lastError,
       verifiedAt: provider.verifiedAt,
       status: provider.status,
+      configuration: {
+        adapter: provider.configuration?.adapter,
+        profile: test.profile,
+        verification: test.verification,
+      },
     });
     return { provider: this.toPublic(updated), test };
   }
@@ -334,180 +367,137 @@ export class ModelRegistry {
     await this.repo.deleteModelProvider(ownerId, id);
   }
 
-  async validate(input: ModelProviderInput): Promise<ModelTestResult> {
+  async discover(input: ModelDiscoveryInput) {
+    return discoverModels(input);
+  }
+
+  async validate(
+    input: ModelProviderInput,
+    options: { beforeRequest?: () => Promise<void>; freeOnly?: boolean } = {},
+  ): Promise<ModelTestResult> {
     const capabilities = { ...DEFAULT_CAPABILITIES };
+    let profile = input.profile ?? {};
+    let streaming = false;
+    let toolRoundTrip = false;
+    let error: string | null = null;
     try {
-      const url = endpoint(input.baseUrl, input.protocol, input.fullUrl);
-      const headers: Record<string, string> = {
-        authorization: `Bearer ${input.apiKey}`,
-        accept: "text/event-stream, application/json",
-        "content-type": "application/json",
+      const discovered = await discoverModels(input);
+      const metadata = discovered.models.find(
+        (item) => item.id === input.modelId,
+      )?.profile;
+      profile = mergeModelProfile(
+        metadata ?? catalogModelProfile(input, input.modelId),
+        input.profile,
+      );
+      capabilities.longContext = (profile.contextWindow ?? 0) >= 32_768;
+      capabilities.vision = profile.features?.vision === "supported";
+      capabilities.reasoning = profile.features?.reasoning === "supported";
+      const connection = {
+        protocol: input.protocol,
+        adapter: input.adapter,
+        baseUrl: input.baseUrl,
+        fullUrl: input.fullUrl,
+        apiKey: input.apiKey,
+        model: input.modelId,
+        profile,
+        freeOnly: options.freeOnly,
       };
-      if (input.protocol === "anthropic_messages") {
-        headers["x-api-key"] = input.apiKey;
-        headers["anthropic-version"] = "2023-06-01";
-        delete headers.authorization;
-      }
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 20_000);
-      try {
-        const body =
-          input.protocol === "anthropic_messages"
-            ? {
-                model: input.modelId,
-                max_tokens: 16,
-                stream: true,
-                messages: [{ role: "user", content: "Reply with OK." }],
-              }
-            : {
-                model: input.modelId,
-                max_tokens: 16,
-                stream: true,
-                messages: [{ role: "user", content: "Reply with OK." }],
-              };
-        const response = await fetch(url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        });
-        if (!response.ok) {
-          const text = (await response.text()).slice(0, 500);
-          throw new Error(`模型接口返回 HTTP ${response.status}: ${text}`);
-        }
-        let streamed = false;
-        await readStream(response, (chunk) => {
-          if (chunk && chunk !== "[DONE]") streamed = true;
-        });
-        capabilities.streaming =
-          streamed ||
-          response.headers.get("content-type")?.includes("event-stream") ===
-            true;
-      } finally {
-        clearTimeout(timer);
-      }
-      const toolProbe =
-        input.protocol === "anthropic_messages"
-          ? {
-              model: input.modelId,
-              max_tokens: 16,
-              stream: true,
-              tools: [
-                {
-                  name: "probe_tool",
-                  description:
-                    "Capability probe. Do not perform external actions.",
-                  input_schema: {
-                    type: "object",
-                    properties: {},
-                    additionalProperties: false,
-                  },
-                },
-              ],
-              tool_choice: { type: "tool", name: "probe_tool" },
-              messages: [
-                {
-                  role: "user",
-                  content: "Call probe_tool with an empty object.",
-                },
-              ],
-            }
-          : {
-              model: input.modelId,
-              max_tokens: 16,
-              stream: true,
-              tools: [
-                {
-                  type: "function",
-                  function: {
-                    name: "probe_tool",
-                    description:
-                      "Capability probe. Do not perform external actions.",
-                    parameters: {
-                      type: "object",
-                      properties: {},
-                      additionalProperties: false,
-                    },
-                  },
-                },
-              ],
-              tool_choice: {
-                type: "function",
-                function: { name: "probe_tool" },
-              },
-              messages: [
-                {
-                  role: "user",
-                  content: "Call probe_tool with an empty object.",
-                },
-              ],
-            };
-      const toolController = new AbortController();
-      const toolTimer = setTimeout(() => toolController.abort(), 20_000);
-      try {
-        const toolResponse = await fetch(url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(toolProbe),
-          signal: toolController.signal,
-        });
-        if (toolResponse.ok) {
-          await readStream(toolResponse, (chunk) => {
-            if (!chunk || chunk === "[DONE]") return;
-            try {
-              const parsed = JSON.parse(chunk) as Record<string, unknown>;
-              const encoded = JSON.stringify(parsed);
-              if (
-                encoded.includes("tool_calls") ||
-                encoded.includes("tool_use")
-              )
-                capabilities.toolCalling = true;
-            } catch {
-              // Ignore non-JSON SSE comments.
-            }
-          });
-        }
-      } finally {
-        clearTimeout(toolTimer);
-      }
-      const contextController = new AbortController();
-      const contextTimer = setTimeout(() => contextController.abort(), 20_000);
-      try {
-        const contextResponse = await fetch(url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            model: input.modelId,
-            max_tokens: 16,
-            messages: [
-              { role: "user", content: `Context probe: ${"x".repeat(8192)}` },
-            ],
+      const model = createModel(connection, {
+        beforeRequest: options.beforeRequest,
+      });
+      const requestChallenge = randomBytes(8).toString("hex");
+      const responseChallenge = randomBytes(8).toString("hex");
+      let executed = false;
+      let finalText = "";
+      const requestedTokens =
+        capabilities.reasoning || profile.thinking === "enabled" ? 8192 : 4096;
+      const maxOutputTokens = effectiveOutputTokens(
+        connection,
+        requestedTokens,
+      );
+      // The second request includes the SDK's complete assistant/tool messages,
+      // including reasoning metadata required by thinking models.
+      const result = streamText({
+        model,
+        prompt: `Connection test. Call probe_tool once with value "${requestChallenge}". Then reply with the exact receipt returned by the tool. Do not invent a receipt.`,
+        tools: {
+          probe_tool: tool({
+            description:
+              "Returns a test receipt. No external actions are performed.",
+            inputSchema: z.object({ value: z.string() }),
+            execute: async ({ value }) => {
+              if (value !== requestChallenge)
+                throw new Error("工具调用参数没有通过验证");
+              if (executed)
+                throw new Error(
+                  "连接测试重复调用工具，请更换模型或调整推理设置",
+                );
+              executed = true;
+              return { receipt: responseChallenge };
+            },
           }),
-          signal: contextController.signal,
-        });
-        capabilities.longContext = contextResponse.ok;
-        if (contextResponse.body)
-          await contextResponse.body.cancel().catch(() => undefined);
-      } finally {
-        clearTimeout(contextTimer);
+        },
+        toolChoice: "auto",
+        stopWhen: isStepCount(2),
+        maxOutputTokens,
+        maxRetries: 0,
+        abortSignal: AbortSignal.timeout(90_000),
+      });
+      for await (const part of result.fullStream) {
+        if (part.type === "error") throw part.error;
+        if (part.type === "text-delta") {
+          if (part.text.trim()) streaming = true;
+          finalText += part.text;
+        }
+        if (part.type === "tool-input-delta" && part.delta.trim())
+          streaming = true;
+        if (part.type === "tool-error") throw part.error;
       }
-      return {
-        ok:
-          capabilities.streaming &&
-          capabilities.toolCalling &&
-          capabilities.longContext,
-        capabilities,
-        error: !capabilities.streaming
-          ? "模型接口没有返回可读取的流式响应"
-          : !capabilities.toolCalling
-            ? "模型接口没有通过工具调用能力测试"
-            : !capabilities.longContext
-              ? "模型接口没有通过上下文能力测试"
-              : null,
-      };
-    } catch (error) {
-      return { ok: false, capabilities, error: safeError(error, input.apiKey) };
+      const reason = await result.finishReason;
+      if (reason === "length")
+        throw new Error(
+          `连接测试达到 ${maxOutputTokens} 个输出 Token 上限，未完成工具往返。请提高输出上限或调整思考设置；这不表示模型不支持工具。`,
+        );
+      if (!streaming)
+        throw new Error("模型接口没有返回有效的流式文本或工具参数");
+      if (!executed)
+        throw new Error("模型没有执行测试工具，请确认模型支持工具调用");
+      if (!finalText.includes(responseChallenge))
+        throw new Error("模型未能读取工具返回结果并继续回答，工具往返验证失败");
+      toolRoundTrip = true;
+    } catch (cause) {
+      error = safeError(cause, input.apiKey);
     }
+    capabilities.streaming = streaming;
+    capabilities.toolCalling = toolRoundTrip;
+    const checkedAt = new Date().toISOString();
+    profile = {
+      ...profile,
+      notes: [
+        ...new Set([
+          ...(profile.notes ?? []),
+          "连接测试仅验证流式输出和工具往返；上下文与输出限额未做边界压力测试。",
+        ]),
+      ].slice(0, 12),
+      features: {
+        ...profile.features,
+        streaming: streaming ? "supported" : "unknown",
+        toolCalling: toolRoundTrip ? "supported" : "unknown",
+      },
+    };
+    const verification: ModelVerification = {
+      status: error ? "failed" : "passed",
+      checkedAt,
+      error,
+      checks: { streaming, toolRoundTrip },
+    };
+    return {
+      ok: !error && toolRoundTrip,
+      capabilities,
+      error,
+      profile,
+      verification,
+    };
   }
 
   async validateAndSave(ownerId: string, input: ModelProviderInput) {
@@ -515,8 +505,7 @@ export class ModelRegistry {
     if (
       !result.ok ||
       !result.capabilities.streaming ||
-      !result.capabilities.toolCalling ||
-      !result.capabilities.longContext
+      !result.capabilities.toolCalling
     )
       throw Object.assign(new Error(result.error ?? "模型连接测试失败"), {
         statusCode: 422,
@@ -534,11 +523,16 @@ export class ModelRegistry {
       modelId: input.modelId,
       displayName: input.displayName?.trim() || input.modelId,
       enabled: input.enabled,
-      status: "available",
+      status: input.enabled ? "available" : "disabled",
       capabilities: result.capabilities,
       verifiedAt: now,
       lastError: null,
       encryptedApiKey: encrypt(input.apiKey, this.secret),
+      configuration: {
+        adapter: input.adapter,
+        profile: result.profile,
+        verification: result.verification,
+      },
     };
     const saved = await this.repo.insertModelProvider(provider);
     return { provider: this.toPublic(saved), test: result };
@@ -549,21 +543,24 @@ export class ModelRegistry {
     builtin: BuiltinModel[] = [],
   ): Promise<ModelOption[]> {
     const options: ModelOption[] = builtin.map((model) => ({
-      providerId: model.providerId ?? "codex",
+      providerId: model.providerId ?? "server",
       providerName: model.providerName ?? "服务端默认模型",
       modelId: model.id,
       displayName: model.displayName || model.id,
+      adapter: model.adapter,
+      profile: model.profile,
       source: "builtin" as const,
       status:
         model.hasApiKey === false
           ? ("auth_required" as const)
           : ("available" as const),
       capabilities: {
-        streaming: true,
-        toolCalling: true,
-        longContext: true,
-        vision: model.capabilities?.vision ?? false,
-        reasoning: model.capabilities?.reasoning ?? true,
+        ...DEFAULT_CAPABILITIES,
+        streaming: model.profile?.features?.streaming === "supported",
+        toolCalling: model.profile?.features?.toolCalling === "supported",
+        longContext: (model.profile?.contextWindow ?? 0) >= 32_768,
+        vision: model.profile?.features?.vision === "supported",
+        reasoning: model.profile?.features?.reasoning === "supported",
         ...model.capabilities,
       },
       verifiedAt: null,
@@ -575,6 +572,8 @@ export class ModelRegistry {
         providerName: provider.name,
         modelId: provider.modelId,
         displayName: provider.displayName,
+        adapter: provider.adapter,
+        profile: provider.profile,
         source: "custom",
         status: provider.enabled ? provider.status : "disabled",
         capabilities: provider.capabilities,

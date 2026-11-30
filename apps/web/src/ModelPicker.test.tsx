@@ -4,7 +4,12 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { ModelPicker } from "./ModelPicker";
-import { autoModel, type ModelOption } from "./modelTypes";
+import {
+  type AutoModelStatus,
+  autoModel,
+  type ModelOption,
+  type TaskModelBinding,
+} from "./modelTypes";
 
 const available: ModelOption = {
   providerId: "verified-provider",
@@ -24,7 +29,11 @@ const available: ModelOption = {
   selectable: true,
 };
 
-function mount(disabled = false) {
+function mount(
+  disabled = false,
+  auto?: AutoModelStatus,
+  binding?: TaskModelBinding,
+) {
   const fetchModels = vi.spyOn(api, "models").mockResolvedValue({
     models: [
       available,
@@ -37,6 +46,7 @@ function mount(disabled = false) {
       },
     ],
     providers: [],
+    auto,
   });
   const onChange = vi.fn();
   const client = new QueryClient({
@@ -50,6 +60,7 @@ function mount(disabled = false) {
       >
         <ModelPicker
           value={autoModel}
+          binding={binding}
           onChange={onChange}
           disabled={disabled}
           compact
@@ -124,5 +135,67 @@ describe("ModelPicker", () => {
     await userEvent.click(trigger);
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(fetchModels).not.toHaveBeenCalled();
+  });
+
+  it("shows the resolved Auto model and opens settings from the picker", async () => {
+    vi.spyOn(api, "modelProviders").mockResolvedValue({ providers: [] });
+    mount(false, {
+      available: true,
+      source: "custom",
+      modelId: "research-model",
+      displayName: "账户默认模型",
+      message: "使用账户 API。",
+    });
+    await openMenu();
+    await screen.findByText("账户默认模型 · 账户 API");
+    expect(screen.getByTitle("Auto · 账户默认模型")).toHaveTextContent(
+      "Auto · 账户默认模型",
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "模型设置" }));
+    expect(
+      await screen.findByRole("dialog", { name: "模型设置" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("explains unavailable Auto without allowing it to be selected", async () => {
+    mount(false, {
+      available: false,
+      source: "trial",
+      message: "免费额度已用完，稍后可以继续。",
+    });
+    await openMenu();
+    await screen.findByText("免费额度已用完，稍后可以继续。");
+    expect(screen.getByRole("menuitemradio", { name: /Auto/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("keeps a research task's bound model visible after the account default changes", async () => {
+    mount(
+      false,
+      {
+        available: true,
+        source: "custom",
+        modelId: "new-default",
+        displayName: "新默认模型",
+        message: "新研究使用此模型。",
+      },
+      {
+        providerId: "previous-provider",
+        modelId: "previous-model",
+        displayName: "本任务原模型",
+        source: "custom",
+        selectedBy: autoModel,
+        boundAt: "2026-11-30T00:00:00.000Z",
+      },
+    );
+    expect(screen.getByRole("button", { name: "选择模型" })).toHaveTextContent(
+      "Auto · 本任务原模型",
+    );
+    await openMenu();
+    await screen.findByText("本任务使用：本任务原模型 · 账户 API");
+    expect(screen.queryByText("新默认模型 · 账户 API")).not.toBeInTheDocument();
   });
 });

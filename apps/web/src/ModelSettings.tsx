@@ -1,30 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
-  Eye,
-  EyeOff,
   LoaderCircle,
   Pencil,
   Plus,
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { api } from "./api";
 import { ErrorNotice, Loading, Modal } from "./components";
+import { ModelConnectionForm, ProfileSummary } from "./ModelConnectionForm";
 import { formatDate, messageOf } from "./model";
+import { capabilityLabels } from "./modelConfig";
 import type { ModelProviderSummary } from "./modelTypes";
-
-const emptyForm = {
-  name: "",
-  protocol: "openai_compatible" as "openai_compatible" | "anthropic_messages",
-  baseUrl: "https://api.openai.com/v1",
-  fullUrl: false,
-  modelId: "",
-  displayName: "",
-  apiKey: "",
-};
+import "./ModelSettings.css";
 
 export function ModelSettings({
   open,
@@ -35,44 +26,26 @@ export function ModelSettings({
 }) {
   const client = useQueryClient();
   const [adding, setAdding] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState(emptyForm);
-  const [showKey, setShowKey] = useState(false);
-  const [error, setError] = useState("");
+  const [editingProvider, setEditingProvider] =
+    useState<ModelProviderSummary>();
   const providers = useQuery({
     queryKey: ["model-providers"],
     queryFn: api.modelProviders,
     enabled: open,
   });
+  const catalog = useQuery({
+    queryKey: ["models"],
+    queryFn: api.models,
+    enabled: open,
+  });
   const invalidate = () => {
-    void client.invalidateQueries({ queryKey: ["model-providers"] });
-    void client.invalidateQueries({ queryKey: ["models"] });
+    for (const key of ["model-providers", "models", "runtime"])
+      void client.invalidateQueries({ queryKey: [key] });
   };
-  const save = useMutation({
-    mutationFn: () =>
-      editingId
-        ? api.updateModelProvider(editingId, {
-            name: form.name,
-            protocol: form.protocol,
-            baseUrl: form.baseUrl,
-            fullUrl: form.fullUrl,
-            modelId: form.modelId,
-            displayName: form.displayName || undefined,
-            ...(form.apiKey ? { apiKey: form.apiKey } : {}),
-          })
-        : api.validateAndSaveModelProvider({
-            ...form,
-            displayName: form.displayName || undefined,
-          }),
-    onSuccess: () => {
-      invalidate();
-      setForm(emptyForm);
-      setEditingId(null);
-      setAdding(false);
-      setError("");
-      toast.success(editingId ? "模型配置已更新" : "模型已验证并保存");
-    },
-    onError: (reason) => setError(messageOf(reason)),
+  const defaultModel = useMutation({
+    mutationFn: api.setDefaultModel,
+    onSuccess: invalidate,
+    onError: (reason) => toast.error(messageOf(reason)),
   });
   const update = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
@@ -81,278 +54,231 @@ export function ModelSettings({
     onError: (reason) => toast.error(messageOf(reason)),
   });
   const test = useMutation({
-    mutationFn: (id: string) => api.testModelProvider(id),
+    mutationFn: api.testModelProvider,
     onSuccess: ({ test: result }) => {
       invalidate();
-      toast.success(result.ok ? "模型连接测试通过" : "模型连接测试未通过");
+      if (result.ok) toast.success("模型连接测试通过");
+      else toast.error("模型连接测试未通过，请查看具体原因。");
     },
     onError: (reason) => toast.error(messageOf(reason)),
   });
   const remove = useMutation({
-    mutationFn: (id: string) => api.deleteModelProvider(id),
+    mutationFn: api.deleteModelProvider,
     onSuccess: () => {
       invalidate();
       toast.success("模型已删除");
     },
     onError: (reason) => toast.error(messageOf(reason)),
   });
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    setError("");
-    save.mutate();
+
+  const startAdding = () => {
+    setEditingProvider(undefined);
+    setAdding(true);
   };
   const list = providers.data?.providers ?? [];
+  const auto = catalog.data?.auto;
+  if (adding && open)
+    return (
+      <ModelConnectionForm
+        provider={editingProvider}
+        defaultProviderId={catalog.data?.defaultProviderId}
+        onSaved={() => {
+          invalidate();
+          setAdding(false);
+        }}
+        onCancel={() => setAdding(false)}
+        onClose={() => {
+          setAdding(false);
+          onOpenChange(false);
+        }}
+      />
+    );
   return (
     <Modal
       open={open}
-      onOpenChange={(next) => {
-        if (!next && !save.isPending) {
-          setAdding(false);
-          onOpenChange(false);
-        }
-      }}
-      title={
-        adding ? (editingId ? "编辑自定义模型" : "添加自定义模型") : "模型设置"
-      }
-      description={
-        adding
-          ? editingId
-            ? "修改地址或模型 ID 后会重新验证连接；API Key 留空则保留当前密钥。"
-            : "连接测试会验证流式输出、工具调用和研究 Agent 所需能力。"
-          : "管理内置模型和自定义 provider。API Key 会由常驻研究服务加密保存，网页不会读取密钥。"
-      }
       wide
+      onOpenChange={onOpenChange}
+      title="模型设置"
+      description="API Key 由研究服务加密保存。Auto 优先使用账户默认模型，否则使用平台免费体验。"
     >
-      {adding ? (
-        <form className="form-stack" onSubmit={submit}>
+      <div className="model-settings">
+        <section className="model-auto-summary" aria-label="Auto 模型设置">
+          <div className="model-settings-row-title">
+            <strong>Auto</strong>
+            <span className="model-source-tag">自动选择</span>
+          </div>
+          <p>优先使用账户默认模型，否则使用平台免费体验。</p>
           <label className="field">
-            API 格式
+            账户默认模型
             <select
-              value={form.protocol}
+              value={catalog.data?.defaultProviderId ?? ""}
+              disabled={
+                defaultModel.isPending ||
+                providers.isPending ||
+                catalog.isPending
+              }
               onChange={(event) =>
-                setForm((current) => ({
-                  ...current,
-                  protocol: event.target.value as typeof current.protocol,
-                  baseUrl:
-                    event.target.value === "anthropic_messages"
-                      ? "https://api.anthropic.com"
-                      : "https://api.openai.com/v1",
-                }))
+                defaultModel.mutate(event.target.value || null)
               }
             >
-              <option value="openai_compatible">
-                OpenAI Chat Completions 兼容
-              </option>
-              <option value="anthropic_messages">Anthropic Messages</option>
+              <option value="">未指定 · 使用平台免费体验</option>
+              {list.map((provider) => (
+                <option
+                  key={provider.id}
+                  value={provider.id}
+                  disabled={
+                    !provider.enabled || provider.status !== "available"
+                  }
+                >
+                  {provider.displayName} · {provider.name}
+                  {!provider.enabled
+                    ? "（已禁用）"
+                    : provider.status !== "available"
+                      ? "（待验证）"
+                      : ""}
+                </option>
+              ))}
             </select>
           </label>
-          <label className="field">
-            Provider 名称
-            <input
-              value={form.name}
-              onChange={(event) =>
-                setForm({ ...form, name: event.target.value })
-              }
-              placeholder="例如：DeepSeek"
-              required
-            />
-          </label>
-          <label className="field">
-            请求地址
-            <input
-              type="url"
-              value={form.baseUrl}
-              onChange={(event) =>
-                setForm({ ...form, baseUrl: event.target.value })
-              }
-              placeholder="https://api.openai.com/v1"
-              required
-            />
-            <span className="field-hint">
-              OpenAI-compatible 地址填写 API 根路径；Anthropic 填写服务地址。
-            </span>
-            <span className="checkbox-field">
-              <input
-                type="checkbox"
-                checked={form.fullUrl}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    fullUrl: event.target.checked,
-                  }))
-                }
-              />
-              地址已经包含完整请求路径
-            </span>
-          </label>
-          <div className="form-columns">
-            <label className="field">
-              模型 ID
-              <input
-                value={form.modelId}
-                onChange={(event) =>
-                  setForm({ ...form, modelId: event.target.value })
-                }
-                placeholder="例如：deepseek-chat"
-                required
-              />
-            </label>
-            <label className="field">
-              展示名称 <span className="muted optional-label">选填</span>
-              <input
-                value={form.displayName}
-                onChange={(event) =>
-                  setForm({ ...form, displayName: event.target.value })
-                }
-                placeholder="留空使用模型 ID"
-              />
-            </label>
+          {catalog.isError ? (
+            <p className="model-settings-error" role="status">
+              无法读取自动选择状态，请刷新。
+            </p>
+          ) : auto ? (
+            <div className="model-auto-status" role="status">
+              <strong>
+                {auto.available
+                  ? `当前使用：${auto.displayName || auto.modelId}`
+                  : "Auto 暂不可用"}
+              </strong>
+              <span>
+                {auto.source === "custom"
+                  ? "账户 API · 由你的服务商账户计费"
+                  : auto.source === "trial"
+                    ? "平台免费体验 · 无需个人 API Key"
+                    : "尚无可用模型"}
+              </span>
+              <p>{auto.message}</p>
+              {auto.remainingRequests !== undefined && (
+                <p>
+                  平台今日剩余模型请求：{auto.remainingRequests}{" "}
+                  次。一次完整研究会包含多次请求。
+                </p>
+              )}
+              {auto.resetAt && (
+                <p>额度恢复时间：{formatDate(auto.resetAt, true)}</p>
+              )}
+              {auto.source === "trial" && (
+                <p>
+                  经 OpenRouter
+                  调用模型，内容会发送至所选服务商。免费体验用于公开信息研究，请勿输入保密资料。研究深度与检查标准保持完整。
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="field-hint">
+              Auto 状态正在读取，模型选择以服务端结果为准。
+            </p>
+          )}
+          <a
+            className="text-button"
+            href={`${import.meta.env.BASE_URL}report-demo/`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            查看真实研究示例
+          </a>
+        </section>
+        <div className="model-settings-toolbar">
+          <p>账户模型 · 通过连接测试后可用于研究。</p>
+          <div>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="刷新模型设置"
+              onClick={invalidate}
+              disabled={providers.isFetching || catalog.isFetching}
+            >
+              {providers.isFetching || catalog.isFetching ? (
+                <LoaderCircle size={15} className="spin" />
+              ) : (
+                <RefreshCw size={15} />
+              )}
+            </button>
+            <button
+              type="button"
+              className="button button-primary button-small"
+              onClick={startAdding}
+            >
+              <Plus size={15} />
+              添加模型
+            </button>
           </div>
-          <label className="field">
-            API Key
-            <span className="secret-input">
-              <input
-                type={showKey ? "text" : "password"}
-                value={form.apiKey}
-                onChange={(event) =>
-                  setForm({ ...form, apiKey: event.target.value })
-                }
-                autoComplete="new-password"
-                required={!editingId}
-              />
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={showKey ? "隐藏 API Key" : "显示 API Key"}
-                onClick={() => setShowKey((value) => !value)}
-              >
-                {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-            </span>
-          </label>
-          {error && <ErrorNotice message={error} />}
-          <footer className="form-actions">
+        </div>
+        {providers.isPending ? (
+          <Loading label="正在读取模型配置…" />
+        ) : providers.isError ? (
+          <ErrorNotice
+            message={messageOf(providers.error)}
+            retry={() => void providers.refetch()}
+          />
+        ) : list.length === 0 ? (
+          <div className="model-settings-empty">
+            <p>还没有账户模型。</p>
             <button
               type="button"
               className="button button-quiet"
-              onClick={() => {
-                setAdding(false);
-                setError("");
-              }}
-              disabled={save.isPending}
+              onClick={startAdding}
             >
-              返回
+              添加第一个模型
             </button>
-            <button
-              type="submit"
-              className="button button-primary"
-              disabled={save.isPending}
-            >
-              {save.isPending && <LoaderCircle size={15} className="spin" />}
-              {save.isPending ? "测试连接中…" : "测试并保存"}
-            </button>
-          </footer>
-        </form>
-      ) : (
-        <div className="model-settings">
-          <div className="model-settings-toolbar">
-            <p>自定义模型必须通过 Agent 能力测试后才可用于研究。</p>
-            <div>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="刷新模型设置"
-                onClick={() => void providers.refetch()}
-                disabled={providers.isFetching}
-              >
-                {providers.isFetching ? (
-                  <LoaderCircle size={15} className="spin" />
-                ) : (
-                  <RefreshCw size={15} />
-                )}
-              </button>
-              <button
-                type="button"
-                className="button button-primary button-small"
-                onClick={() => {
-                  setEditingId(null);
-                  setForm(emptyForm);
-                  setAdding(true);
-                }}
-              >
-                <Plus size={15} />
-                添加模型
-              </button>
-            </div>
           </div>
-          {providers.isPending ? (
-            <Loading label="正在读取模型配置…" />
-          ) : providers.isError ? (
-            <ErrorNotice
-              message={messageOf(providers.error)}
-              retry={() => void providers.refetch()}
-            />
-          ) : list.length === 0 ? (
-            <div className="model-settings-empty">
-              <p>还没有自定义模型。</p>
-              <button
-                type="button"
-                className="button button-quiet"
-                onClick={() => {
-                  setEditingId(null);
-                  setForm(emptyForm);
+        ) : (
+          <div className="model-settings-list">
+            {list.map((provider) => (
+              <ProviderRow
+                key={provider.id}
+                provider={provider}
+                isDefault={provider.id === catalog.data?.defaultProviderId}
+                busy={
+                  update.isPending ||
+                  remove.isPending ||
+                  test.isPending ||
+                  defaultModel.isPending
+                }
+                onDefault={() => defaultModel.mutate(provider.id)}
+                onToggle={(enabled) =>
+                  update.mutate({ id: provider.id, enabled })
+                }
+                onEdit={() => {
+                  setEditingProvider(provider);
                   setAdding(true);
                 }}
-              >
-                添加第一个模型
-              </button>
-            </div>
-          ) : (
-            <div className="model-settings-list">
-              {list.map((provider) => (
-                <ProviderRow
-                  key={provider.id}
-                  provider={provider}
-                  busy={update.isPending || remove.isPending || test.isPending}
-                  onToggle={(enabled) =>
-                    update.mutate({ id: provider.id, enabled })
-                  }
-                  onEdit={() => {
-                    setEditingId(provider.id);
-                    setForm({
-                      name: provider.name,
-                      protocol: provider.protocol,
-                      baseUrl: provider.baseUrl,
-                      fullUrl: provider.fullUrl,
-                      modelId: provider.modelId,
-                      displayName: provider.displayName,
-                      apiKey: "",
-                    });
-                    setError("");
-                    setAdding(true);
-                  }}
-                  onTest={() => test.mutate(provider.id)}
-                  onDelete={() => remove.mutate(provider.id)}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+                onTest={() => test.mutate(provider.id)}
+                onDelete={() => remove.mutate(provider.id)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
     </Modal>
   );
 }
 
 function ProviderRow({
   provider,
+  isDefault,
   busy,
+  onDefault,
   onToggle,
   onEdit,
   onTest,
   onDelete,
 }: {
   provider: ModelProviderSummary;
+  isDefault: boolean;
   busy: boolean;
+  onDefault: () => void;
   onToggle: (enabled: boolean) => void;
   onEdit: () => void;
   onTest: () => void;
@@ -364,11 +290,14 @@ function ProviderRow({
       <div className="model-settings-row-main">
         <div className="model-settings-row-title">
           <strong>{provider.displayName || provider.modelId}</strong>
-          <span className="model-source-tag">自定义</span>
+          <span className="model-source-tag">账户模型</span>
+          {isDefault && <span className="model-source-tag">Auto 默认</span>}
           {verified ? (
-            <CheckCircle2 size={14} />
+            <CheckCircle2 size={14} aria-label="连接测试通过" />
           ) : (
-            <span className="model-warning">待验证</span>
+            <span className="model-warning">
+              {provider.enabled ? "待验证" : "已禁用"}
+            </span>
           )}
         </div>
         <p>
@@ -378,14 +307,27 @@ function ProviderRow({
           {Object.entries(provider.capabilities)
             .filter(([, enabled]) => enabled)
             .map(([capability]) => (
-              <span key={capability}>{capability}</span>
+              <span key={capability}>
+                {capabilityLabels[capability] ?? capability}
+              </span>
             ))}
           {provider.verifiedAt && (
             <span>验证于 {formatDate(provider.verifiedAt, true)}</span>
           )}
         </div>
+        {provider.profile && <ProfileSummary profile={provider.profile} />}
         {provider.lastError && (
           <small className="model-settings-error">{provider.lastError}</small>
+        )}
+        {!isDefault && verified && provider.enabled && (
+          <button
+            type="button"
+            className="text-button"
+            disabled={busy}
+            onClick={onDefault}
+          >
+            设为 Auto 默认
+          </button>
         )}
       </div>
       <div className="model-settings-row-actions">
@@ -403,6 +345,7 @@ function ProviderRow({
           type="button"
           className="icon-button"
           aria-label="编辑模型"
+          disabled={busy}
           onClick={onEdit}
         >
           <Pencil size={15} />

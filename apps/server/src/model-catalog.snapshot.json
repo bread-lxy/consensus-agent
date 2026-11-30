@@ -1,0 +1,1863 @@
+{
+  "source": "https://models.dev/api.json",
+  "retrievedAt": "2026-11-30T10:43:04.437Z",
+  "sourceSha256": "c102bfedab1f95db382910553e91b161d340d91c4117237999c3b59d04f76702",
+  "license": "MIT",
+  "licenseUrl": "https://github.com/anomalyco/models.dev/blob/dev/LICENSE",
+  "licenseText": "MIT License\n\nCopyright (c) 2025 models.dev\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
+  "providers": {
+    "openai": {
+      "gpt-daybreak-blue-latest": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-5.6-terra": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-5.4-nano": {
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "text-embedding-3-small": {
+        "contextWindow": 8191,
+        "maxOutputTokens": 1536,
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": false
+      },
+      "gpt-4o": {
+        "contextWindow": 128000,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": false,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-4.1": {
+        "contextWindow": 1047576,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": false,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-5.2": {
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-image-1-mini": {
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": true
+      },
+      "gpt-5.2-pro": {
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": false,
+        "vision": true
+      },
+      "gpt-5.4": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-4.1-mini": {
+        "contextWindow": 1047576,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": false,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-5.5": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-6.1-sol": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-6-luna": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-5.3-codex": {
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-6.1-terra": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-6.1-sol-healthcare": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-4o-2024-11-20": {
+        "contextWindow": 128000,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": false,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-6.2-sol": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "o3-pro": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 100000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-5.6-luna": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-5.4-pro": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": false,
+        "vision": true
+      },
+      "gpt-5": {
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-5-nano": {
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-6.2-astra": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-4o-2024-08-06": {
+        "contextWindow": 128000,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": false,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-4o-mini": {
+        "contextWindow": 128000,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": false,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-6-astra-healthcare": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-daybreak-red-latest": {
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-6-sol": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "o3": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 100000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "chatgpt-image-latest": {
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": true
+      },
+      "gpt-5.6-sol": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "text-embedding-ada-002": {
+        "contextWindow": 8192,
+        "maxOutputTokens": 1536,
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": false
+      },
+      "gpt-5.5-pro": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-image-1.5": {
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": true
+      },
+      "gpt-5.6": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-5-mini": {
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-5.4-mini": {
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-6.2-sol-healthcare": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-5.1": {
+        "contextWindow": 400000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-6.2-astra-healthcare": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "gpt-6-astra": {
+        "contextWindow": 1050000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "text-embedding-3-large": {
+        "contextWindow": 8191,
+        "maxOutputTokens": 3072,
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": false
+      },
+      "gpt-5-pro": {
+        "contextWindow": 400000,
+        "maxOutputTokens": 272000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      }
+    },
+    "anthropic": {
+      "claude-sonnet-5": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-haiku-4-5-20251001": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 64000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-fable-5": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-sonnet-4-6": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-fable-5-1": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-opus-5-5": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-opus-4-8": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-sonnet-5-5": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-sonnet-4-5-20250929": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 64000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-opus-5": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-haiku-5-5": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-haiku-4-5": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 64000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-opus-4-6": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-sonnet-4-5": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 64000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-opus-4-5": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 64000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-opus-4-5-20251101": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 64000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-opus-4-7": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "claude-fable-5-2": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      }
+    },
+    "moonshotai": {
+      "kimi-k3.1-pro-highspeed": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k3.1-pro": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k3": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k2.7-code-highspeed": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k2.7-code": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k2.6": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      }
+    },
+    "moonshotai-cn": {
+      "kimi-k3.1-pro-highspeed": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k3.1-pro": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k3": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k2.7-code-highspeed": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k2.7-code": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k2.6": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      }
+    },
+    "deepseek": {
+      "deepseek-v4-pro": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 393216,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "deepseek-v4-flash": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 393216,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-flash": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 393216,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-v4-flash-vision-exp": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 393216,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      }
+    },
+    "alibaba": {
+      "qwen3-vl-plus": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen-mt-plus": {
+        "contextWindow": 16384,
+        "maxOutputTokens": 8192,
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": false
+      },
+      "qwen3.6-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.5-122b-a10b": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3-omni-flash": {
+        "contextWindow": 65536,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": true
+      },
+      "qwen3.8-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "glm-5.2": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.6-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.5-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k3.1-pro-prime": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k3.1-pro": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen-vl-ocr": {
+        "contextWindow": 38192,
+        "maxOutputTokens": 8192,
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": true
+      },
+      "qwen3.5-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.7-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.5-35b-a3b": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen-plus-character-ja": {
+        "contextWindow": 8192,
+        "maxOutputTokens": 512,
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": false
+      },
+      "kimi-k3": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.8-omni-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.7-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.6-35b-a3b": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.6-27b": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-v4-flash-0731": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3-coder-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": false,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3-vl-30b-a3b": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": true
+      },
+      "qwen4-max": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.7-max": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen-max": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 8192,
+        "toolCalling": true,
+        "reasoning": false,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.5-397b-a17b": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.5-27b": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "glm-5.3-prime": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "qwen3.8-max": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "mindlab/macaron-v1.1-venti-pro": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "mindlab/macaron-v1-tall": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "mindlab/macaron-v1.1-coding-venti": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "mindlab/macaron-v1.1-venti": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      }
+    },
+    "alibaba-cn": {
+      "deepseek-r1-distill-qwen-1-5b": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 16384,
+        "toolCalling": false,
+        "reasoning": true,
+        "vision": false
+      },
+      "deepseek-r1-distill-qwen-32b": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "qwen3-vl-plus": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen-mt-plus": {
+        "contextWindow": 16384,
+        "maxOutputTokens": 8192,
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": false
+      },
+      "qwen3.6-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.5-122b-a10b": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-v3.2": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "kimi-k2-thinking": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3-omni-flash": {
+        "contextWindow": 65536,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": true
+      },
+      "qwen-long": {
+        "contextWindow": 10000000,
+        "maxOutputTokens": 8192,
+        "toolCalling": false,
+        "reasoning": false,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.8-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen-deep-research": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": false,
+        "vision": false
+      },
+      "deepseek-v3-1": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": false,
+        "vision": false
+      },
+      "glm-5.2": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "tongyi-intent-detect-v3": {
+        "contextWindow": 8192,
+        "maxOutputTokens": 1024,
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": false
+      },
+      "glm-5": {
+        "contextWindow": 202752,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "deepseek-v4-pro": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.6-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-r1-distill-llama-70b": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 16384,
+        "toolCalling": false,
+        "reasoning": true,
+        "vision": false
+      },
+      "qwen3.5-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k3.1-pro-prime": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k3.1-pro": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen-vl-ocr": {
+        "contextWindow": 34096,
+        "maxOutputTokens": 4096,
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": true
+      },
+      "qwen3.5-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-r1": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "qwen-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.7-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen-plus-character": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 4096,
+        "toolCalling": false,
+        "reasoning": false,
+        "vision": false
+      },
+      "MiniMax-M2.5": {
+        "contextWindow": 204800,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "qwen3.5-35b-a3b": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k2.5": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": false,
+        "vision": true
+      },
+      "kimi-k3": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "glm-5.3": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.8-omni-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-r1-distill-llama-8b": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "qwen3.7-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.6-35b-a3b": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.6-27b": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-v4.1-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-v3-2-exp": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": false,
+        "vision": false
+      },
+      "deepseek-r1-0528": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "deepseek-v4-flash-0731": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "qwen3-coder-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": false,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3-vl-30b-a3b": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": true
+      },
+      "deepseek-r1-distill-qwen-7b": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "deepseek-v4-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen-doc-turbo": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 8192,
+        "toolCalling": true,
+        "reasoning": false,
+        "vision": false
+      },
+      "qwen4-max": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.7-max": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen-math-turbo": {
+        "contextWindow": 4096,
+        "maxOutputTokens": 3072,
+        "toolCalling": true,
+        "reasoning": false,
+        "vision": false
+      },
+      "glm-5.1": {
+        "contextWindow": 202752,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "moonshot-kimi-k2-instruct": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 8192,
+        "toolCalling": true,
+        "reasoning": false,
+        "structuredOutput": false,
+        "vision": false
+      },
+      "qwen-max": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 8192,
+        "toolCalling": true,
+        "reasoning": false,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.5-397b-a17b": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.5-27b": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "glm-5.3-prime": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "deepseek-r1-distill-qwen-14b": {
+        "contextWindow": 32768,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "qwen3.8-max": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-v3": {
+        "contextWindow": 65536,
+        "maxOutputTokens": 8192,
+        "toolCalling": true,
+        "reasoning": false,
+        "vision": false
+      },
+      "kimi-k2.6": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": false,
+        "vision": true
+      },
+      "kimi/kimi-k2.5": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "antdigital/Ling-3.1-flash": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "siliconflow/deepseek-v3.2": {
+        "contextWindow": 163840,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "siliconflow/deepseek-v3-0324": {
+        "contextWindow": 163840,
+        "maxOutputTokens": 163840,
+        "toolCalling": true,
+        "reasoning": false,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "siliconflow/deepseek-v3.1-terminus": {
+        "contextWindow": 163840,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "siliconflow/deepseek-r1-0528": {
+        "contextWindow": 163840,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "MiniMax/MiniMax-M2.7": {
+        "contextWindow": 204800,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      }
+    },
+    "alibaba-coding-plan": {
+      "qwen3.6-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": true
+      },
+      "glm-5": {
+        "contextWindow": 202752,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "qwen3.5-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": true
+      },
+      "MiniMax-M2.5": {
+        "contextWindow": 196608,
+        "maxOutputTokens": 24576,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "kimi-k2.5": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": true
+      },
+      "qwen3.7-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": true
+      }
+    },
+    "alibaba-coding-plan-cn": {
+      "qwen3.6-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": true
+      },
+      "glm-5": {
+        "contextWindow": 202752,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "qwen3.5-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": true
+      },
+      "MiniMax-M2.5": {
+        "contextWindow": 196608,
+        "maxOutputTokens": 24576,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "kimi-k2.5": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": true
+      },
+      "qwen3.7-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": true
+      }
+    },
+    "alibaba-token-plan": {
+      "qwen3.6-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.8-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "glm-5.2": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "glm-5": {
+        "contextWindow": 202752,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "deepseek-v4-pro": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.6-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-v4.1-flash-1017": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": false,
+        "vision": true
+      },
+      "MiniMax-M2.5": {
+        "contextWindow": 196608,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "kimi-k2.5": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 98304,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "glm-5.3": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.7-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-v4.1-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": false,
+        "vision": true
+      },
+      "deepseek-v4-flash-0731": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen4-max": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.7-max": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "deepseek-v4-pro-0813": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "glm-5.1": {
+        "contextWindow": 202752,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "kimi-k2.7-code": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.8-max": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k2.6": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      }
+    },
+    "alibaba-token-plan-cn": {
+      "qwen3.6-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.8-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "glm-5.2": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "glm-5": {
+        "contextWindow": 202752,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "deepseek-v4-pro": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.6-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-v4.1-flash-1017": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "MiniMax-M2.5": {
+        "contextWindow": 196608,
+        "maxOutputTokens": 32768,
+        "toolCalling": true,
+        "reasoning": true,
+        "vision": false
+      },
+      "kimi-k2.5": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 98304,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "glm-5.3": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen3.7-plus": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-v4.1-flash": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "deepseek-v4-flash-0731": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "qwen4-max": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.7-max": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "deepseek-v4-pro-0813": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 384000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "glm-5.1": {
+        "contextWindow": 202752,
+        "maxOutputTokens": 128000,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": false
+      },
+      "kimi-k2.7-code": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 16384,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "qwen3.8-max": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 131072,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      },
+      "kimi-k2.6": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 262144,
+        "toolCalling": true,
+        "reasoning": true,
+        "structuredOutput": true,
+        "vision": true
+      }
+    }
+  }
+}

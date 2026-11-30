@@ -24,12 +24,12 @@ import { ConnectionPage } from "./ConnectionPage";
 import { ErrorNotice, Loading } from "./components";
 import { getEndpoint, hasFixedEndpoint, isPagesDeployment } from "./connection";
 import { ShellLayout } from "./layout";
+import { ModelSettings } from "./ModelSettings";
 import { messageOf } from "./model";
 import { ResearchDetail } from "./ResearchDetail";
 import { ResearchList } from "./ResearchList";
 import { Strategies } from "./Strategies";
 import { UsageGuide } from "./UsageGuide";
-import { ModelSettings } from "./ModelSettings";
 
 export function App() {
   const location = useLocation();
@@ -169,20 +169,16 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
               )}
               <div className="runtime-summary">
                 <span
-                  className={`runtime-dot ${!runtime.isError && runtime.data?.ready ? "is-ready" : ""}`}
+                  className={`runtime-dot ${!runtime.isError && runtime.data ? "is-ready" : ""}`}
                 />
                 <span>
                   {runtime.isPending
                     ? "读取服务状态…"
                     : runtime.isError
                       ? "服务状态暂不可用"
-                      : runtime.data?.ready
-                        ? "研究服务已连接"
-                        : "研究服务待连接"}
+                      : "研究服务已连接"}
                 </span>
-                {!runtime.isError && runtime.data?.ready && (
-                  <CheckCircle2 size={13} />
-                )}
+                {!runtime.isError && runtime.data && <CheckCircle2 size={13} />}
               </div>
             </div>
           </aside>
@@ -195,7 +191,7 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
               <p>
                 {runtime.isError
                   ? "暂时无法读取研究服务状态。"
-                  : runtime.data?.message || "研究服务尚未就绪。"}
+                  : runtime.data?.message || "研究服务已连接，请配置可用模型。"}
               </p>
               <button
                 type="button"
@@ -204,6 +200,15 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
               >
                 刷新状态
               </button>
+              {!runtime.isError && (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setModelSettingsOpen(true)}
+                >
+                  模型设置
+                </button>
+              )}
             </div>
           )}
           <Routes>

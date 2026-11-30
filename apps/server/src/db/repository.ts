@@ -4,6 +4,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type {
   EntityKind,
+  ModelAdapter,
+  ModelProfile,
+  ModelVerification,
   ResearchBundle,
   ResearchEvent,
   ResearchInput,
@@ -27,6 +30,11 @@ export interface ModelProviderRecord {
   modelId: string;
   displayName: string;
   encryptedApiKey: string;
+  configuration?: {
+    adapter?: ModelAdapter;
+    profile?: ModelProfile;
+    verification?: ModelVerification;
+  };
   enabled: boolean;
   status: string;
   capabilities: {

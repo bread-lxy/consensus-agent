@@ -3,12 +3,15 @@ import { Check, ChevronDown, LoaderCircle, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { api } from "./api";
 import { DropdownMenu as Dropdown } from "./components/ui/dropdown-menu";
+import { ModelSettings } from "./ModelSettings";
 import {
   autoModel,
   type ModelOption,
   type ModelSelection,
   modelKey,
   modelSelectionLabel,
+  modelSourceLabel,
+  type TaskModelBinding,
 } from "./modelTypes";
 import "./ModelPicker.css";
 
@@ -43,7 +46,7 @@ function ModelOptionRow({ option }: { option: ModelOption }) {
           {option.providerName} · {option.modelId}
         </small>
         <span className="model-picker-option-meta">
-          {option.source === "custom" && <em>自定义</em>}
+          <em>{option.source === "custom" ? "账户模型" : "平台模型"}</em>
           {Object.entries(option.capabilities)
             .filter(([, enabled]) => enabled)
             .slice(0, 3)
@@ -70,14 +73,17 @@ export function ModelPicker({
   disabled = false,
   compact = false,
   label = "选择模型",
+  binding,
 }: {
   value: ModelSelection;
   onChange: (selection: ModelSelection) => void;
   disabled?: boolean;
   compact?: boolean;
   label?: string;
+  binding?: TaskModelBinding;
 }) {
   const [open, setOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const client = useQueryClient();
   const models = useQuery({
     queryKey: ["models"],
@@ -88,6 +94,13 @@ export function ModelPicker({
   const options = models.data?.models ?? [];
   const builtins = options.filter((item) => item.source === "builtin");
   const custom = options.filter((item) => item.source === "custom");
+  const activeBinding =
+    binding && modelKey(value) === modelKey(binding.selectedBy)
+      ? binding
+      : undefined;
+  const selectionLabel = activeBinding
+    ? `${value.mode === "auto" ? "Auto · " : ""}${activeBinding.displayName}`
+    : modelSelectionLabel(value, options, models.data?.auto);
   const select = (key: string) => {
     if (key === "auto") {
       onChange(autoModel);
@@ -111,10 +124,10 @@ export function ModelPicker({
             type="button"
             className="model-picker-trigger"
             aria-label={label}
-            title={modelSelectionLabel(value, options)}
+            title={selectionLabel}
             disabled={disabled}
           >
-            <span>{modelSelectionLabel(value, options)}</span>
+            <span>{selectionLabel}</span>
             <ChevronDown size={14} aria-hidden="true" />
           </button>
         </Dropdown.Trigger>
@@ -150,19 +163,37 @@ export function ModelPicker({
               </Dropdown.Item>
             </div>
             <Dropdown.RadioGroup value={modelKey(value)} onValueChange={select}>
-              <Dropdown.RadioItem className="model-picker-auto" value="auto">
+              <Dropdown.RadioItem
+                className="model-picker-auto"
+                value="auto"
+                disabled={
+                  !activeBinding && models.data?.auto?.available === false
+                }
+              >
                 <span className="model-picker-option-main">
                   <strong>Auto</strong>
-                  <small>
-                    优先使用服务端默认模型，否则使用账户中已验证的模型
-                  </small>
+                  <small>账户默认模型 → 平台免费体验</small>
+                  {activeBinding && value.mode === "auto" ? (
+                    <small>
+                      本任务使用：{activeBinding.displayName} ·{" "}
+                      {modelSourceLabel(activeBinding.source)}
+                    </small>
+                  ) : (
+                    models.data?.auto && (
+                      <small>
+                        {models.data.auto.available
+                          ? `${models.data.auto.displayName || models.data.auto.modelId} · ${models.data.auto.source === "custom" ? "账户 API" : "平台免费体验"}`
+                          : models.data.auto.message}
+                      </small>
+                    )
+                  )}
                 </span>
                 <Dropdown.ItemIndicator className="model-picker-check">
                   <Check size={16} aria-hidden="true" />
                 </Dropdown.ItemIndicator>
               </Dropdown.RadioItem>
               {builtins.length > 0 && (
-                <ModelPickerGroup title="内置模型">
+                <ModelPickerGroup title="平台模型">
                   {builtins.map((option) => (
                     <ModelOptionRow
                       key={modelKey(optionSelection(option))}
@@ -172,7 +203,7 @@ export function ModelPicker({
                 </ModelPickerGroup>
               )}
               {custom.length > 0 && (
-                <ModelPickerGroup title="自定义模型">
+                <ModelPickerGroup title="账户模型">
                   {custom.map((option) => (
                     <ModelOptionRow
                       key={modelKey(optionSelection(option))}
@@ -192,14 +223,38 @@ export function ModelPicker({
                 模型列表暂时无法读取，请刷新重试。
               </p>
             )}
-            {!models.isPending && options.length === 0 && !models.isError && (
-              <p className="model-picker-empty">
-                暂无可用模型，请先在模型设置中添加 API Key。
-              </p>
-            )}
+            {!models.isPending &&
+              options.length === 0 &&
+              !models.isError &&
+              !models.data?.auto?.available && (
+                <p className="model-picker-empty">
+                  暂无可用模型，请先在模型设置中添加 API Key。
+                </p>
+              )}
+            <div className="model-picker-footer">
+              <Dropdown.Item
+                className="text-button"
+                onSelect={() => {
+                  setOpen(false);
+                  setSettingsOpen(true);
+                }}
+              >
+                模型设置
+              </Dropdown.Item>
+              <Dropdown.Item asChild>
+                <a
+                  href={`${import.meta.env.BASE_URL}report-demo/`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  查看研究示例
+                </a>
+              </Dropdown.Item>
+            </div>
           </Dropdown.Content>
         </Dropdown.Portal>
       </Dropdown.Root>
+      <ModelSettings open={settingsOpen} onOpenChange={setSettingsOpen} />
     </div>
   );
 }

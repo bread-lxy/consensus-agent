@@ -16,6 +16,8 @@ import { type Job, PgBoss } from "pg-boss";
 import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
 import { ResearchService } from "./domain/index.js";
+import type { ModelAccess } from "./model-access.js";
+import { modelAccessError } from "./model-errors.js";
 import type { BuiltinModel, ModelRegistry } from "./model-registry.js";
 import { conversationPrompt, researchPrompt } from "./prompts.js";
 import {
@@ -35,6 +37,7 @@ export interface EngineOptions {
   model?: string;
   concurrency: number;
   modelRegistry?: ModelRegistry;
+  modelAccess?: ModelAccess;
   defaultProvider?: Omit<
     ProviderRuntimeOptions,
     "model" | "mcp" | "onEvent"
@@ -315,6 +318,8 @@ export class ResearchEngine {
   private readonly active = new Map<string, ActiveResearch>();
   private control: AiSdkRuntime | undefined;
   private stopping = false;
+  private providerRecovery?: NodeJS.Timeout;
+  private recoveringProviders = false;
   private readonly eventTails = new Map<string, Promise<void>>();
   private readonly budgetTails = new Map<string, Promise<void>>();
   onTaskFinished?: (taskId: string) => Promise<void>;
@@ -352,6 +357,12 @@ export class ResearchEngine {
     );
     // Recover the small task/queue insertion window. Existing jobs are found by task group.
     for (const task of await this.repo.listTasks()) {
+      if (
+        task.status === "waiting_provider" &&
+        task.providerRetryAt &&
+        Date.parse(task.providerRetryAt) > Date.now()
+      )
+        continue;
       // Render may stop a free instance after idle time. A task that was
       // running when the process disappeared must return to the durable queue
       // when the service starts again.
@@ -371,9 +382,45 @@ export class ResearchEngine {
           await this.enqueue(task.id);
       }
     }
+    if (this.options.modelAccess) {
+      this.providerRecovery = setInterval(() => {
+        void this.recoverProviders().catch((error: unknown) =>
+          console.error("Model recovery:", messageOf(error)),
+        );
+      }, 30000);
+      this.providerRecovery.unref();
+    }
+  }
+  private async recoverProviders() {
+    if (this.recoveringProviders || this.stopping) return;
+    this.recoveringProviders = true;
+    try {
+      await this.options.modelAccess?.trial.refresh();
+      for (const task of await this.repo.listTasks()) {
+        if (
+          task.status !== "waiting_provider" ||
+          !task.providerRetryAt ||
+          Date.parse(task.providerRetryAt) > Date.now() ||
+          this.active.has(task.id)
+        )
+          continue;
+        const jobs = await this.boss.findJobs<ResearchJob>(queueName, {
+          key: task.id,
+        });
+        if (
+          !jobs.some((job) =>
+            ["created", "retry", "active"].includes(job.state),
+          )
+        )
+          await this.enqueue(task.id);
+      }
+    } finally {
+      this.recoveringProviders = false;
+    }
   }
   async stop() {
     this.stopping = true;
+    clearInterval(this.providerRecovery);
     for (const run of this.active.values())
       run.controller.abort(new Error("Server is shutting down"));
     await this.boss.stop({ graceful: true, timeout: 30000 });
@@ -393,12 +440,24 @@ export class ResearchEngine {
   }
   async runtimeStatus(ownerId?: string): Promise<RuntimeStatus> {
     try {
+      if (this.options.modelAccess && ownerId) {
+        const auto = await this.options.modelAccess.auto(ownerId);
+        return {
+          connected: true,
+          modelReady: auto.available,
+          ready: auto.available,
+          authenticated: auto.available,
+          model: auto.modelId ?? null,
+          version: "ai-sdk",
+          message: auto.message,
+        };
+      }
       const provider = this.options.defaultProvider;
       if (!provider || !provider.apiKey) {
         if (ownerId && this.options.modelRegistry) {
-          const accountProvider = (await this.options.modelRegistry.listProviders(
-            ownerId,
-          )).find(
+          const accountProvider = (
+            await this.options.modelRegistry.listProviders(ownerId)
+          ).find(
             (item) =>
               item.enabled &&
               item.status === "available" &&
@@ -440,8 +499,11 @@ export class ResearchEngine {
       message: "研究服务使用模型设置中的 API Key，不需要单独登录本机运行时",
     };
   }
-  async models(): Promise<BuiltinModel[]> {
-    return this.options.defaultProvider?.models ?? [];
+  async models(ownerId?: string): Promise<BuiltinModel[]> {
+    return [
+      ...(this.options.defaultProvider?.models ?? []),
+      ...((await this.options.modelAccess?.trialBuiltin(ownerId)) ?? []),
+    ];
   }
   private async controlRuntime() {
     if (!this.control) this.control = this.runtime();
@@ -481,6 +543,10 @@ export class ResearchEngine {
     task: ResearchTask,
     model?: string,
   ) {
+    if (this.options.modelAccess) {
+      const connection = await this.options.modelAccess.connection(task);
+      return this.runtime(taskId, connection.model, connection);
+    }
     const selection = task.modelSelection;
     if (
       selection?.mode === "explicit" &&
@@ -576,11 +642,30 @@ export class ResearchEngine {
   async enqueue(taskId: string, message?: string) {
     const task = await this.repo.getTask(taskId);
     if (!task) throw new Error("研究任务不存在");
+    if (this.options.modelAccess && !this.active.has(taskId)) {
+      try {
+        await this.options.modelAccess.bind(task);
+      } catch (error) {
+        const access = modelAccessError(error);
+        await this.repo.updateTask(taskId, {
+          status: "waiting_provider",
+          phase: "等待模型配置或额度恢复",
+          error: messageOf(error),
+          providerRetryAt: access?.resetAt ?? null,
+        });
+        await this.repo.appendEvent(taskId, "status", {
+          status: "waiting_provider",
+          error: messageOf(error),
+        });
+        return;
+      }
+    }
     if (!this.active.has(taskId))
       await this.repo.updateTask(taskId, {
         status: "queued",
         phase: "等待研究",
         error: null,
+        providerRetryAt: null,
       });
     const id = await this.boss.send(
       queueName,
@@ -956,10 +1041,9 @@ export class ResearchEngine {
     strategy: StrategyVersion,
     model: string | null,
     initialPlanning: boolean,
+    initialSelection: ModelSelection | undefined,
   ) {
-    let activeModelSelection: ModelSelection | undefined = (
-      await this.repo.getTask(taskId)
-    )?.modelSelection;
+    let activeModelSelection = initialSelection;
     let planning = initialPlanning;
     const active = this.active.get(taskId)!;
     let state = await this.conversation.state(taskId);
@@ -993,6 +1077,7 @@ export class ResearchEngine {
         JSON.stringify(requestedModel) !== JSON.stringify(activeModelSelection)
       ) {
         await runtime.stop();
+        await this.options.modelAccess?.trial.budget.release(taskId);
         const latestTask = await this.repo.getTask(taskId);
         if (!latestTask) throw new Error("研究任务不存在");
         runtime = await this.taskRuntime(
@@ -1002,6 +1087,7 @@ export class ResearchEngine {
             ? requestedModel.modelId
             : undefined,
         );
+        active.runtime = runtime;
         const nextStatus = await runtime.start();
         const nextThread = await runtime.startThread({
           instructions: strategy.instructions,
@@ -1401,11 +1487,29 @@ export class ResearchEngine {
       job.signal.removeEventListener("abort", abort);
       return;
     }
-    const runtime = await this.taskRuntime(
-      taskId,
-      task,
-      evaluation?.model ?? task.model ?? undefined,
-    );
+    const requestedModel =
+      evaluation?.model ??
+      (task.modelSelection?.mode === "explicit"
+        ? (task.model ?? undefined)
+        : undefined);
+    let runtime: AiSdkRuntime;
+    try {
+      runtime = await this.taskRuntime(taskId, task, requestedModel);
+    } catch (error) {
+      const access = modelAccessError(error);
+      await this.updateExecutionState(taskId, {
+        status: "waiting_provider",
+        phase: "等待模型配置或额度恢复",
+        error: messageOf(error),
+        providerRetryAt: access?.resetAt ?? null,
+      });
+      await this.repo.appendEvent(taskId, "status", {
+        status: "waiting_provider",
+        error: messageOf(error),
+      });
+      job.signal.removeEventListener("abort", abort);
+      return;
+    }
     const usage = evaluation
       ? await this.repo.getSetting<ExecutionUsage>("execution-usage:" + taskId)
       : null;
@@ -1520,6 +1624,7 @@ export class ResearchEngine {
             strategy,
             status.model,
             threadOptions.planning,
+            task.modelSelection,
           );
           return;
         }
@@ -1612,6 +1717,7 @@ export class ResearchEngine {
         });
       })();
     } catch (error) {
+      const accessError = modelAccessError(error);
       const latest = await this.repo.getTask(taskId);
       if (latest?.status !== "cancelled") {
         const budgetExhausted = /固定对照评测/.test(
@@ -1629,7 +1735,11 @@ export class ResearchEngine {
               ? "queued"
               : controller.signal.aborted
                 ? "interrupted"
-                : /rate.?limit|quota|unauthoriz|authenticat|credit|capacity/i.test(
+                : accessError ||
+                    ["MODEL_OUTPUT_TRUNCATED", "MODEL_CONTEXT_LIMIT"].includes(
+                      failureCode(error),
+                    ) ||
+                    /rate.?limit|quota|unauthoriz|authenticat|credit|capacity/i.test(
                       messageOf(error),
                     )
                   ? "waiting_provider"
@@ -1686,6 +1796,7 @@ export class ResearchEngine {
           error: ["waiting_user", "queued"].includes(status)
             ? null
             : failureMessage,
+          providerRetryAt: accessError?.resetAt ?? null,
         });
         if (updated)
           await this.repo.appendEvent(taskId, "status", {
@@ -1708,7 +1819,11 @@ export class ResearchEngine {
       try {
         // Stop native execution before closing the durable run, so late callbacks
         // cannot append messages to a run already marked as finished.
-        await cleanup(() => runtime.stop());
+        await cleanup(() => (active?.runtime ?? runtime).stop());
+        if (this.options.modelAccess)
+          await cleanup(() =>
+            this.options.modelAccess!.trial.budget.release(taskId),
+          );
         await cleanup(async () => {
           await this.eventTails.get(taskId);
           await this.budgetTails.get(taskId);

@@ -90,15 +90,25 @@ export const modelProviders = pgTable(
     modelId: text("model_id").notNull(),
     displayName: text("display_name").notNull(),
     encryptedApiKey: text("encrypted_api_key").notNull(),
+    configuration: jsonb("configuration")
+      .$type<{
+        adapter?: import("@consensus/contracts").ModelAdapter;
+        profile?: import("@consensus/contracts").ModelProfile;
+        verification?: import("@consensus/contracts").ModelVerification;
+      }>()
+      .notNull()
+      .default({}),
     enabled: boolean("enabled").notNull().default(true),
     status: text("status").notNull().default("verification_failed"),
-    capabilities: jsonb("capabilities").$type<{
-      streaming: boolean;
-      toolCalling: boolean;
-      longContext: boolean;
-      vision: boolean;
-      reasoning: boolean;
-    }>().notNull(),
+    capabilities: jsonb("capabilities")
+      .$type<{
+        streaming: boolean;
+        toolCalling: boolean;
+        longContext: boolean;
+        vision: boolean;
+        reasoning: boolean;
+      }>()
+      .notNull(),
     verifiedAt: timestamp("verified_at", { withTimezone: true }),
     lastError: text("last_error"),
     createdAt: timestamp("created_at", { withTimezone: true })

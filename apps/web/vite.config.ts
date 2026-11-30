@@ -1,12 +1,30 @@
+import { cp, mkdir } from "node:fs/promises";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig(({ mode }) => {
   const pages = mode === "pages" || process.env.VITE_DEPLOYMENT === "pages";
   return {
-    plugins: [react()],
+    plugins: [
+      react(),
+      {
+        name: "research-example",
+        async writeBundle(options) {
+          if (!options.dir) return;
+          await mkdir(join(options.dir, "report-demo"), { recursive: true });
+          await cp(
+            fileURLToPath(
+              new URL("../../hackathon/report-demo", import.meta.url),
+            ),
+            join(options.dir, "report-demo"),
+            { recursive: true },
+          );
+        },
+      },
+    ],
     base: process.env.VITE_BASE_PATH ?? (pages ? "/consensus-agent-web/" : "/"),
     define:
       mode === "test"

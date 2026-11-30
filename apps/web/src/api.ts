@@ -3,6 +3,8 @@ import type {
   ConversationMessage,
   ConversationState,
   MessagePriority,
+  ModelAdapter,
+  ModelProfile,
   PlanContent,
   ResearchBundle,
   ResearchDelivery,
@@ -22,7 +24,7 @@ import {
   saveToken,
 } from "./connection";
 import type {
-  ModelOption,
+  ModelCatalog,
   ModelProviderSummary,
   ModelSelection,
 } from "./modelTypes";
@@ -178,10 +180,25 @@ export const api = {
   },
   runtime: () => request<RuntimeStatus>("/api/runtime"),
   runtimeLogin: () => post<Record<string, unknown>>("/api/runtime/login"),
-  models: () =>
-    request<{ models: ModelOption[]; providers: ModelProviderSummary[] }>(
-      "/api/models",
-    ),
+  models: () => request<ModelCatalog>("/api/models"),
+  setDefaultModel: (defaultProviderId: string | null) =>
+    request<{ defaultProviderId: string | null }>("/api/model-preferences", {
+      method: "PUT",
+      body: JSON.stringify({ defaultProviderId }),
+    }),
+  discoverModels: (input: {
+    protocol: "openai_compatible" | "anthropic_messages";
+    adapter?: ModelAdapter;
+    baseUrl: string;
+    fullUrl?: boolean;
+    apiKey?: string;
+    providerId?: string;
+  }) =>
+    post<{
+      models: { id: string; name?: string; profile?: ModelProfile }[];
+      error?: string;
+      message?: string;
+    }>("/api/model-providers/discover", input),
   modelProviders: () =>
     request<{ providers: ModelProviderSummary[] }>("/api/model-providers"),
   validateAndSaveModelProvider: (input: {
@@ -192,6 +209,8 @@ export const api = {
     displayName?: string;
     apiKey: string;
     fullUrl?: boolean;
+    adapter?: ModelAdapter;
+    profile?: ModelProfile;
   }) =>
     post<{ provider: ModelProviderSummary; test: { ok: boolean } }>(
       "/api/model-providers/validate-and-save",
@@ -212,6 +231,8 @@ export const api = {
       modelId?: string;
       displayName?: string;
       apiKey?: string;
+      adapter?: ModelAdapter;
+      profile?: ModelProfile;
     },
   ) =>
     request<{ provider: ModelProviderSummary }>(
