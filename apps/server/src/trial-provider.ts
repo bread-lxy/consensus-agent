@@ -5,7 +5,7 @@ import type { Repository } from "./db/repository.js";
 import { ModelAccessError } from "./model-errors.js";
 import type { ModelRegistry } from "./model-registry.js";
 import { createModelFetch } from "./runtime/model-network.js";
-import { TrialBudget } from "./trial-budget.js";
+import { TrialBudget, type TrialBudgetOptions } from "./trial-budget.js";
 
 const FreeModel = z.object({
   id: z.string(),
@@ -34,18 +34,12 @@ export class TrialProvider {
   constructor(
     private readonly repo: Repository,
     private readonly registry: ModelRegistry,
-    private readonly options: {
+    private readonly options: TrialBudgetOptions & {
       apiKey?: string;
       model: string;
-      dailyRequests: number;
-      dailyTasks: number;
     },
   ) {
-    this.budget = new TrialBudget(
-      repo,
-      options.dailyRequests,
-      options.dailyTasks,
-    );
+    this.budget = new TrialBudget(repo, options);
   }
 
   async refresh() {

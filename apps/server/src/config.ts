@@ -17,6 +17,7 @@ const webOrigin = z
     const url = new URL(value);
     return ["http:", "https:"].includes(url.protocol) && url.origin === value;
   }, "Expected an exact HTTP(S) origin without credentials, path or query");
+const positiveInteger = z.coerce.number().int().positive().safe();
 const Env = z.object({
   DATABASE_URL: z.string().min(1),
   DATA_DIR: z
@@ -53,14 +54,11 @@ const Env = z.object({
   BUILTIN_MODELS: z.string().default("gpt-4.1-mini"),
   TRIAL_OPENROUTER_API_KEY: z.string().optional(),
   TRIAL_MODEL: z.string().default("nvidia/nemotron-3-ultra-550b-a55b:free"),
-  TRIAL_DAILY_REQUESTS: z.coerce.number().int().min(1).max(45).default(45),
-  TRIAL_DAILY_TASKS_PER_ACCOUNT: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(3)
-    .default(1),
-  MAX_CONCURRENT_RESEARCH: z.coerce.number().int().min(1).max(8).default(2),
+  TRIAL_DAILY_REQUESTS: positiveInteger.default(45),
+  TRIAL_DAILY_TASKS_PER_ACCOUNT: positiveInteger.default(1),
+  TRIAL_MAX_CONCURRENT_RESEARCH: positiveInteger.default(1),
+  TRIAL_REQUESTS_PER_MINUTE: positiveInteger.default(18),
+  MAX_CONCURRENT_RESEARCH: positiveInteger.default(2),
 });
 export const config = Env.parse(process.env);
 

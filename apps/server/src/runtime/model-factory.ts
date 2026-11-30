@@ -115,15 +115,19 @@ export function createModel(
       redirect: "error",
     });
     if (connection.freeOnly && response.status === 429) {
+      const now = Date.now();
       const retryAfter = response.headers.get("retry-after");
-      const seconds = retryAfter == null ? NaN : Number(retryAfter);
+      const seconds = retryAfter?.trim() ? Number(retryAfter) : NaN;
       const retryAt = Number.isFinite(seconds)
-        ? Date.now() + Math.max(1, seconds) * 1000
+        ? now + seconds * 1000
         : Date.parse(retryAfter ?? "");
+      // OpenRouter reports the exhausted limit's reset as epoch milliseconds.
+      const providerReset = Number(response.headers.get("x-ratelimit-reset"));
+      const validTimes = [retryAt, providerReset].filter(
+        (time) => time > now && Number.isFinite(new Date(time).getTime()),
+      );
       const resetAt = new Date(
-        Number.isFinite(retryAt) && retryAt > Date.now()
-          ? retryAt
-          : Date.now() + 60_000,
+        validTimes.length ? Math.max(...validTimes) : now + 60_000,
       ).toISOString();
       await response.body?.cancel().catch(() => undefined);
       throw new ModelAccessError(

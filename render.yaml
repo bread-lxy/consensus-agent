@@ -47,3 +47,7 @@ services:
         value: "45"
       - key: TRIAL_DAILY_TASKS_PER_ACCOUNT
         value: "1"
+      - key: TRIAL_MAX_CONCURRENT_RESEARCH
+        value: "1"
+      - key: TRIAL_REQUESTS_PER_MINUTE
+        value: "18"

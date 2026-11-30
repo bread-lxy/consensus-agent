@@ -329,6 +329,113 @@ describe("shared model factory", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it.each<{
+    name: string;
+    headers: Record<string, string>;
+    expected: string;
+  }>([
+    {
+      name: "daily reset without Retry-After",
+      headers: { "x-ratelimit-reset": "1796083200000" },
+      expected: "2026-12-01T00:00:00.000Z",
+    },
+    {
+      name: "provider reset later than Retry-After",
+      headers: { "x-ratelimit-reset": "1796083200000", "retry-after": "30" },
+      expected: "2026-12-01T00:00:00.000Z",
+    },
+    {
+      name: "Retry-After later than provider reset",
+      headers: { "x-ratelimit-reset": "1796083200000", "retry-after": "86400" },
+      expected: "2026-12-01T12:00:00.000Z",
+    },
+    {
+      name: "HTTP date in Retry-After",
+      headers: { "retry-after": "Mon, 30 Nov 2026 12:05:00 GMT" },
+      expected: "2026-11-30T12:05:00.000Z",
+    },
+    {
+      name: "invalid headers",
+      headers: { "x-ratelimit-reset": "invalid", "retry-after": "invalid" },
+      expected: "2026-11-30T12:01:00.000Z",
+    },
+    {
+      name: "past timestamps and negative delay",
+      headers: { "x-ratelimit-reset": "1", "retry-after": "-30" },
+      expected: "2026-11-30T12:01:00.000Z",
+    },
+    {
+      name: "timestamps outside the Date range",
+      headers: { "x-ratelimit-reset": "1e100", "retry-after": "1e100" },
+      expected: "2026-11-30T12:01:00.000Z",
+    },
+    {
+      name: "missing headers",
+      headers: {},
+      expected: "2026-11-30T12:01:00.000Z",
+    },
+  ])(
+    "honors free provider limits with $name",
+    async ({ headers, expected }) => {
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockReturnValue(Date.parse("2026-11-30T12:00:00Z"));
+      const cancel = vi.fn();
+      const response = new Response(new ReadableStream({ cancel }), {
+        status: 429,
+        headers,
+      });
+      const fetch = vi.fn(async () => response);
+      try {
+        const failure = await generateText({
+          model: createModel(
+            {
+              ...connection,
+              adapter: "openrouter",
+              model: "vendor/model:free",
+              freeOnly: true,
+            },
+            { fetch },
+          ),
+          prompt: "Test",
+          maxRetries: 0,
+        }).catch((error: unknown) => error);
+        expect(modelAccessError(failure)).toMatchObject({
+          code: "TRIAL_RATE_LIMIT",
+          resetAt: expected,
+        });
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(cancel).toHaveBeenCalledOnce();
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it("keeps personal API rate errors outside the shared trial policy", async () => {
+    const fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ error: { message: "personal API limit" } }),
+          {
+            status: 429,
+            headers: {
+              "content-type": "application/json",
+              "x-ratelimit-reset": "1796083200000",
+            },
+          },
+        ),
+    );
+    const failure = await generateText({
+      model: createModel(connection, { fetch }),
+      prompt: "Test",
+      maxRetries: 0,
+    }).catch((error: unknown) => error);
+    expect(modelAccessError(failure)).toBeUndefined();
+    expect(failure).toBeInstanceOf(Error);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("passes Qwen thinking options through its native adapter", async () => {
     const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));

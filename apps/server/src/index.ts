@@ -50,6 +50,8 @@ const trial = new TrialProvider(repo, modelRegistry, {
   model: config.TRIAL_MODEL,
   dailyRequests: config.TRIAL_DAILY_REQUESTS,
   dailyTasks: config.TRIAL_DAILY_TASKS_PER_ACCOUNT,
+  maxConcurrent: config.TRIAL_MAX_CONCURRENT_RESEARCH,
+  requestsPerMinute: config.TRIAL_REQUESTS_PER_MINUTE,
 });
 const modelAccess = new ModelAccess(
   repo,

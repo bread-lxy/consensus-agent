@@ -54,6 +54,8 @@ beforeAll(async () => {
     model: "fixture:free",
     dailyRequests: 3,
     dailyTasks: 1,
+    maxConcurrent: 1,
+    requestsPerMinute: 18,
   });
   const access = new ModelAccess(repo, registry, trial);
   app = await createApp({
@@ -105,29 +107,27 @@ describe("model configuration HTTP and PostgreSQL", () => {
 
   it("persists encrypted credentials and capability metadata, then makes the account default usable", async () => {
     const verifiedAt = new Date().toISOString();
-    const validate = vi
-      .spyOn(registry, "validate")
-      .mockResolvedValue({
-        ok: true,
-        error: null,
-        capabilities: {
-          streaming: true,
-          toolCalling: true,
-          longContext: true,
-          vision: false,
-          reasoning: true,
-        },
-        profile: {
-          contextWindow: 131072,
-          maxOutputTokens: 32768,
-          source: "provider",
-        },
-        verification: {
-          status: "passed",
-          checkedAt: verifiedAt,
-          checks: { streaming: true, toolRoundTrip: true },
-        },
-      });
+    const validate = vi.spyOn(registry, "validate").mockResolvedValue({
+      ok: true,
+      error: null,
+      capabilities: {
+        streaming: true,
+        toolCalling: true,
+        longContext: true,
+        vision: false,
+        reasoning: true,
+      },
+      profile: {
+        contextWindow: 131072,
+        maxOutputTokens: 32768,
+        source: "provider",
+      },
+      verification: {
+        status: "passed",
+        checkedAt: verifiedAt,
+        checks: { streaming: true, toolRoundTrip: true },
+      },
+    });
     try {
       const saved = await app.inject({
         method: "POST",
@@ -187,21 +187,37 @@ describe("model configuration HTTP and PostgreSQL", () => {
     }
   });
 
-  it("coordinates request debits through independent PostgreSQL connections", async () => {
+  it("coordinates configured trial slots and request debits across PostgreSQL connections", async () => {
     const second = new Repository(database.href);
     try {
-      const a = new TrialBudget(repo, 3),
-        b = new TrialBudget(second, 3);
+      const limits = {
+        dailyRequests: 3,
+        dailyTasks: 5,
+        maxConcurrent: 2,
+        requestsPerMinute: 60,
+      };
+      const a = new TrialBudget(repo, limits),
+        b = new TrialBudget(second, limits);
+      const tasks = ["one", "two", "three"];
       const results = await Promise.allSettled([
         a.consume("one"),
-        b.consume("one"),
-        a.consume("one"),
-        b.consume("one"),
+        b.consume("two"),
+        a.consume("three"),
       ]);
       expect(
         results.filter((item) => item.status === "fulfilled"),
-      ).toHaveLength(3);
+      ).toHaveLength(2);
+      expect(results.find((item) => item.status === "rejected")).toMatchObject({
+        reason: { code: "TRIAL_BUSY" },
+      });
+      const admitted =
+        tasks[results.findIndex((item) => item.status === "fulfilled")]!;
+      await b.release(admitted);
+      await a.consume("four");
       expect(await b.status()).toMatchObject({ remainingRequests: 0 });
+      await expect(b.consume("four")).rejects.toMatchObject({
+        code: "TRIAL_QUOTA_EXHAUSTED",
+      });
     } finally {
       await second.close();
     }

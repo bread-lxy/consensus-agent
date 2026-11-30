@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Repository } from "../src/db/repository.js";
 import type { ModelRegistry } from "../src/model-registry.js";
+import type { TrialBudgetOptions } from "../src/trial-budget.js";
 import { MemoryRepository } from "./domain-fixtures.js";
 
 const request = vi.hoisted(() => vi.fn());
@@ -35,7 +36,11 @@ beforeEach(() => {
   );
 });
 
-function fixture(apiKey?: string, model = "approved:free") {
+function fixture(
+  apiKey?: string,
+  model = "approved:free",
+  limits: Partial<TrialBudgetOptions> = {},
+) {
   const repo = new MemoryRepository();
   const validate = vi.fn(async (input, options) => {
     await options.beforeRequest();
@@ -45,12 +50,49 @@ function fixture(apiKey?: string, model = "approved:free") {
   const trial = new TrialProvider(
     repo as unknown as Repository,
     { validate } as unknown as ModelRegistry,
-    { apiKey, model, dailyRequests: 45, dailyTasks: 1 },
+    {
+      apiKey,
+      model,
+      dailyRequests: 45,
+      dailyTasks: 1,
+      maxConcurrent: 1,
+      requestsPerMinute: 18,
+      ...limits,
+    },
   );
   return { trial, validate, repo };
 }
 
 describe("platform trial activation", () => {
+  it("applies administrator task limits while respecting the actual provider allowance", async () => {
+    const { trial } = fixture("test-key", "approved:free", {
+      dailyRequests: 1000,
+      dailyTasks: 10,
+      maxConcurrent: 2,
+      requestsPerMinute: 60,
+    });
+    await trial.refresh();
+    // The provider reports 50 requests; activation consumed two.
+    expect(await trial.status("alice")).toMatchObject({
+      remainingRequests: 48,
+      remainingTasks: 10,
+    });
+    const first = await trial.connection("alice", "first");
+    const second = await trial.connection("alice", "second");
+    const third = await trial.connection("alice", "third");
+    await first.beforeRequest();
+    await second.beforeRequest();
+    await expect(third.beforeRequest()).rejects.toMatchObject({
+      code: "TRIAL_BUSY",
+    });
+    await trial.budget.release("first");
+    await third.beforeRequest();
+    expect(await trial.status("alice")).toMatchObject({
+      remainingRequests: 45,
+      remainingTasks: 7,
+    });
+  });
+
   it("is unavailable without an administrator key and does not make inference requests", async () => {
     const { trial } = fixture();
     await trial.refresh();
