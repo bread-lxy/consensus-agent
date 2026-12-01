@@ -84,3 +84,13 @@ Actual HTTPS Pages with the production service passed old-research access, 232 c
 验证：53 项定向测试通过，包含配置高于旧上限、多实例名额竞争、重启和旧数据迁移、降低配置、服务商额度与恢复时间；服务端、网页和契约 TypeScript 检查通过。新增 PostgreSQL 并发名额集成检查进入现有模型 CI。独立代码审阅通过。未调用真实模型，未修改其他分支遗留的本地 Codex 或界面改动。
 
 发布：功能提交 `694dafd` 已推送 main。GitHub Actions `46420448005` 通过 79 项模型与真实 PostgreSQL 集成测试、88 项网页测试、全仓类型检查和生产构建；Pages 发布 `46420447988` 成功。仓库常规格式检查仍有既有文件问题，本次涉及文件单独完成格式检查。Render 健康接口仍返回 `257bb42`，当前环境没有 Render 部署凭据，需要管理员部署最新 main 后才能使用新增环境变量。
+
+## 2026-12-01 研究架构优化
+
+已批准方案：保留产品、模型接入与 PostgreSQL 队列，接入公开信息搜索、采样与命题记录、受限调查子 Agent、持久会话、幂等操作、报告结构及逐项复核。API 费用不再限制为零。源码基于 origin/main 2684bc6，在 D:/Projects/consensus-agent-architecture 隔离工作树实施，保护原工作区其他未提交修改。实现中的能力不视为已验证。
+
+实施完成：官方 ToolLoopAgent 主研究循环、最多三个独立调查上下文、独立写作和逐项核查；采样计划、查询记录、稳定命题、来源依赖、反证查询、原文位置、计算与图表保存为任务记录。模型会话、待确认工具操作和用量持久化，数据库写入与操作回执共同提交；外部服务未承诺幂等时仍可能重复计费。账户配置 Tavily、Exa、Firecrawl、SEC 和 Docling，密钥在服务端加密保存。RSI 使用账户模型与搜索配置，保留固定评分规则。
+
+本机验证：隔离 PostgreSQL 容器上的完整测试 482/482 通过；全仓类型检查、Biome 错误检查、服务端/网页构建和 Pages 构建通过。真实 Docling 解析官方报告得到9页、118个定位元素、3张表，预热129.410秒，真实取消1.803秒。浏览器已检查桌面和390px设置保存、调查记录、核查记录；最终图表与导出检查另行记录。模型和搜索服务没有本机凭据，尚未运行真实付费模型完整研究，不能据此声称研究质量提高。
+
+原工作区 D:/Projects/consensus-agent 的未提交修改保持原样。本次服务将使用独立工作树 D:/Projects/consensus-agent-architecture；生产数据库已备份到 D:/AgentData/consensus-agent/backups/consensus-2026-12-01T16-20-04.652Z.dump。Docling 的 Python、依赖和模型均在D盘，服务环境仅新增 DOCLING_PYTHON。

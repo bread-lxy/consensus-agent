@@ -5,12 +5,14 @@ import { createApp } from "./app.js";
 import { builtinModels, config, projectRoot } from "./config.js";
 import { Repository } from "./db/repository.js";
 import { users } from "./db/schema.js";
+import { ChartService } from "./domain/chart.js";
 import { ResearchEngine } from "./engine.js";
 import { exportReportPdf } from "./export.js";
 import { ModelAccess } from "./model-access.js";
 import { ModelRegistry } from "./model-registry.js";
 import { StrategyService } from "./strategies.js";
 import { aiTitleGenerator, TitleService } from "./titles.js";
+import { ToolSettings } from "./tool-settings.js";
 import { createMcpHandler } from "./tools.js";
 import { TrialProvider } from "./trial-provider.js";
 
@@ -20,6 +22,10 @@ process.env.TMP = temporaryDirectory;
 process.env.TEMP = temporaryDirectory;
 const repo = new Repository(config.DATABASE_URL);
 await repo.initialize();
+const toolSettings = new ToolSettings(
+  repo,
+  config.MODEL_SECRET ?? config.MCP_SECRET,
+);
 const options = {
   databaseUrl: config.DATABASE_URL,
   dataDir: config.DATA_DIR,
@@ -27,6 +33,7 @@ const options = {
   secret: config.MCP_SECRET,
   model: config.MODEL,
   concurrency: config.MAX_CONCURRENT_RESEARCH,
+  toolSettings,
   defaultProvider: {
     protocol: config.MODEL_PROTOCOL,
     baseUrl: config.MODEL_BASE_URL,
@@ -71,32 +78,48 @@ const titles = new TitleService(
 );
 const strategies = new StrategyService(repo, engine, options);
 engine.onTaskFinished = (taskId) => strategies.finished(taskId);
+const charts = new ChartService(repo, { dataDir: config.DATA_DIR });
 const app = await createApp({
+  charts,
   repo,
   origin: config.WEB_ORIGIN,
   additionalOrigins: config.WEB_ORIGINS,
   secureCookies: config.COOKIE_SECURE,
   webRoot: resolve(projectRoot, "apps/web/dist"),
+  ready: () => engine.isReady(),
   runtimeStatus: (ownerId) => engine.runtimeStatus(ownerId),
   loginRuntime: () => engine.loginRuntime(),
   modelRegistry,
   modelAccess,
+  toolSettings,
   builtinModels: (ownerId) => engine.models(ownerId),
   enqueue: (id, message) => engine.enqueue(id, message),
   enqueueTitle: (id) => titles.enqueue(id),
   receive: (id) => engine.receive(id),
   cancel: (id) => engine.cancel(id),
-  proposeStrategy: (rationale) => strategies.propose(rationale),
-  evaluateStrategy: (id) => strategies.evaluate(id),
-  activateStrategy: (id, runId) => strategies.activate(id, runId),
-  inspectEvaluation: (id) => strategies.inspect(id),
+  proposeStrategy: (rationale, ownerId) =>
+    strategies.propose(rationale, ownerId),
+  evaluateStrategy: (id, ownerId) => strategies.evaluate(id, ownerId),
+  activateStrategy: (id, runId, ownerId) =>
+    strategies.activate(id, runId, ownerId),
+  inspectEvaluation: (id, ownerId) => strategies.inspect(id, ownerId),
+  listStrategies: (ownerId) => strategies.list(ownerId),
+  listStrategyRuns: (id, ownerId) => strategies.runs(id, ownerId),
   mcp: createMcpHandler(repo, {
     secret: config.MCP_SECRET,
     dataDir: config.DATA_DIR,
+    toolSettings,
     signalFor: (id) => engine.signalFor(id),
   }),
   exportPdf: async (id) =>
-    exportReportPdf(await repo.getBundle(id), config.DATA_DIR),
+    exportReportPdf(
+      await repo.getBundle(id),
+      config.DATA_DIR,
+      await charts.exportAssets(
+        id,
+        (await repo.getTask(id))?.reportMarkdown ?? "",
+      ),
+    ),
 });
 await app.listen({ host: config.HOST, port: config.PORT });
 // Health and account configuration remain available while the trial provider is verified.

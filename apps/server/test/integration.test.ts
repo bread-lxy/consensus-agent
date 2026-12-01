@@ -78,10 +78,14 @@ async function ownerCookie() {
   return header.split(";", 1)[0]!;
 }
 async function newTask(status: "running" | "cancelled" = "running") {
-  const task = await repo.createTask({
-    question: "数据库集成测试：公开材料是否支持需求变化？",
-    language: "zh",
-  }, {}, currentOwnerId);
+  const task = await repo.createTask(
+    {
+      question: "数据库集成测试：公开材料是否支持需求变化？",
+      language: "zh",
+    },
+    {},
+    currentOwnerId,
+  );
   return repo.updateTask(task.id, { status });
 }
 beforeAll(async () => {
@@ -126,8 +130,7 @@ beforeAll(async () => {
     activateStrategy: async () => ({ stub: true }),
     mcp: createMcpHandler(repo, {
       secret: testSecret,
-      dataDir:
-        tmpdir(),
+      dataDir: tmpdir(),
       signalFor: () => undefined,
     }),
   });
@@ -1106,69 +1109,86 @@ describe("independent accounts in the shared workspace", () => {
     ).toBe(400);
   });
   it("migrates the original password and live sessions, and claims the username once", async () => {
-    const auth = new Auth(repo);
-    await auth.register("temporary", "original-owner-password");
-    const {
-      rows: [old],
-    } = await repo.pool.query(
-      "SELECT password_salt, password_hash FROM app_users LIMIT 1",
-    );
-    const token = "original-session-token";
-    const sessionHash = createHash("sha256").update(token).digest("hex");
-    // Recreate the pre-account schema without guessing generated constraint names.
-    // CASCADE removes only the dependent foreign-key constraints and indexes.
-    await repo.pool.query(
-      "ALTER TABLE app_sessions DROP COLUMN user_id CASCADE; ALTER TABLE research_tasks DROP COLUMN owner_id CASCADE; DROP TABLE app_users CASCADE",
-    );
-    await repo.pool.query(
-      "INSERT INTO app_settings(key,value) VALUES ('owner',$1)",
-      [JSON.stringify({ salt: old.password_salt, hash: old.password_hash })],
-    );
-    await repo.pool.query(
-      "INSERT INTO app_sessions(hash,expires_at) VALUES ($1,now()+interval '1 day')",
-      [sessionHash],
-    );
-    // Run the exact additive migration against the old schema, including an existing session.
-    await repo.pool.query(
-      await readFile(
-        new URL("../src/db/migrations/0001_accounts.sql", import.meta.url),
-        "utf8",
-      ),
-    );
-    const headers = { cookie: `consensus_session=${token}` };
-    const before = (await app.inject({ url: "/api/session", headers })).json();
-    expect(before).toMatchObject({
-      authenticated: true,
-      legacyAvailable: true,
-      user: { username: null, legacy: true },
-    });
-    const wrong = await app.inject({
-      method: "POST",
-      url: "/api/auth/claim",
-      remoteAddress: "127.2.0.1",
-      payload: { username: "原研究员", password: "wrong-owner-password" },
-    });
-    expect(wrong.statusCode).toBe(401);
-    const claims = await Promise.all(
-      ["原研究员", "另一名称"].map((username, index) =>
-        app.inject({
-          method: "POST",
-          url: "/api/auth/claim",
-          remoteAddress: `127.2.0.${index + 2}`,
-          payload: { username, password: "original-owner-password" },
-        }),
-      ),
-    );
-    expect(
-      claims.filter((response) => response.statusCode === 200),
-    ).toHaveLength(1);
-    const after = (await app.inject({ url: "/api/session", headers })).json();
-    expect(after.authenticated).toBe(true);
-    expect(after.user.id).toBe(before.user.id);
-    expect(after.legacyAvailable).toBe(false);
-    expect(
-      await auth.verify(after.user.username, "original-owner-password"),
-    ).toMatchObject({ id: before.user.id });
+    try {
+      const auth = new Auth(repo);
+      await auth.register("temporary", "original-owner-password");
+      const {
+        rows: [old],
+      } = await repo.pool.query(
+        "SELECT password_salt, password_hash FROM app_users LIMIT 1",
+      );
+      const token = "original-session-token";
+      const sessionHash = createHash("sha256").update(token).digest("hex");
+      // Recreate the pre-account schema without guessing generated constraint names.
+      // CASCADE removes only the dependent foreign-key constraints and indexes.
+      await repo.pool.query(
+        "ALTER TABLE app_sessions DROP COLUMN user_id CASCADE; ALTER TABLE research_tasks DROP COLUMN owner_id CASCADE; DROP TABLE app_users CASCADE",
+      );
+      await repo.pool.query(
+        "INSERT INTO app_settings(key,value) VALUES ('owner',$1)",
+        [JSON.stringify({ salt: old.password_salt, hash: old.password_hash })],
+      );
+      await repo.pool.query(
+        "INSERT INTO app_sessions(hash,expires_at) VALUES ($1,now()+interval '1 day')",
+        [sessionHash],
+      );
+      // Run the exact additive migration against the old schema, including an existing session.
+      await repo.pool.query(
+        await readFile(
+          new URL("../src/db/migrations/0001_accounts.sql", import.meta.url),
+          "utf8",
+        ),
+      );
+      const headers = { cookie: `consensus_session=${token}` };
+      const before = (
+        await app.inject({ url: "/api/session", headers })
+      ).json();
+      expect(before).toMatchObject({
+        authenticated: true,
+        legacyAvailable: true,
+        user: { username: null, legacy: true },
+      });
+      const wrong = await app.inject({
+        method: "POST",
+        url: "/api/auth/claim",
+        remoteAddress: "127.2.0.1",
+        payload: { username: "原研究员", password: "wrong-owner-password" },
+      });
+      expect(wrong.statusCode).toBe(401);
+      const claims = await Promise.all(
+        ["原研究员", "另一名称"].map((username, index) =>
+          app.inject({
+            method: "POST",
+            url: "/api/auth/claim",
+            remoteAddress: `127.2.0.${index + 2}`,
+            payload: { username, password: "original-owner-password" },
+          }),
+        ),
+      );
+      expect(
+        claims.filter((response) => response.statusCode === 200),
+      ).toHaveLength(1);
+      const after = (await app.inject({ url: "/api/session", headers })).json();
+      expect(after.authenticated).toBe(true);
+      expect(after.user.id).toBe(before.user.id);
+      expect(after.legacyAvailable).toBe(false);
+      expect(
+        await auth.verify(after.user.username, "original-owner-password"),
+      ).toMatchObject({ id: before.user.id });
+    } finally {
+      // The legacy-schema test must restore later migrations for subsequent tests.
+      for (const file of [
+        "0002_multitenancy.sql",
+        "0003_model_configuration.sql",
+      ]) {
+        await repo.pool.query(
+          await readFile(
+            new URL("../src/db/migrations/" + file, import.meta.url),
+            "utf8",
+          ),
+        );
+      }
+    }
   });
 });
 
@@ -1295,5 +1315,3 @@ describe("research title metadata", () => {
     expect(enqueued).toHaveLength(0);
   });
 });
-
-

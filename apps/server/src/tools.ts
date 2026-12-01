@@ -1,4 +1,9 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import {
   AskUserInput,
   DeliveryInput,
@@ -8,12 +13,14 @@ import {
 } from "@consensus/contracts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { isValid, parse } from "date-fns";
 import { Decimal } from "decimal.js";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
+import { ChartService, chartInputSchema } from "./domain/chart.js";
 import {
   claimInputSchema,
   consensusInputSchema,
@@ -23,7 +30,18 @@ import {
   ResearchService,
   taskCriteriaInputSchema,
 } from "./domain/index.js";
+import {
+  propositionInputSchema,
+  ResearchNotebook,
+  reportOutlineInputSchema,
+  researchWorkInputSchema,
+  type SearchRecord,
+  samplingPlanInputSchema,
+  sourceLinkInputSchema,
+} from "./domain/research.js";
+import { ResearchProviders } from "./research-providers.js";
 import { fetchSource } from "./sources/index.js";
+import type { ToolSettings } from "./tool-settings.js";
 
 const FinancialDecimal = Decimal.clone({ precision: 40 });
 const financialValue = z.union([
@@ -48,8 +66,10 @@ const financialValue = z.union([
     }, "Invalid decimal value"),
 ]);
 
-export function taskToken(secret: string, taskId: string) {
-  return createHmac("sha256", secret).update(taskId).digest("base64url");
+export function taskToken(secret: string, taskId: string, role = "researcher") {
+  return createHmac("sha256", secret)
+    .update(role === "researcher" ? taskId : `${taskId}:${role}`)
+    .digest("base64url");
 }
 function authorized(actual: string | undefined, expected: string) {
   if (!actual?.startsWith("Bearer ")) return false;
@@ -61,14 +81,16 @@ const result = (data: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(data) }],
 });
 export function createMcpHandler(
-  repo: Repository,
+  baseRepo: Repository,
   options: {
     secret: string;
     dataDir: string;
+    toolSettings?: ToolSettings;
     signalFor: (id: string) => AbortSignal | undefined;
   },
 ) {
   return async (rawRequest: unknown, rawReply: unknown) => {
+    let repo = baseRepo;
     const request = rawRequest as FastifyRequest;
     const reply = rawReply as FastifyReply;
     const parsed = z
@@ -76,10 +98,14 @@ export function createMcpHandler(
       .safeParse(request.params);
     if (!parsed.success) return reply.code(400).send({ error: "Invalid task" });
     const { taskId } = parsed.data;
+    const role = z
+      .enum(["researcher", "investigator", "writer", "reviewer"])
+      .safeParse(request.headers["x-research-role"] ?? "researcher");
+    if (!role.success) return reply.code(401).send({ error: "Invalid role" });
     if (
       !authorized(
         request.headers.authorization,
-        taskToken(options.secret, taskId),
+        taskToken(options.secret, taskId, role.data),
       )
     )
       return reply.code(401).send({ error: "Unauthorized" });
@@ -87,8 +113,16 @@ export function createMcpHandler(
     if (!task) return reply.code(404).send({ error: "Task not found" });
     if (request.method !== "POST")
       return reply.code(405).send({ error: "Use POST" });
-    const service = new ResearchService(repo);
-    const conversation = new ConversationService(repo);
+    let service = new ResearchService(repo);
+    let conversation = new ConversationService(repo);
+    let notebook = new ResearchNotebook(repo);
+    const credentials =
+      task.ownerId && options.toolSettings
+        ? await options.toolSettings.connection(task.ownerId)
+        : undefined;
+    const providers = credentials
+      ? new ResearchProviders(credentials)
+      : undefined;
     const executionSignal = options.signalFor(taskId);
     const running = async () => {
       executionSignal?.throwIfAborted();
@@ -118,7 +152,147 @@ export function createMcpHandler(
       name: "consensus-research",
       version: "0.1.0",
     });
-    server.registerTool(
+    // Only domain writes execute in a database transaction; network reads never hold the task lock.
+    const writes = new Set([
+      "ask_user",
+      "present_plan",
+      "progress",
+      "research_assess",
+      "chart_save",
+      "claim_add",
+      "criteria_freeze",
+      "consensus_freeze",
+      "hypothesis_add",
+      "hypothesis_resolve",
+      "report_save",
+      "source_date",
+      "sampling_plan_save",
+      "proposition_save",
+      "source_link",
+      "research_work_update",
+      "report_outline_save",
+      "deliver",
+      "calculate",
+    ]);
+    const investigatorTools = new Set([
+      "research_state",
+      "research_searches",
+      "evidence_list",
+      "web_search",
+      "source_fetch",
+      "source_date",
+      "company_filings",
+      "company_facts",
+      "calculate",
+    ]);
+    const readTools = new Set([
+      "research_state",
+      "research_searches",
+      "evidence_list",
+    ]);
+    const networkWrites = new Set([
+      "source_fetch",
+      "web_search",
+      "company_filings",
+      "company_facts",
+    ]);
+    let operationReceipt: { key: string; fingerprint: string } | undefined;
+    const cachedReceipt = async (
+      database: Repository,
+      receipt: { key: string; fingerprint: string },
+    ) => {
+      const cached = await database.getSetting<{
+        fingerprint: string;
+        result: CallToolResult;
+      }>(receipt.key);
+      if (cached && cached.fingerprint !== receipt.fingerprint)
+        throw new Error("相同操作编号不能用于不同内容");
+      return cached?.result;
+    };
+    // Network requests finish before the task transaction starts. Data and its receipt commit together.
+    const commitNetwork = (work: (tx: Repository) => Promise<CallToolResult>) =>
+      baseRepo.withTaskTransaction(taskId, async (database) => {
+        const tx = database as Repository;
+        if (operationReceipt) {
+          const cached = await cachedReceipt(tx, operationReceipt);
+          if (cached) return cached;
+        }
+        const output = await work(tx);
+        if (operationReceipt)
+          await tx.setSetting(operationReceipt.key, {
+            fingerprint: operationReceipt.fingerprint,
+            result: output,
+          });
+        return output;
+      });
+    const registerTool = <S extends z.ZodRawShape>(
+      name: string,
+      config: {
+        description?: string;
+        inputSchema: S;
+        annotations?: {
+          readOnlyHint?: boolean;
+          destructiveHint?: boolean;
+          idempotentHint?: boolean;
+          openWorldHint?: boolean;
+        };
+      },
+      callback: (input: z.output<z.ZodObject<S>>) => Promise<CallToolResult>,
+    ) => {
+      if (role.data === "reviewer" && name !== "evidence_list") return;
+      if (role.data === "writer" && !readTools.has(name)) return;
+      if (role.data === "investigator" && !investigatorTools.has(name)) return;
+      server.registerTool<z.ZodRawShape, z.ZodRawShape>(
+        name,
+        config,
+        async (input) => {
+          const operation = request.headers["x-research-operation-id"];
+          if (
+            (!writes.has(name) && !networkWrites.has(name)) ||
+            typeof operation !== "string"
+          )
+            return callback(input as z.output<z.ZodObject<S>>);
+          if (operation.length > 250) throw new Error("操作编号过长");
+          const key =
+            "tool-operation:" +
+            taskId +
+            ":" +
+            createHash("sha256").update(operation).digest("hex");
+          const fingerprint = createHash("sha256")
+            .update(JSON.stringify({ name, input, role: role.data }))
+            .digest("hex");
+          if (networkWrites.has(name))
+            return baseRepo.withLock(key, async () => {
+              operationReceipt = { key, fingerprint };
+              const cached = await cachedReceipt(baseRepo, operationReceipt);
+              return cached ?? callback(input as z.output<z.ZodObject<S>>);
+            });
+          return baseRepo.withTaskTransaction(taskId, async (tx) => {
+            const cached = await (tx as Repository).getSetting<{
+              fingerprint: string;
+              result: CallToolResult;
+            }>(key);
+            if (cached) {
+              if (cached.fingerprint !== fingerprint)
+                throw new Error("相同操作编号不能用于不同内容");
+              return cached.result;
+            }
+            repo = tx as Repository;
+            service = new ResearchService(tx);
+            conversation = new ConversationService(tx);
+            notebook = new ResearchNotebook(tx);
+            const output = await callback(input as z.output<z.ZodObject<S>>);
+            if (!output.isError)
+              await (tx as Repository).setSetting(key, {
+                fingerprint,
+                result: output,
+              });
+            return output;
+          });
+        },
+      );
+    };
+    registerTool(
       "research_state",
       {
         annotations: {
@@ -134,8 +308,32 @@ export function createMcpHandler(
       async () => {
         const bundle = await repo.getBundle(taskId);
         const state = await conversation.state(taskId);
+        const research = await notebook.state(taskId);
         return result({
           ...bundle,
+          toolAvailability: {
+            searchProviders: (["tavily", "exa"] as const).filter(
+              (name) =>
+                credentials?.providers[name].enabled &&
+                credentials.providers[name].apiKey,
+            ),
+            dynamicPages: Boolean(
+              credentials?.providers.firecrawl.enabled &&
+                credentials.providers.firecrawl.apiKey,
+            ),
+            structuredPdf: Boolean(credentials?.doclingEnabled),
+            secDisclosures: Boolean(credentials?.secUserAgent),
+          },
+          research: {
+            ...research,
+            searches: research.searches.map(({ results, ...entry }) => ({
+              ...entry,
+              resultCount: results.length,
+            })),
+            searchResultsTool: "research_searches",
+          },
+          investigations: await repo.listEntities(taskId, "investigations"),
+          calculations: await repo.listEntities(taskId, "calculations"),
           conversation: {
             ...state,
             messages: state.messages.slice(-20),
@@ -148,7 +346,29 @@ export function createMcpHandler(
         });
       },
     );
-    server.registerTool(
+    registerTool(
+      "research_searches",
+      {
+        description:
+          "Read recorded search results by query ID or page. Dates remain discovery hints; source_fetch is required before citing.",
+        inputSchema: {
+          ids: z.array(z.string().uuid()).max(10).optional(),
+          offset: z.number().int().min(0).default(0),
+          limit: z.number().int().min(1).max(10).default(3),
+        },
+      },
+      async ({ ids, offset, limit }) => {
+        const searches = (await notebook.state(taskId)).searches.filter(
+          (item) => !ids || ids.includes(item.id),
+        );
+        return result({
+          records: searches.slice(offset, offset + limit),
+          total: searches.length,
+          nextOffset: offset + limit < searches.length ? offset + limit : null,
+        });
+      },
+    );
+    registerTool(
       "ask_user",
       {
         description:
@@ -170,7 +390,7 @@ export function createMcpHandler(
         });
       },
     );
-    server.registerTool(
+    registerTool(
       "present_plan",
       {
         description:
@@ -202,7 +422,7 @@ export function createMcpHandler(
         });
       },
     );
-    server.registerTool(
+    registerTool(
       "progress",
       {
         description:
@@ -222,7 +442,7 @@ export function createMcpHandler(
         return result({ recorded: true });
       },
     );
-    server.registerTool(
+    registerTool(
       "deliver",
       {
         description:
@@ -245,7 +465,7 @@ export function createMcpHandler(
         });
       },
     );
-    server.registerTool(
+    registerTool(
       "evidence_list",
       {
         annotations: {
@@ -284,7 +504,7 @@ export function createMcpHandler(
         );
       },
     );
-    server.registerTool(
+    registerTool(
       "source_fetch",
       {
         annotations: {
@@ -299,20 +519,38 @@ export function createMcpHandler(
           url: z.string().url(),
           directed: z.boolean().default(false),
           sourceGroup: z.string().max(300).optional(),
+          searchId: z.string().uuid().optional(),
         },
       },
-      async ({ url, directed, sourceGroup }) => {
+      async ({ url, directed, sourceGroup, searchId }) => {
         await guard();
+        if (task.researchVersion === 2)
+          await notebook.assertSearchAllowed(taskId);
+        const query = searchId
+          ? (
+              await repo.listEntities<SearchRecord>(taskId, "search_records")
+            ).find((item) => item.id === searchId)
+          : undefined;
+        if (
+          searchId &&
+          (!query ||
+            !query.results.some(
+              (item) => new URL(item.url).href === new URL(url).href,
+            ))
+        )
+          throw new Error("查询记录中没有这个来源地址");
         await repo.appendEvent(taskId, "tool", {
           name: "source_fetch",
           status: "running",
           url,
         });
-        const document = await fetchSource(url, {
+        const document = await (providers
+          ? providers.fetch.bind(providers)
+          : fetchSource)(url, {
           dataDir: options.dataDir,
           signal: executionSignal,
         });
-        return repo.withTaskTransaction(taskId, async (tx) => {
+        return commitNetwork(async (tx) => {
           executionSignal?.throwIfAborted();
           const latest = await tx.getTask(taskId);
           if (latest?.status !== "running") throw new Error("任务已停止");
@@ -323,7 +561,12 @@ export function createMcpHandler(
           const duplicate = existing.find(
             (e) => e.contentHash === document.contentHash,
           );
-          if (duplicate)
+          if (duplicate) {
+            await tx.appendEvent(taskId, "evidence.discovered", {
+              evidenceId: duplicate.id,
+              searchId: searchId ?? null,
+              url,
+            });
             return result({
               ...duplicate,
               content: duplicate.content.slice(0, 40000),
@@ -333,15 +576,24 @@ export function createMcpHandler(
               nextOffset: duplicate.content.length > 40000 ? 40000 : null,
               deduplicated: true,
             });
+          }
           const frozen = await tx.listEntities(taskId, "consensus");
           const evidence = Evidence.parse({
             id: randomUUID(),
             taskId,
             ...document,
             sourceGroup: sourceGroup ?? document.publisher,
-            directed: directed || frozen.length > 0,
+            directed:
+              directed ||
+              (query && query.purpose !== "sampling") ||
+              frozen.length > 0,
             excerpt: document.content.slice(0, 1600),
-            metadata: { ...document.metadata, rawPath: document.rawPath },
+            metadata: {
+              ...document.metadata,
+              rawPath: document.rawPath,
+              ...(searchId ? { searchId } : {}),
+              researchCutoff: task.asOf,
+            },
           });
           await tx.saveEntity("evidence", evidence);
           await tx.updateTask(taskId, { revision: latest.revision + 1 });
@@ -366,7 +618,7 @@ export function createMcpHandler(
         });
       },
     );
-    server.registerTool(
+    registerTool(
       "source_date",
       {
         annotations: {
@@ -454,7 +706,7 @@ export function createMcpHandler(
         });
       },
     );
-    server.registerTool(
+    registerTool(
       "criteria_freeze",
       {
         annotations: {
@@ -472,7 +724,7 @@ export function createMcpHandler(
         return result(await service.freezeCriteria(taskId, input));
       },
     );
-    server.registerTool(
+    registerTool(
       "claim_add",
       {
         annotations: {
@@ -490,7 +742,7 @@ export function createMcpHandler(
         return result(await service.addClaim(taskId, input));
       },
     );
-    server.registerTool(
+    registerTool(
       "consensus_freeze",
       {
         annotations: {
@@ -508,7 +760,7 @@ export function createMcpHandler(
         return result(await service.freezeConsensus(taskId, input));
       },
     );
-    server.registerTool(
+    registerTool(
       "hypothesis_add",
       {
         annotations: {
@@ -526,7 +778,7 @@ export function createMcpHandler(
         return result(await service.addHypothesis(taskId, input));
       },
     );
-    server.registerTool(
+    registerTool(
       "hypothesis_resolve",
       {
         annotations: {
@@ -544,7 +796,7 @@ export function createMcpHandler(
         return result(await service.resolveHypothesis(taskId, input));
       },
     );
-    server.registerTool(
+    registerTool(
       "report_save",
       {
         annotations: {
@@ -566,7 +818,7 @@ export function createMcpHandler(
         return result(saved);
       },
     );
-    server.registerTool(
+    registerTool(
       "research_assess",
       {
         annotations: {
@@ -584,7 +836,22 @@ export function createMcpHandler(
         return result(await service.assess(taskId));
       },
     );
-    server.registerTool(
+    registerTool(
+      "chart_save",
+      {
+        description:
+          "Generate an immutable bar/line chart from saved calculations. Use matching units, explicit periods and original sources. Cite the returned [figure:UUID] as its own paragraph in the report.",
+        inputSchema: chartInputSchema.shape,
+      },
+      async (input) => {
+        await guard();
+        const figure = await new ChartService(repo, {
+          dataDir: options.dataDir,
+        }).save(taskId, input, { signal: executionSignal });
+        return result({ figureId: figure.id, reference: figure.reference });
+      },
+    );
+    registerTool(
       "calculate",
       {
         annotations: {
@@ -666,11 +933,286 @@ export function createMcpHandler(
           executionSignal?.throwIfAborted();
           if ((await tx.getTask(taskId))?.status !== "running")
             throw new Error("任务已停止");
+          const id = randomUUID();
+          await tx.saveEntity("calculations", {
+            id,
+            taskId,
+            createdAt: new Date().toISOString(),
+            ...calculation,
+          });
+          Object.assign(calculation, { id });
           await tx.appendEvent(taskId, "calculation", calculation);
         });
         return result(calculation);
       },
     );
+
+    registerTool(
+      "sampling_plan_save",
+      {
+        description:
+          "Register the public-source sampling plan before any searches. Revisions require a reason and preserve history.",
+        inputSchema: samplingPlanInputSchema.shape,
+      },
+      async (input) => {
+        await guard();
+        return result(await notebook.saveSamplingPlan(taskId, input));
+      },
+    );
+    registerTool(
+      "proposition_save",
+      {
+        description:
+          "Register a stable research proposition with entity, metric, geography, period and direction. Reuse its id for all comparable claims.",
+        inputSchema: propositionInputSchema.shape,
+      },
+      async (input) => {
+        await guard();
+        return result(await notebook.saveProposition(taskId, input));
+      },
+    );
+    registerTool(
+      "source_link",
+      {
+        description:
+          "Record a verified relationship between a source and its original source; supply the actual attribution quote.",
+        inputSchema: sourceLinkInputSchema.shape,
+      },
+      async (input) => {
+        await guard();
+        return result(await notebook.linkSource(taskId, input));
+      },
+    );
+    registerTool(
+      "research_work_update",
+      {
+        description:
+          "Persist unresolved questions, conflicting evidence, rejected hypotheses and next actions with evidence references. Read it after interruption.",
+        inputSchema: researchWorkInputSchema.shape,
+      },
+      async (input) => {
+        await guard();
+        return result(await notebook.updateWork(taskId, input));
+      },
+    );
+    registerTool(
+      "report_outline_save",
+      {
+        description:
+          "Save the report analysis structure and key claims with evidence and calculation IDs before writing the full report. Identify remaining gaps.",
+        inputSchema: reportOutlineInputSchema.shape,
+      },
+      async (input) => {
+        await guard();
+        return result(await notebook.saveOutline(taskId, input));
+      },
+    );
+    registerTool(
+      "web_search",
+      {
+        description:
+          "Discover PUBLIC URLs using Tavily, or Exa for complementary coverage. Snippets and provider dates are discovery hints, not evidence. Sampling plan must exist; directed and counter-evidence queries require frozen consensus.",
+        inputSchema: {
+          query: z.string().min(3).max(2000),
+          provider: z.enum(["tavily", "exa"]).default("tavily"),
+          purpose: z.enum(["sampling", "directed", "counter_evidence"]),
+          propositionId: z.string().uuid().optional(),
+          domains: z.array(z.string().max(200)).max(20).optional(),
+          language: z.enum(["zh", "en"]).optional(),
+          startDate: z.string().optional(),
+          endDate: z.string().optional(),
+          limit: z.number().int().min(1).max(20).default(8),
+        },
+      },
+      async (input) => {
+        await guard();
+        await notebook.assertSearchAllowed(taskId);
+        if (!providers) throw new Error("请在研究工具设置中配置搜索 API");
+        const filters = {
+          domains: input.domains,
+          language: input.language,
+          startDate: input.startDate,
+          endDate: input.endDate ?? task.asOf.slice(0, 10),
+        };
+        if (filters.endDate > task.asOf.slice(0, 10))
+          throw new Error("搜索截止日期不能超过研究截止时间");
+        // Validate phase before spending provider credits, then preserve both success and failure.
+        const frozen = await repo.listEntities(taskId, "consensus");
+        if (input.purpose !== "sampling" && !frozen.length)
+          throw new Error("请先冻结共识样本，再开展定向调查");
+        if (input.purpose === "sampling" && frozen.length)
+          throw new Error("共识已冻结，请标记后续定向调查");
+        let response: Awaited<ReturnType<ResearchProviders["search"]>>;
+        try {
+          response = await providers.search(
+            {
+              query: input.query,
+              provider: input.provider,
+              limit: input.limit,
+              ...filters,
+            },
+            executionSignal,
+          );
+        } catch (error) {
+          return commitNetwork(async (tx) => {
+            const message =
+              error instanceof Error
+                ? error.message.slice(0, 1000)
+                : "搜索服务失败";
+            const saved = await new ResearchNotebook(tx).recordSearch(taskId, {
+              provider: input.provider,
+              query: input.query,
+              purpose: input.purpose,
+              propositionId: input.propositionId,
+              filters,
+              results: [],
+              status: "failed",
+              error: message,
+            });
+            return {
+              ...result({ searchId: saved.id, error: message }),
+              isError: true,
+            };
+          });
+        }
+        return commitNetwork(async (tx) => {
+          const saved = await new ResearchNotebook(tx).recordSearch(taskId, {
+            ...response,
+            purpose: input.purpose,
+            propositionId: input.propositionId,
+            filters,
+            status: "succeeded",
+          });
+          return result({
+            ...response,
+            searchId: saved.id,
+            notice:
+              "Search results are discovery leads. Fetch originals before citing.",
+          });
+        });
+      },
+    );
+    const secSchema = {
+      cik: z.string().regex(/^\d{1,10}$/),
+      asOf: z.string().datetime().optional(),
+      purpose: z.enum(["sampling", "directed", "counter_evidence"]),
+      propositionId: z.string().uuid().optional(),
+    };
+    const secQuery = async (
+      input: z.infer<z.ZodObject<typeof secSchema>>,
+      kind: string,
+      execute: (asOf: string) => Promise<{
+        sourceUrl: string;
+        usage: Record<string, unknown>;
+        records?: Array<Record<string, unknown>>;
+        warnings?: string[];
+        retrievedAt?: string;
+      }>,
+    ) => {
+      await guard();
+      await notebook.assertSearchAllowed(taskId);
+      const asOf = input.asOf ?? task.asOf;
+      if (Date.parse(asOf) > Date.parse(task.asOf))
+        throw new Error("查询时间不能超过研究截止时间");
+      const frozen = await repo.listEntities(taskId, "consensus");
+      if ((input.purpose === "sampling") === Boolean(frozen.length))
+        throw new Error("查询用途与共识冻结状态不匹配");
+      const record = {
+        provider: "sec" as const,
+        query: kind + " CIK " + input.cik,
+        purpose: input.purpose,
+        propositionId: input.propositionId,
+        filters: { ...input, asOf },
+      };
+      let response: Awaited<ReturnType<typeof execute>>;
+      try {
+        response = await execute(asOf);
+      } catch (error) {
+        return commitNetwork(async (tx) => {
+          const message =
+            error instanceof Error
+              ? error.message.slice(0, 1000)
+              : "SEC 查询失败";
+          const saved = await new ResearchNotebook(tx).recordSearch(taskId, {
+            ...record,
+            results: [],
+            status: "failed",
+            error: message,
+          });
+          return {
+            ...result({ searchId: saved.id, error: message }),
+            isError: true,
+          };
+        });
+      }
+      return commitNetwork(async (tx) => {
+        const saved = await new ResearchNotebook(tx).recordSearch(taskId, {
+          ...record,
+          results: response.records
+            ? response.records.map((item) => {
+                const filing = z
+                  .object({
+                    url: z.string().url(),
+                    form: z.string(),
+                    filed: z.string(),
+                  })
+                  .parse(item);
+                return {
+                  url: filing.url,
+                  title: filing.form,
+                  publishedAt: filing.filed,
+                  dateBasis: "regulatory_filing_date",
+                };
+              })
+            : [{ url: response.sourceUrl, title: kind }],
+          status: "succeeded",
+          usage: response.usage,
+          warnings: response.warnings,
+          searchedAt: response.retrievedAt,
+        });
+        return result({ ...response, searchId: saved.id });
+      });
+    };
+    registerTool(
+      "company_filings",
+      {
+        description:
+          "Find SEC original filings before the research cutoff. Register sampling first and fetch original filing URLs before citing.",
+        inputSchema: {
+          ...secSchema,
+          forms: z.array(z.string()).max(10).optional(),
+          limit: z.number().int().min(1).max(100).optional(),
+        },
+      },
+      async (input) =>
+        secQuery(input, "SEC filings", (asOf) => {
+          if (!providers) throw new Error("请配置研究工具");
+          return providers.filings(
+            { cik: input.cik, asOf, forms: input.forms, limit: input.limit },
+            executionSignal,
+          );
+        }),
+    );
+    registerTool(
+      "company_facts",
+      {
+        description:
+          "Read SEC structured financial observations with filing dates, units and periods. Verify original filings and preserve each revision's accession.",
+        inputSchema: {
+          ...secSchema,
+          concepts: z.array(z.string()).max(30).optional(),
+        },
+      },
+      async (input) =>
+        secQuery(input, "SEC company facts", (asOf) => {
+          if (!providers) throw new Error("请配置研究工具");
+          return providers.companyFacts(
+            { cik: input.cik, asOf, concepts: input.concepts },
+            executionSignal,
+          );
+        }),
+    );
+
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
     });

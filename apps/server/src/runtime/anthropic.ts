@@ -510,7 +510,12 @@ export class AnthropicRuntime {
     try {
       signal?.throwIfAborted();
       await client.connect(transport);
-      return await client.callTool({ name, arguments: args });
+      const timeout = name === "source_fetch" ? 200_000 : 120_000;
+      return await client.callTool({ name, arguments: args }, undefined, {
+        signal,
+        timeout,
+        maxTotalTimeout: timeout,
+      });
     } finally {
       await client.close().catch(() => undefined);
     }

@@ -19,9 +19,12 @@ import { ZodError, z } from "zod";
 import { Auth, Username } from "./auth.js";
 import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
+import type { ChartService } from "./domain/chart.js";
+import { ResearchNotebook } from "./domain/research.js";
 import type { ModelAccess } from "./model-access.js";
 import type { ModelRegistry } from "./model-registry.js";
 import { exportMarkdown } from "./report-markdown.js";
+import { type ToolSettings, ToolSettingsInput } from "./tool-settings.js";
 
 export interface ApplicationServices {
   repo: Repository;
@@ -35,14 +38,23 @@ export interface ApplicationServices {
   enqueueTitle?(taskId: string): Promise<void>;
   receive?(taskId: string): Promise<void>;
   cancel(taskId: string): Promise<void>;
-  proposeStrategy(rationale: string): Promise<unknown>;
-  evaluateStrategy(id: string): Promise<unknown>;
-  inspectEvaluation(id: string): Promise<unknown>;
-  activateStrategy(id: string, runId: string): Promise<unknown>;
+  proposeStrategy(rationale: string, ownerId: string): Promise<unknown>;
+  evaluateStrategy(id: string, ownerId: string): Promise<unknown>;
+  inspectEvaluation(id: string, ownerId: string): Promise<unknown>;
+  activateStrategy(
+    id: string,
+    runId: string,
+    ownerId: string,
+  ): Promise<unknown>;
+  listStrategies?(ownerId: string): Promise<unknown[]>;
+  listStrategyRuns?(id: string, ownerId: string): Promise<unknown[]>;
   mcp(request: unknown, reply: unknown): Promise<unknown>;
   exportPdf?(taskId: string): Promise<Buffer>;
   modelRegistry?: ModelRegistry;
   modelAccess?: ModelAccess;
+  toolSettings?: ToolSettings;
+  charts?: ChartService;
+  ready?(): boolean;
   builtinModels?(
     ownerId?: string,
   ): Promise<import("./model-registry.js").BuiltinModel[]>;
@@ -159,6 +171,7 @@ export async function createApp(services: ApplicationServices) {
     if (
       [
         "/api/health",
+        "/api/ready",
         "/api/session",
         "/api/auth/setup",
         "/api/auth/register",
@@ -173,9 +186,80 @@ export async function createApp(services: ApplicationServices) {
   });
   app.get("/api/health", async () => ({
     status: "ok",
-    release: process.env.RENDER_GIT_COMMIT ?? null,
+    release:
+      process.env.RENDER_GIT_COMMIT ??
+      process.env.APP_RELEASE ??
+      process.env.BUILD_GIT_COMMIT ??
+      null,
+    researchVersion: 2,
     modelConfigurationVersion: 2,
   }));
+  app.get("/api/ready", async (_request, reply) => {
+    try {
+      await services.repo.pool.query("SELECT 1");
+      if (services.ready && !services.ready())
+        return reply.code(503).send({ status: "starting" });
+      return {
+        status: "ready",
+        database: true,
+        queue: services.ready?.() ?? null,
+      };
+    } catch {
+      return reply.code(503).send({ status: "unavailable" });
+    }
+  });
+  app.get("/api/tool-settings", async (request) => {
+    if (!services.toolSettings)
+      throw Object.assign(new Error("研究工具服务尚未配置"), {
+        statusCode: 503,
+      });
+    return services.toolSettings.get((await currentAccount(request)).id);
+  });
+  app.put("/api/tool-settings", async (request) => {
+    if (!services.toolSettings)
+      throw Object.assign(new Error("研究工具服务尚未配置"), {
+        statusCode: 503,
+      });
+    return services.toolSettings.save(
+      (await currentAccount(request)).id,
+      ToolSettingsInput.parse(request.body),
+    );
+  });
+  app.get("/api/research/:id/research-state", async (request) => {
+    const { id } = z.object({ id: identifier }).parse(request.params);
+    await ownedTask(request, id);
+    return {
+      ...(await new ResearchNotebook(services.repo).state(id)),
+      investigations: await services.repo.listEntities(id, "investigations"),
+      audits: await services.repo.listEntities(id, "claim_audits"),
+      calculations: await services.repo.listEntities(id, "calculations"),
+      usage: await services.repo.getSetting("execution-usage:" + id),
+    };
+  });
+  app.get("/api/research/:id/figures/:figureId", async (request) => {
+    const { id, figureId } = z
+      .object({ id: identifier, figureId: identifier })
+      .parse(request.params);
+    await ownedTask(request, id);
+    if (!services.charts)
+      throw Object.assign(new Error("图表服务未配置"), { statusCode: 503 });
+    return services.charts.get(id, figureId);
+  });
+  app.get(
+    "/api/research/:id/figures/:figureId/image",
+    async (request, reply) => {
+      const { id, figureId } = z
+        .object({ id: identifier, figureId: identifier })
+        .parse(request.params);
+      await ownedTask(request, id);
+      if (!services.charts)
+        throw Object.assign(new Error("图表服务未配置"), { statusCode: 503 });
+      return reply
+        .type("image/png")
+        .header("Cache-Control", "private, no-store")
+        .send(await services.charts.readImage(id, figureId));
+    },
+  );
   app.get("/api/session", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     const user = await auth.user(request);
@@ -349,6 +433,7 @@ export async function createApp(services: ApplicationServices) {
       input,
       {
         interactionMode: "interactive",
+        researchVersion: 2,
       },
       user.id,
     );
@@ -502,7 +587,11 @@ export async function createApp(services: ApplicationServices) {
     await assertModelSelection(user.id, input.model);
     const task = await services.repo.createTask(
       { ...input, language: input.language ?? parent.language },
-      { interactionMode: "interactive", parentTaskId: id },
+      {
+        researchVersion: 2,
+        interactionMode: "interactive",
+        parentTaskId: id,
+      },
       user.id,
     );
     await conversation.acceptMessage(task.id, {
@@ -622,7 +711,17 @@ export async function createApp(services: ApplicationServices) {
           "Content-Disposition",
           'attachment; filename="research-' + id + '.json"',
         )
-        .send(bundle);
+        .send({
+          ...bundle,
+          research: await new ResearchNotebook(services.repo).state(id),
+          investigations: await services.repo.listEntities(
+            id,
+            "investigations",
+          ),
+          audits: await services.repo.listEntities(id, "claim_audits"),
+          calculations: await services.repo.listEntities(id, "calculations"),
+          figures: await services.repo.listEntities(id, "figures"),
+        });
     if (format === "pdf") {
       if (!services.exportPdf)
         return reply.code(503).send({ error: "PDF 导出尚未就绪" });
@@ -664,42 +763,59 @@ export async function createApp(services: ApplicationServices) {
         "Content-Disposition",
         'attachment; filename="research-' + id + '.md"',
       )
-      .send(exportMarkdown(bundle));
+      .send(
+        exportMarkdown(
+          bundle,
+          await services.charts?.exportAssets(id, bundle.task.reportMarkdown),
+        ),
+      );
   });
-  app.get("/api/strategies", async () => ({
-    strategies: await services.repo.listStrategies(),
+  app.get("/api/strategies", async (request) => ({
+    strategies: services.listStrategies
+      ? await services.listStrategies((await currentAccount(request)).id)
+      : (await services.repo.listStrategies()).filter(
+          (item) => item.status === "active",
+        ),
   }));
   app.post("/api/strategies/propose", async (request) => {
     const { rationale } = z
       .object({ rationale: z.string().min(5).max(4000) })
       .parse(request.body);
-    return services.proposeStrategy(rationale);
+    return services.proposeStrategy(
+      rationale,
+      (await currentAccount(request)).id,
+    );
   });
   app.get("/api/strategies/:id/evaluations", async (request) => {
     const { id } = z.object({ id: z.string().max(100) }).parse(request.params);
-    const { evaluationTaskset } = await import("./domain/index.js");
     return {
-      runs: (
-        await services.repo.listStrategyEvaluationRuns(
-          evaluationTaskset.version,
-        )
-      ).filter((run) => run.candidateStrategyId === id),
+      runs:
+        (await services.listStrategyRuns?.(
+          id,
+          (
+            await currentAccount(request)
+          ).id,
+        )) ?? [],
     };
   });
   app.get("/api/evaluations/:id", async (request) => {
     const { id } = z.object({ id: identifier }).parse(request.params);
-    return services.inspectEvaluation(id);
+    return services.inspectEvaluation(id, (await currentAccount(request)).id);
   });
   app.post("/api/strategies/:id/evaluate", async (request) => {
     const { id } = z.object({ id: z.string().max(100) }).parse(request.params);
-    return services.evaluateStrategy(id);
+    return services.evaluateStrategy(id, (await currentAccount(request)).id);
   });
   app.post("/api/strategies/:id/activate", async (request) => {
     const { id } = z.object({ id: z.string().max(100) }).parse(request.params);
     const { runId } = z
       .object({ runId: z.string().uuid() })
       .parse(request.body);
-    return services.activateStrategy(id, runId);
+    return services.activateStrategy(
+      id,
+      runId,
+      (await currentAccount(request)).id,
+    );
   });
   app.route({
     method: ["GET", "POST", "DELETE"],

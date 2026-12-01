@@ -10,9 +10,11 @@ import type {
   TaskCriteria,
 } from "@consensus/contracts";
 import { programmaticAssessment, RUBRIC_VERSION } from "./assessment.js";
+import { type ResearchFigure, validateFigureReferences } from "./chart.js";
 import { DomainError } from "./errors.js";
 import {
   assertReportCitations,
+  citationText,
   contextHash,
   getEvidence,
   normalizeActor,
@@ -24,6 +26,17 @@ import {
   validateClaim,
   validateTaskTime,
 } from "./integrity.js";
+import {
+  type ClaimAuditInput,
+  ResearchNotebook,
+  registeredSamplingPlans,
+  requireProposition,
+  researchReviewHash,
+  type SearchRecord,
+  type SourceLink,
+  sourceFamilyIds,
+  validateEvidenceLocations,
+} from "./research.js";
 import {
   buildIndependentReviewRequest,
   type IndependentReviewRequest,
@@ -186,7 +199,32 @@ export class ResearchService {
       );
     return this.serial(taskId, async (repo, bundle) => {
       this.assertWritable(bundle.task);
+      const plans = await registeredSamplingPlans(repo, bundle.task);
+      if (plans.length && !value.propositionId)
+        throw new DomainError(
+          "PROPOSITION_REQUIRED",
+          "该研究的观点必须绑定已登记的明确命题。",
+        );
+      if (value.propositionId) {
+        const proposition = await requireProposition(
+          repo,
+          taskId,
+          value.propositionId,
+        );
+        value.subject = proposition.label;
+      }
       validateClaim(value, bundle, this.now());
+      if (plans.length && !value.evidenceLocations?.length)
+        value.evidenceLocations = value.evidenceIds.map((evidenceId) => ({
+          evidenceId,
+          quote: value.quote,
+        }));
+      validateEvidenceLocations(
+        value.evidenceLocations ?? [],
+        bundle,
+        this.now(),
+        value.evidenceIds,
+      );
       const existing = bundle.claims.find(
         (c) =>
           normalizeActor(c.actor) === normalizeActor(value.actor) &&
@@ -358,7 +396,36 @@ export class ResearchService {
         limitations.push(
           `${bundle.claims.length - eligible.length} 条论断因无法确认截止时间前已公开而未进入分布。`,
         );
-      const snapshot: ConsensusSnapshot = {
+      const plans = await registeredSamplingPlans(repo, bundle.task);
+      const plan = plans.sort((a, b) => b.version - a.version)[0];
+      const links = await repo.listEntities<SourceLink>(taskId, "source_links");
+      if (plan) {
+        const pending = claims.flatMap((c) => c.evidenceIds),
+          seen = new Set<string>();
+        while (pending.length) {
+          const sourceId = pending.pop();
+          if (!sourceId) continue;
+          if (seen.has(sourceId)) continue;
+          seen.add(sourceId);
+          for (const link of links.filter((l) => l.evidenceId === sourceId)) {
+            getEvidence([link.originalEvidenceId], bundle, this.now(), true);
+            extraEvidence.push(link.originalEvidenceId);
+            pending.push(link.originalEvidenceId);
+          }
+        }
+        if (claims.some((c) => !c.propositionId))
+          throw new DomainError(
+            "CONSENSUS_PROPOSITION_REQUIRED",
+            "共识样本中的观点必须绑定明确命题。",
+          );
+        limitations.push(
+          "独立信源按有依据的转载关系归并；原始信源数量和观点主体数量分别计算。",
+        );
+      }
+      const snapshot: ConsensusSnapshot & {
+        samplingPlanId?: string;
+        sourceFamilyIds?: string[];
+      } = {
         id: randomUUID(),
         taskId,
         asOf: bundle.task.asOf,
@@ -375,6 +442,15 @@ export class ResearchService {
         summary: value.summary,
         limitations,
         positions,
+        ...(plan
+          ? {
+              samplingPlanId: plan.id,
+              sourceFamilyIds: sourceFamilyIds(
+                claims.flatMap((c) => c.evidenceIds),
+                links,
+              ),
+            }
+          : {}),
       };
       await repo.saveEntity("consensus", snapshot);
       await this.changed(repo, bundle.task, "consensus.frozen", {
@@ -397,11 +473,89 @@ export class ResearchService {
 
     return this.serial(taskId, async (repo, bundle) => {
       this.assertWritable(bundle.task);
-      if (!bundle.consensus.some((c) => c.id === value.consensusId))
+      const frozenConsensus = bundle.consensus.find(
+        (c) => c.id === value.consensusId,
+      );
+      if (!frozenConsensus)
         throw new DomainError(
           "HYPOTHESIS_WITHOUT_CONSENSUS",
           "假设必须绑定当前任务已冻结的共识。",
         );
+      const plans = await registeredSamplingPlans(repo, bundle.task);
+      if (plans.length) {
+        if (!value.propositionId)
+          throw new DomainError(
+            "HYPOTHESIS_PROPOSITION_REQUIRED",
+            "候选假设必须绑定冻结共识中的具体命题。",
+          );
+        await requireProposition(repo, taskId, value.propositionId);
+        const snapshot = frozenConsensus;
+        if (
+          !bundle.claims.some(
+            (c) =>
+              c.propositionId === value.propositionId &&
+              snapshot.claimIds.includes(c.id),
+          )
+        )
+          throw new DomainError(
+            "HYPOTHESIS_PROPOSITION_NOT_FROZEN",
+            "假设绑定的命题没有进入所引用的冻结共识。",
+          );
+        if (!value.competingExplanations?.length)
+          throw new DomainError(
+            "COMPETING_EXPLANATION_REQUIRED",
+            "候选假设需要记录并检查竞争解释。",
+          );
+        if (!value.counterSearchIds?.length)
+          throw new DomainError(
+            "COUNTER_SEARCH_REQUIRED",
+            "反证调查需要引用实际执行的检索记录。",
+          );
+        uniqueIds(value.counterSearchIds, "反证检索");
+        const searches = await repo.listEntities<SearchRecord>(
+          taskId,
+          "search_records",
+        );
+        if (
+          value.counterSearchIds.some(
+            (id) =>
+              !searches.some(
+                (s) =>
+                  s.id === id &&
+                  s.purpose === "counter_evidence" &&
+                  s.status === "succeeded" &&
+                  s.propositionId === value.propositionId,
+              ),
+          )
+        )
+          throw new DomainError(
+            "INVALID_COUNTER_SEARCH",
+            "反证检索必须是当前命题实际成功执行的搜索，失败或其他命题的记录不能作为依据。",
+          );
+        if (!value.evidenceLocations?.length)
+          throw new DomainError(
+            "HYPOTHESIS_LOCATIONS_REQUIRED",
+            "候选假设需要登记支持证据与反证的具体引文位置。",
+          );
+        const located = new Set(
+          value.evidenceLocations.map((l) => l.evidenceId),
+        );
+        if (
+          [...value.evidenceIds, ...value.counterEvidenceIds].some(
+            (id) => !located.has(id),
+          )
+        )
+          throw new DomainError(
+            "HYPOTHESIS_LOCATION_MISSING",
+            "每份支持证据与反证都需要可定位的引文。",
+          );
+      }
+      validateEvidenceLocations(
+        value.evidenceLocations ?? [],
+        bundle,
+        this.now(),
+        [...value.evidenceIds, ...value.counterEvidenceIds],
+      );
       getEvidence(
         [...new Set([...value.evidenceIds, ...value.counterEvidenceIds])],
         bundle,
@@ -519,7 +673,67 @@ export class ResearchService {
     const value = reportInputSchema.parse({ markdown });
     return this.serial(taskId, async (repo, bundle) => {
       this.assertWritable(bundle.task);
+      const notebook = new ResearchNotebook(repo, { now: this.now });
+      const research = await notebook.reviewContext(taskId);
+      if (
+        research &&
+        !research.outline?.sections.some((s) => s.keyClaims.length)
+      )
+        throw new DomainError(
+          "REPORT_OUTLINE_REQUIRED",
+          "保存报告前需要登记包含关键论断与证据的分析结构。",
+        );
       const citations = assertReportCitations(value.markdown, bundle.evidence);
+      validateFigureReferences(
+        bundle,
+        await repo.listEntities<ResearchFigure>(taskId, "figures"),
+        value.markdown,
+        this.now(),
+      );
+      if (research?.outline) {
+        const prose = normalizeQuote(citationText(value.markdown));
+        if (
+          research.outline.sections
+            .flatMap((section) => section.keyClaims)
+            .some((claim) => !prose.includes(normalizeQuote(claim.statement)))
+        )
+          throw new DomainError(
+            "OUTLINE_CLAIM_NOT_IN_REPORT",
+            "报告正文需要保留分析结构中的关键论断原句；措辞变化时请先更新报告结构。",
+          );
+        const usedCalculationIds = new Set(
+          research.outline.sections.flatMap(
+            (section) => section.calculationIds,
+          ),
+        );
+        for (const calculation of research.calculations ?? []) {
+          if (!usedCalculationIds.has(calculation.id)) continue;
+          if (
+            calculation.evidenceIds.some(
+              (id) => !citations.evidenceIds.includes(id),
+            )
+          )
+            throw new DomainError(
+              "UNREFERENCED_CALCULATION_EVIDENCE",
+              "报告缺少已使用计算的原始来源引用。",
+              { calculationId: calculation.id },
+            );
+        }
+      }
+
+      if (
+        research?.outline &&
+        research.outline.sections
+          .flatMap((s) => s.keyClaims)
+          .some(
+            (c) =>
+              !c.evidenceIds.some((id) => citations.evidenceIds.includes(id)),
+          )
+      )
+        throw new DomainError(
+          "UNREFERENCED_OUTLINE_EVIDENCE",
+          "报告缺少某项关键论断的来源引用，请核查分析结构与正文。",
+        );
       getEvidence(citations.evidenceIds, bundle, this.now());
       if (value.markdown === bundle.task.reportMarkdown) return bundle.task;
       const task = await repo.updateTask(taskId, {
@@ -549,9 +763,11 @@ export class ResearchService {
   async prepareIndependentReview(
     taskId: string,
   ): Promise<IndependentReviewRequest> {
-    return buildIndependentReviewRequest(
-      await this.taskBundle(this.repo, taskId),
-    );
+    const bundle = await this.taskBundle(this.repo, taskId);
+    const research = await new ResearchNotebook(this.repo, {
+      now: this.now,
+    }).reviewContext(taskId);
+    return buildIndependentReviewRequest(bundle, { research });
   }
   /** Trusted runtime only. Do not expose this method as a model/MCP write tool. */
   async saveIndependentReview(
@@ -579,7 +795,84 @@ export class ResearchService {
           "REVIEW_CONTEXT_NOT_ISOLATED",
           "独立复核必须使用与研究执行不同的上下文。",
         );
+      const research = await new ResearchNotebook(repo, {
+        now: this.now,
+      }).reviewContext(taskId);
+      if (
+        request.researchContextHash !==
+        (research ? researchReviewHash(research) : undefined)
+      )
+        throw new DomainError(
+          "STALE_INDEPENDENT_REVIEW",
+          "复核中的采样、检索或报告结构记录已变化，需要重新复核。",
+          {},
+          409,
+        );
       const output = parseIndependentReviewOutput(raw, bundle);
+      const audits: ClaimAuditInput[] = output.claimAudits ?? [];
+      if (research) {
+        const outlineClaims =
+          research.outline?.sections.flatMap((s) => s.keyClaims) ?? [];
+        if (!outlineClaims.length)
+          throw new DomainError(
+            "REPORT_OUTLINE_REQUIRED",
+            "独立核查需要包含关键论断的报告结构。",
+          );
+        for (const audit of audits) {
+          if (!audit.outlineClaimId) continue;
+          const claim = outlineClaims.find(
+            (item) => item.id === audit.outlineClaimId,
+          );
+          if (
+            claim &&
+            normalizeQuote(audit.statement) !== normalizeQuote(claim.statement)
+          )
+            throw new DomainError(
+              "AUDIT_CLAIM_MISMATCH",
+              "核查原句必须与所关联的报告结构关键论断一致，不能用其他句子替代。",
+            );
+          if (
+            claim &&
+            audit.verdict === "supported" &&
+            !audit.evidenceLocations.some((location) =>
+              claim.evidenceIds.includes(location.evidenceId),
+            )
+          )
+            throw new DomainError(
+              "AUDIT_CLAIM_EVIDENCE_MISMATCH",
+              "支持性核查必须检查该关键论断实际引用的来源。",
+            );
+        }
+        const auditIds = audits.flatMap((a) =>
+          a.outlineClaimId ? [a.outlineClaimId] : [],
+        );
+        uniqueIds(auditIds, "报告关键论断核查");
+        if (
+          outlineClaims.some((c) => !auditIds.includes(c.id)) ||
+          auditIds.some((id) => !outlineClaims.some((c) => c.id === id))
+        )
+          throw new DomainError(
+            "INCOMPLETE_CLAIM_AUDIT",
+            "独立核查必须逐项覆盖当前报告结构的全部关键论断。",
+          );
+      }
+      for (const audit of audits) {
+        if (
+          !normalizeQuote(citationText(bundle.task.reportMarkdown)).includes(
+            normalizeQuote(audit.statement),
+          )
+        )
+          throw new DomainError(
+            "AUDIT_STATEMENT_NOT_IN_REPORT",
+            "核查记录中的论断必须是当前报告里的实际原句。",
+          );
+        validateEvidenceLocations(audit.evidenceLocations, bundle, this.now());
+        if (audit.verdict === "supported" && !audit.evidenceLocations.length)
+          throw new DomainError(
+            "AUDIT_EVIDENCE_REQUIRED",
+            "判定为有证据支持的报告论断需要具体引文。",
+          );
+      }
       const required = new Set(
         bundle.criteria.flatMap((c) =>
           c.criteria.filter((item) => item.required).map((item) => item.id),
@@ -589,6 +882,13 @@ export class ResearchService {
         (c) => !required.has(c.id) || c.result === "met",
       );
       const findings = [...output.findings];
+      for (const audit of audits.filter((a) => a.verdict !== "supported"))
+        findings.push({
+          code: `REPORT_CLAIM_${audit.verdict.toUpperCase()}`,
+          severity: "error",
+          message: `${audit.statement}：${audit.reason}`,
+          evidenceIds: audit.evidenceLocations.map((l) => l.evidenceId),
+        });
       for (const criterion of output.criteria.filter(
         (c) => required.has(c.id) && c.result !== "met",
       ))
@@ -627,6 +927,16 @@ export class ResearchService {
         },
       };
       await repo.saveEntity("assessments", assessment);
+      for (const audit of audits)
+        await repo.saveEntity("claim_audits", {
+          ...audit,
+          id: randomUUID(),
+          taskId,
+          revision: bundle.task.revision,
+          assessmentId: assessment.id,
+          reviewer: assessment.provenance,
+          createdAt: this.now().toISOString(),
+        });
       await repo.appendEvent(taskId, "assessment.independent", {
         assessmentId: assessment.id,
         revision: assessment.revision,

@@ -73,7 +73,7 @@ const options: EngineOptions = {
   databaseUrl: "postgres://unused",
   dataDir:
     process.platform === "win32"
-      ? "D:/Projects/consensus-agent/evals/.cache/engine-tests"
+      ? "D:/AgentData/consensus-agent/architecture-test/engine"
       : tmpdir(),
   executable: "not-executed",
   origin: "http://127.0.0.1:4311",
@@ -150,6 +150,8 @@ async function readyFixture(reviewScore = 4) {
   }));
   engine = new ResearchEngine(repo as unknown as Repository, options);
   await engine.start();
+  // Startup recovers the fixture task. Assertions below count scheduling during the tested action.
+  mock.queue.send.mockClear();
   const callback = mock.queue.work.mock.calls[0]?.[2] as (
     jobs: unknown[],
   ) => Promise<void>;
@@ -164,6 +166,86 @@ async function readyFixture(reviewScore = 4) {
     ]);
   return { ...prepared, engine, dispatch };
 }
+describe("account RSI model selection", () => {
+  it("pins the owner's default model with its official adapter and context profile", async () => {
+    const ownerId = randomUUID(),
+      providerId = randomUUID(),
+      repo = new MemoryRepository();
+    const modelAccess = {
+      auto: vi.fn(async () => ({
+        available: true,
+        source: "custom",
+        providerId,
+        modelId: "account-model",
+        message: "configured",
+      })),
+    };
+    const registry = {
+      getProvider: vi.fn(async () => ({
+        id: providerId,
+        protocol: "anthropic_messages",
+        baseUrl: "https://account-model.example.test/v1",
+        fullUrl: false,
+        modelId: "account-model",
+        enabled: true,
+        status: "available",
+        capabilities: { toolCalling: true },
+        configuration: {
+          adapter: "anthropic",
+          profile: { contextWindow: 200000 },
+        },
+      })),
+      apiKey: vi.fn(async () => "owner-test-credential"),
+    };
+    engine = new ResearchEngine(repo as unknown as Repository, {
+      ...options,
+      modelAccess: modelAccess as unknown as NonNullable<
+        EngineOptions["modelAccess"]
+      >,
+      modelRegistry: registry as unknown as NonNullable<
+        EngineOptions["modelRegistry"]
+      >,
+    });
+    const selected = await engine.strategyModel(ownerId);
+    expect(modelAccess.auto).toHaveBeenCalledWith(ownerId);
+    expect(registry.getProvider).toHaveBeenCalledWith(ownerId, providerId);
+    expect(registry.apiKey).toHaveBeenCalledWith(ownerId, providerId);
+    expect(selected.selection).toEqual({
+      mode: "explicit",
+      source: "custom",
+      providerId,
+      modelId: "account-model",
+    });
+    expect(selected.connection).toMatchObject({
+      protocol: "anthropic_messages",
+      adapter: "anthropic",
+      profile: { contextWindow: 200000 },
+      model: "account-model",
+      apiKey: "owner-test-credential",
+    });
+  });
+  it("requires an explicit configured API connection instead of spending a batch of platform trial tasks", async () => {
+    const ownerId = randomUUID(),
+      repo = new MemoryRepository();
+    engine = new ResearchEngine(repo as unknown as Repository, {
+      ...options,
+      defaultProvider: undefined,
+      modelAccess: {
+        auto: vi.fn(async () => ({
+          available: true,
+          source: "trial",
+          providerId: "platform-trial",
+          modelId: "trial-model",
+        })),
+      } as unknown as NonNullable<EngineOptions["modelAccess"]>,
+    });
+    await expect(engine.strategyModel(ownerId)).rejects.toMatchObject({
+      statusCode: 503,
+    });
+    expect(mock.run).not.toHaveBeenCalled();
+  });
+});
+
 describe("research lifecycle", () => {
   it("retains saved reports when a provider call fails", async () => {
     const { repo, task, dispatch } = await readyFixture();
@@ -290,6 +372,39 @@ describe("research lifecycle", () => {
     expect(result!.reportMarkdown).not.toBe("");
     expect(mock.review).not.toHaveBeenCalled();
   });
+  it("aborts active work before waiting for its task lock when cancellation races rendering", async () => {
+    const { repo, task, engine: running, dispatch } = await readyFixture();
+    let acquired!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      acquired = resolve;
+    });
+    let observedAbort = false;
+    mock.run.mockImplementationOnce(async (args: TurnOptions) =>
+      repo.withTaskTransaction(task.id, async () => {
+        acquired();
+        await new Promise<void>((resolve) =>
+          args.signal?.addEventListener(
+            "abort",
+            () => {
+              observedAbort = true;
+              resolve();
+            },
+            { once: true },
+          ),
+        );
+        args.signal?.throwIfAborted();
+        throw new Error("Cancellation did not stop simulated rendering");
+      }),
+    );
+    const work = dispatch();
+    await locked;
+    await running.cancel(task.id);
+    await work;
+    expect(observedAbort).toBe(true);
+    expect((await repo.getTask(task.id))?.status).toBe("cancelled");
+    expect(mock.review).not.toHaveBeenCalled();
+  });
+
   it("classifies a runtime interruption as interrupted rather than a research failure", async () => {
     const { repo, task, dispatch } = await readyFixture();
     mock.run.mockImplementationOnce(async (args: TurnOptions) => ({
@@ -301,6 +416,139 @@ describe("research lifecycle", () => {
     await dispatch();
     expect((await repo.getTask(task.id))!.status).toBe("interrupted");
   });
+  it("continues a step-limited research thread and accumulates distinct author and child turns without duplicate usage", async () => {
+    const { repo, task, dispatch } = await readyFixture();
+    await repo.setSetting(`evaluation-task:${task.id}`, {
+      model: "fixture-generator",
+      budget: { maxToolCalls: 100, maxTokens: 1000, maxRevisions: 3 },
+    });
+    const firstTurn = randomUUID(),
+      secondTurn = randomUUID(),
+      childTurn = randomUUID();
+    let authorThread: string | undefined;
+    const emitUsage = async (
+      threadId: string,
+      turnId: string,
+      total: Record<string, number>,
+      parentThreadId?: string,
+    ) => {
+      const onEvent = (mock.runtimeOptions.at(-1) as CodexRuntimeOptions)
+        .onEvent;
+      if (!onEvent) throw new Error("Expected runtime budget callback");
+      await onEvent({
+        method: "thread/tokenUsage/updated",
+        params: {
+          threadId,
+          turnId,
+          ...(parentThreadId
+            ? { parentThreadId, agentRole: "investigator" }
+            : {}),
+          tokenUsage: { total },
+        },
+      });
+    };
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      authorThread = args.threadId;
+      const total = {
+        totalTokens: 40,
+        inputTokens: 30,
+        outputTokens: 10,
+        modelRequests: 2,
+        modelSteps: 2,
+        costUsd: 0.02,
+        costReportedSteps: 2,
+      };
+      await emitUsage(args.threadId, firstTurn, {
+        totalTokens: 12,
+        modelRequests: 1,
+        modelSteps: 1,
+      });
+      await emitUsage(args.threadId, firstTurn, total);
+      await emitUsage(args.threadId, firstTurn, total);
+      await emitUsage(
+        "investigator-thread",
+        childTurn,
+        {
+          totalTokens: 25,
+          inputTokens: 20,
+          outputTokens: 5,
+          modelRequests: 1,
+          modelSteps: 1,
+          costReportedSteps: 0,
+        },
+        args.threadId,
+      );
+      await args.onEvent?.({
+        method: "runtime/stepLimit",
+        params: {
+          threadId: args.threadId,
+          turnId: firstTurn,
+          stepLimit: 32,
+          completedSteps: 32,
+        },
+      });
+      throw Object.assign(new Error("Saved at model step limit"), {
+        code: "AGENT_STEP_LIMIT",
+        resumable: true,
+      });
+    });
+    mock.run.mockImplementationOnce(
+      async (args: TurnOptions): Promise<TurnResult> => {
+        expect(args.threadId).toBe(authorThread);
+        expect(args.prompt).toContain(
+          "saved state and completed tool receipts",
+        );
+        expect((await repo.getTask(task.id))?.status).toBe("running");
+        expect(mock.review).not.toHaveBeenCalled();
+        await emitUsage(args.threadId, secondTurn, {
+          totalTokens: 35,
+          inputTokens: 25,
+          outputTokens: 10,
+          modelRequests: 1,
+          modelSteps: 1,
+          costUsd: 0.005,
+          costReportedSteps: 1,
+        });
+        return {
+          threadId: args.threadId,
+          turnId: secondTurn,
+          status: "completed",
+          text: "Software lifecycle fixture",
+        };
+      },
+    );
+    await dispatch();
+    expect(mock.run).toHaveBeenCalledTimes(2);
+    expect(mock.review).toHaveBeenCalledTimes(1);
+    expect((await repo.getTask(task.id))?.status).toBe("completed");
+    const usage = await repo.getSetting<{
+      tokens: Record<string, number>;
+      modelUsage: Record<string, Record<string, number>>;
+    }>(`execution-usage:${task.id}`);
+    expect(usage?.tokens).toEqual({
+      [firstTurn]: 40,
+      [childTurn]: 25,
+      [secondTurn]: 35,
+    });
+    expect(
+      Object.values(usage?.tokens ?? {}).reduce((sum, value) => sum + value, 0),
+    ).toBe(100);
+    expect(usage?.modelUsage[firstTurn]).toMatchObject({
+      modelRequests: 2,
+      modelSteps: 2,
+      inputTokens: 30,
+      outputTokens: 10,
+      costUsd: 0.02,
+    });
+    expect(usage?.modelUsage[childTurn]?.costUsd).toBeUndefined();
+    expect(usage?.modelUsage[childTurn]?.costReportedSteps).toBe(0);
+    expect(usage?.modelUsage[secondTurn]).toMatchObject({
+      modelRequests: 1,
+      modelSteps: 1,
+      costUsd: 0.005,
+    });
+  });
+
   it("restores author and review usage across a provider interruption", async () => {
     const { repo, task, dispatch } = await readyFixture();
     await repo.setSetting(`evaluation-task:${task.id}`, {
@@ -497,6 +745,113 @@ function completed(args: TurnOptions, text = "已完成这轮回复") {
 }
 
 describe("durable collaborative research", () => {
+  it("creates a fresh model thread after an idle conversation changes providers while retaining its prior checkpoint", async () => {
+    const { repo, task, conversation, dispatch } =
+      await interactiveFixture(true);
+    const previousThreadId = task.threadId;
+    if (!previousThreadId)
+      throw new Error("Fixture requires an existing thread");
+    const checkpoint = {
+      version: 1,
+      modelIdentity: "previous-provider-identity",
+      messages: [{ role: "user", content: "Previous request" }],
+      pending: [],
+      updatedAt: new Date().toISOString(),
+    };
+    const key = `runtime-checkpoint:${task.id}:${previousThreadId}`;
+    await repo.setSetting(key, checkpoint);
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "使用新选择的模型继续解释报告",
+      priority: "immediate",
+      model: { mode: "auto" },
+    });
+    mock.resume.mockRejectedValueOnce(
+      Object.assign(new Error("Model checkpoint identity changed"), {
+        code: "CHECKPOINT_MODEL_MISMATCH",
+      }),
+    );
+    await dispatch();
+    expect((await repo.getTask(task.id))?.status).toBe("completed");
+    expect((await repo.getTask(task.id))?.threadId).toBe("generator-thread");
+    expect(mock.run.mock.calls[0]?.[0].threadId).toBe("generator-thread");
+    expect(await repo.getSetting(key)).toEqual(checkpoint);
+    expect(
+      repo.events.find((event) => event.type === "runtime.model_switched")
+        ?.data,
+    ).toMatchObject({ previousThreadId, threadId: "generator-thread" });
+  });
+
+  it("preserves unresolved operations and waits for the original model instead of discarding a checkpoint during a switch", async () => {
+    const { repo, task, conversation, dispatch } =
+      await interactiveFixture(true);
+    const previousThreadId = task.threadId;
+    if (!previousThreadId)
+      throw new Error("Fixture requires an existing thread");
+    const checkpoint = {
+      version: 1,
+      modelIdentity: "previous-provider-identity",
+      messages: [],
+      pending: [
+        {
+          operationId: "unconfirmed-operation",
+          name: "source_fetch",
+          input: { url: "https://example.org/disclosure" },
+          completed: false,
+        },
+      ],
+      updatedAt: new Date().toISOString(),
+    };
+    const key = `runtime-checkpoint:${task.id}:${previousThreadId}`;
+    await repo.setSetting(key, checkpoint);
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: "切换模型后继续研究",
+      priority: "immediate",
+      model: { mode: "auto" },
+    });
+    mock.resume.mockRejectedValueOnce(
+      Object.assign(new Error("Model checkpoint identity changed"), {
+        code: "CHECKPOINT_MODEL_MISMATCH",
+      }),
+    );
+    await dispatch();
+    expect(mock.run).not.toHaveBeenCalled();
+    expect((await repo.getTask(task.id))?.status).toBe("waiting_provider");
+    expect((await repo.getTask(task.id))?.error).toContain("切回原模型");
+    expect((await repo.getTask(task.id))?.threadId).toBe(previousThreadId);
+    expect(await repo.getSetting(key)).toEqual(checkpoint);
+    expect(
+      repo.events.some((event) => event.type === "runtime.model_switched"),
+    ).toBe(false);
+  });
+
+  it("continues approved interactive research at a saved step limit before independent review", async () => {
+    const { repo, task, dispatch } = await interactiveFixture(true);
+    await repo.setSetting(`conversation-execution:${task.id}`, {
+      phase: "research",
+      correction: 0,
+    });
+    mock.run.mockRejectedValueOnce(
+      Object.assign(new Error("Model step limit"), {
+        code: "AGENT_STEP_LIMIT",
+        resumable: true,
+      }),
+    );
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      expect(mock.review).not.toHaveBeenCalled();
+      expect(args.prompt).toContain("saved state and completed tool receipts");
+      return completed(args);
+    });
+    await dispatch();
+    expect(mock.run).toHaveBeenCalledTimes(2);
+    expect(mock.run.mock.calls[0]?.[0].threadId).toBe(
+      mock.run.mock.calls[1]?.[0].threadId,
+    );
+    expect(mock.review).toHaveBeenCalledTimes(1);
+    expect((await repo.getTask(task.id))?.status).toBe("completed");
+  });
+
   it.each(["startup", "turn-boundary"] as const)(
     "preserves cancellation racing a waiting-state write at %s",
     async (boundary) => {
@@ -1233,5 +1588,3 @@ describe("durable collaborative research", () => {
     expect((await repo.getTask(task.id))!.status).toBe("completed");
   });
 });
-
-

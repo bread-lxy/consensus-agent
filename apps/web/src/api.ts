@@ -29,6 +29,13 @@ import type {
   ModelSelection,
 } from "./modelTypes";
 
+import type {
+  ResearchFigure,
+  ResearchState,
+  ResearchToolSettings,
+  ResearchToolSettingsInput,
+} from "./researchTypes";
+
 export interface Account {
   id: string;
   username: string | null;
@@ -167,6 +174,27 @@ async function authenticate(
 }
 
 export const api = {
+  figure: (taskId: string, id: string) =>
+    request<ResearchFigure>(
+      `/api/research/${encodeURIComponent(taskId)}/figures/${encodeURIComponent(id)}`,
+    ),
+  figureImage: async (taskId: string, id: string) => {
+    const response = await apiFetch(
+      `/api/research/${encodeURIComponent(taskId)}/figures/${encodeURIComponent(id)}/image`,
+    );
+    if (!response.ok) throw await responseError(response);
+    return response.blob();
+  },
+  toolSettings: () => request<ResearchToolSettings>("/api/tool-settings"),
+  saveToolSettings: (input: ResearchToolSettingsInput) =>
+    request<ResearchToolSettings>("/api/tool-settings", {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  researchState: (id: string) =>
+    request<ResearchState>(
+      `/api/research/${encodeURIComponent(id)}/research-state`,
+    ),
   session: () => request<Session>("/api/session"),
   register: (username: string, password: string) =>
     authenticate("register", username, password),

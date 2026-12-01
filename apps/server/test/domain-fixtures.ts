@@ -74,13 +74,17 @@ export class MemoryRepository
       title?: string;
       asOf?: string;
       language: "zh" | "en";
+      model?: ResearchTask["modelSelection"];
     },
     options: Partial<ResearchTask> = {},
+    ownerId: string | null = null,
   ) {
     return makeTask(this, {
+      ownerId,
       question: input.question,
       title: input.title ?? input.question,
       language: input.language,
+      modelSelection: input.model ?? { mode: "auto" },
       asOf: input.asOf ?? new Date().toISOString(),
       status: "queued",
       threadId: null,
@@ -295,4 +299,3 @@ export function reviewer() {
     isolated: true as const,
   };
 }
-

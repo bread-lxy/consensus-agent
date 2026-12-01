@@ -6,6 +6,7 @@ import {
   GitBranch,
   Plug,
   Settings,
+  Wrench,
 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -28,6 +29,7 @@ import { ModelSettings } from "./ModelSettings";
 import { messageOf } from "./model";
 import { ResearchDetail } from "./ResearchDetail";
 import { ResearchList } from "./ResearchList";
+import { ResearchTools } from "./ResearchTools";
 import { Strategies } from "./Strategies";
 import { UsageGuide } from "./UsageGuide";
 
@@ -146,6 +148,10 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
                 <Settings size={16} />
                 模型设置
               </button>
+              <NavLink to="/tools">
+                <Wrench size={16} />
+                研究工具
+              </NavLink>
               <NavLink to="/strategies">
                 <GitBranch size={16} />
                 研究方法与评估
@@ -215,6 +221,7 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
             <Route path="/research" element={<ResearchList />} />
             <Route path="/research/:id" element={<ResearchDetail />} />
             <Route path="/strategies" element={<Strategies />} />
+            <Route path="/tools" element={<ResearchTools />} />
             <Route path="*" element={<Navigate to="/research" replace />} />
           </Routes>
         </main>

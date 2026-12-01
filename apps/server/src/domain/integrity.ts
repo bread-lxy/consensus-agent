@@ -175,28 +175,31 @@ export function validateClaim(
   }
 }
 const markdownParser = new MarkdownIt({ html: true, linkify: false });
-function citationText(markdown: string): string {
-  const visible: string[] = [];
-  const visit = (tokens: ReturnType<typeof markdownParser.parse>): void => {
-    for (const token of tokens) {
-      if (
-        [
-          "code_inline",
-          "code_block",
-          "fence",
-          "image",
-          "html_block",
-          "html_inline",
-        ].includes(token.type)
-      )
-        continue;
-      if (token.type === "text") visible.push(token.content);
-      else if (token.children) visit(token.children);
-    }
-  };
-  visit(markdownParser.parse(markdown, {}));
-  return visible.join("\n");
+export function citationText(markdown: string): string {
+  // Preserve inline text across emphasis and links, but separate block boundaries.
+  const visible = (tokens: ReturnType<typeof markdownParser.parse>): string =>
+    tokens
+      .map((token) => {
+        if (
+          [
+            "code_inline",
+            "code_block",
+            "fence",
+            "image",
+            "html_block",
+            "html_inline",
+          ].includes(token.type)
+        )
+          return "";
+        if (token.type === "text") return token.content;
+        if (["softbreak", "hardbreak"].includes(token.type)) return "\n";
+        if (token.children) return visible(token.children);
+        return token.block && token.nesting === -1 ? "\n" : "";
+      })
+      .join("");
+  return visible(markdownParser.parse(markdown, {}));
 }
+
 export interface CitationValidation {
   evidenceIds: string[];
   malformed: string[];

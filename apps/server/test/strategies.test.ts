@@ -18,6 +18,7 @@ import {
 } from "./domain-fixtures.js";
 
 const mock = vi.hoisted(() => ({
+  connections: [] as unknown[],
   start: vi.fn(),
   stop: vi.fn(async () => undefined),
   run: vi.fn(),
@@ -34,6 +35,9 @@ vi.mock("../src/runtime/index.js", () => ({
     startThread = mock.thread;
   },
   AiSdkRuntime: class {
+    constructor(options: unknown) {
+      mock.connections.push(options);
+    }
     start = mock.start;
     stop = mock.stop;
     runTurn = mock.run;
@@ -44,11 +48,12 @@ vi.mock("../src/runtime/index.js", () => ({
 import { StrategyService } from "../src/strategies.js";
 
 // Tests verify lifecycle and prompt isolation, never model quality or measured strategy improvement.
+const ownerId = "11111111-1111-4111-8111-111111111111";
 const options: EngineOptions = {
   databaseUrl: "postgres://unused",
   dataDir:
     process.platform === "win32"
-      ? "D:/Projects/consensus-agent/evals/.cache/strategy-tests"
+      ? "D:/AgentData/consensus-agent/architecture-test/strategies"
       : tmpdir(),
   executable: "not-executed",
   origin: "http://127.0.0.1:4311",
@@ -73,6 +78,7 @@ const options: EngineOptions = {
 };
 beforeEach(() => {
   vi.clearAllMocks();
+  mock.connections.length = 0;
   mock.start.mockResolvedValue({
     ready: true,
     authenticated: true,
@@ -119,7 +125,25 @@ function setup() {
   };
   repo.strategies.set(baseline.id, baseline);
   repo.strategies.set(candidate.id, candidate);
+  repo.settings.set("strategy-owner:" + candidate.id, ownerId);
   const engine = {
+    strategyModel: vi.fn(async (_ownerId: string) => ({
+      selection: {
+        mode: "explicit" as const,
+        source: "custom" as const,
+        providerId: "account-provider",
+        modelId: "fixture-generator",
+      },
+      connection: {
+        protocol: "openai_compatible" as const,
+        adapter: "openrouter" as const,
+        baseUrl: "https://account-provider.example.test/v1",
+        apiKey: "account-test-key",
+        providerId: "account-provider",
+        model: "fixture-generator",
+        profile: { contextWindow: 128000 },
+      },
+    })),
     runtimeStatus: vi.fn(async () => ({
       ready: true,
       authenticated: true,
@@ -170,6 +194,7 @@ describe("candidate proposal isolation", () => {
         task = makeTask(repo, {
           question: definition.question,
           asOf: definition.asOf,
+          ownerId,
         });
       const research = await prepareResearch({
         repo,
@@ -216,16 +241,33 @@ describe("candidate proposal isolation", () => {
       });
       await repo.updateTask(task.id, { status: "completed" });
     }
+    makeTask(repo, {
+      question: evaluationTaskset.tasks[0]!.question,
+      ownerId: randomUUID(),
+      status: "completed",
+      error: "FOREIGN_ACCOUNT_SECRET",
+    });
     const result = await service.propose(
         "根据已有开发任务缺口提出可检验的指令改进。",
+        ownerId,
       ),
       prompt = mock.run.mock.calls[0]![0].prompt as string;
     expect(prompt).toContain("DEVELOPMENT_VISIBLE");
     expect(prompt).not.toContain("HOLDOUT_TASK_SECRET");
+    expect(prompt).not.toContain("FOREIGN_ACCOUNT_SECRET");
     expect(prompt).not.toContain("HOLDOUT_BASELINE_SECRET");
     expect(prompt).not.toContain("OUTDATED_SECRET");
     expect(prompt).not.toContain("OBSOLETE_RUBRIC_SCORE");
     expect(prompt).not.toContain(evaluationTaskset.tasks[12]!.question);
+    expect(mock.connections[0]).toMatchObject({
+      providerId: "account-provider",
+      apiKey: "account-test-key",
+      adapter: "openrouter",
+      profile: { contextWindow: 128000 },
+    });
+    expect(await repo.getSetting("strategy-owner:" + result.strategy.id)).toBe(
+      ownerId,
+    );
     expect(result.strategy.status).toBe("candidate");
     expect(result.strategy.evaluation).toBeNull();
     expect(repo.strategies.get("baseline")!.status).toBe("active");
@@ -233,7 +275,10 @@ describe("candidate proposal isolation", () => {
   });
   it("keeps proposals untested when there are no development observations", async () => {
     const { service } = setup();
-    const result = await service.propose("需要一个尚未验证的研究策略假设。"),
+    const result = await service.propose(
+        "需要一个尚未验证的研究策略假设。",
+        ownerId,
+      ),
       prompt = JSON.parse(mock.run.mock.calls[0]![0].prompt as string);
     expect(prompt.developmentObservations).toEqual([]);
     expect(prompt.constraints).toContain("untested");
@@ -241,6 +286,55 @@ describe("candidate proposal isolation", () => {
   });
 });
 describe("evaluation job preparation", () => {
+  it("rejects missing account search credentials before allocating any comparison tasks", async () => {
+    const { repo, engine } = setup();
+    const connection = vi.fn(async () => ({
+      providers: {
+        tavily: { enabled: true },
+        exa: { enabled: false },
+        firecrawl: { enabled: false },
+      },
+    }));
+    const service = new StrategyService(
+      repo as unknown as Repository,
+      engine as unknown as ResearchEngine,
+      {
+        ...options,
+        toolSettings: { connection } as unknown as NonNullable<
+          EngineOptions["toolSettings"]
+        >,
+      },
+    );
+    await expect(service.evaluate("candidate", ownerId)).rejects.toMatchObject({
+      statusCode: 422,
+    });
+    expect(connection).toHaveBeenCalledWith(ownerId);
+    expect(await repo.listTasks()).toEqual([]);
+    expect(engine.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("prevents another account from inspecting, evaluating or activating private candidates and runs", async () => {
+    const { service } = setup(),
+      stranger = randomUUID();
+    expect(
+      (await service.list(stranger)).map((strategy) => strategy.id),
+    ).toEqual(["baseline"]);
+    await expect(service.evaluate("candidate", stranger)).rejects.toMatchObject(
+      { statusCode: 404 },
+    );
+    const { run } = await service.evaluate("candidate", ownerId);
+    expect(await service.runs("candidate", stranger)).toEqual([]);
+    expect(
+      (await service.runs("candidate", ownerId)).map((item) => item.id),
+    ).toEqual([run.id]);
+    await expect(service.inspect(run.id, stranger)).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    await expect(
+      service.activate("candidate", run.id, stranger),
+    ).rejects.toMatchObject({ statusCode: 404 });
+  });
+
   it("persists the complete run and fixed criteria before any research job can execute", async () => {
     const { repo, engine, service } = setup();
     engine.enqueue.mockImplementation(async (id: string) => {
@@ -253,15 +347,30 @@ describe("evaluation job preparation", () => {
         (await repo.getStrategyEvaluationRun(mapping!.runId))!.pairs,
       ).toHaveLength(24);
       expect(task!.status).toBe("waiting_user");
+      expect(task).toMatchObject({
+        ownerId,
+        researchVersion: 2,
+        interactionMode: "legacy",
+        modelSelection: {
+          mode: "explicit",
+          source: "custom",
+          providerId: "account-provider",
+          modelId: "fixture-generator",
+        },
+      });
       expect((await repo.getBundle(id)).criteria).toHaveLength(1);
       await repo.updateTask(id, { status: "queued" });
     });
-    const first = await service.evaluate("candidate"),
-      second = await service.evaluate("candidate");
+    const first = await service.evaluate("candidate", ownerId),
+      second = await service.evaluate("candidate", ownerId);
     expect(first.run.id).toBe(second.run.id);
     expect(first.run.pairs).toHaveLength(24);
     expect(engine.enqueue).toHaveBeenCalledTimes(48);
     expect(first.run.completedAt).toBeNull();
+    expect(engine.strategyModel).toHaveBeenCalledWith(ownerId);
+    expect(await repo.getSetting("evaluation-owner:" + first.run.id)).toBe(
+      ownerId,
+    );
     expect(first.run.tasksetHash).toBe(tasksetHash());
     expect(mock.run).not.toHaveBeenCalled();
   });
@@ -270,7 +379,7 @@ describe("evaluation job preparation", () => {
     vi.spyOn(repo, "saveStrategyEvaluationRun").mockRejectedValueOnce(
       new Error("deliberate storage failure"),
     );
-    await expect(service.evaluate("candidate")).rejects.toThrow(
+    await expect(service.evaluate("candidate", ownerId)).rejects.toThrow(
       "deliberate storage failure",
     );
     expect(engine.enqueue).not.toHaveBeenCalled();
@@ -281,7 +390,7 @@ describe("evaluation job preparation", () => {
   it("recovers prepared tasks after a queue submission failure without recreating the run", async () => {
     const { repo, engine, service } = setup();
     engine.enqueue.mockRejectedValueOnce(new Error("deliberate queue failure"));
-    await expect(service.evaluate("candidate")).rejects.toThrow(
+    await expect(service.evaluate("candidate", ownerId)).rejects.toThrow(
       "deliberate queue failure",
     );
     expect(repo.runs.size).toBe(1);
@@ -296,7 +405,7 @@ describe("evaluation job preparation", () => {
   });
   it("aggregates an all-terminal run during recovery even when its final queued task was cancelled", async () => {
     const { repo, engine, service } = setup();
-    const { run } = await service.evaluate("candidate");
+    const { run } = await service.evaluate("candidate", ownerId);
     const ids = run.pairs.flatMap((pair) => [
       pair.baselineTaskId,
       pair.candidateTaskId,
@@ -329,7 +438,7 @@ describe("evaluation job preparation", () => {
     const { repo, engine, service } = setup(),
       old = priorRun(repo);
     repo.runs.set(old.id, old);
-    await expect(service.evaluate("candidate")).rejects.toMatchObject({
+    await expect(service.evaluate("candidate", ownerId)).rejects.toMatchObject({
       statusCode: 409,
     });
     expect(engine.enqueue).not.toHaveBeenCalled();
@@ -337,8 +446,8 @@ describe("evaluation job preparation", () => {
   it("does not create duplicate evaluations when two requests arrive concurrently", async () => {
     const { repo, engine, service } = setup();
     const [first, second] = await Promise.all([
-      service.evaluate("candidate"),
-      service.evaluate("candidate"),
+      service.evaluate("candidate", ownerId),
+      service.evaluate("candidate", ownerId),
     ]);
     expect(first.run.id).toBe(second.run.id);
     expect(repo.runs.size).toBe(1);
@@ -347,10 +456,9 @@ describe("evaluation job preparation", () => {
   it("cannot activate a candidate with no actual evaluation run", async () => {
     const { repo, service } = setup();
     await expect(
-      service.activate("candidate", randomUUID()),
-    ).rejects.toMatchObject({ statusCode: 409 });
+      service.activate("candidate", randomUUID(), ownerId),
+    ).rejects.toMatchObject({ statusCode: 404 });
     expect(repo.strategies.get("baseline")!.status).toBe("active");
     expect(repo.strategies.get("candidate")!.status).toBe("candidate");
   });
 });
-

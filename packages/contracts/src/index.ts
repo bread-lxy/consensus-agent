@@ -30,6 +30,7 @@ export const ResearchTask = z.object({
   // Nullable only for rows created before account isolation was introduced.
   // API routes omit those rows unless the caller owns the migrated legacy account.
   ownerId: z.string().uuid().nullable().optional(),
+  researchVersion: z.literal(2).optional(),
   parentTaskId: z.string().uuid().optional(),
   interactionMode: z.enum(["interactive", "legacy"]).optional(),
   title: z.string(),
@@ -82,7 +83,18 @@ export const Evidence = z.object({
   metadata: z.record(z.unknown()).default({}),
 });
 export type Evidence = z.infer<typeof Evidence>;
+export const EvidenceLocation = z.object({
+  evidenceId: z.string().uuid(),
+  quote: z.string().min(1),
+  start: z.number().int().nonnegative().optional(),
+  end: z.number().int().nonnegative().optional(),
+  page: z.number().int().positive().optional(),
+  table: z.string().optional(),
+});
+export type EvidenceLocation = z.infer<typeof EvidenceLocation>;
 export const Claim = z.object({
+  propositionId: z.string().uuid().optional(),
+  evidenceLocations: z.array(EvidenceLocation).optional(),
   id: z.string().uuid(),
   taskId: z.string().uuid(),
   actor: z.string(),
@@ -99,6 +111,8 @@ export const Claim = z.object({
 });
 export type Claim = z.infer<typeof Claim>;
 export const ConsensusSnapshot = z.object({
+  samplingPlanId: z.string().uuid().optional(),
+  sourceFamilyIds: z.array(z.string()).optional(),
   id: z.string().uuid(),
   taskId: z.string().uuid(),
   asOf: z.string(),
@@ -122,6 +136,10 @@ export const ConsensusSnapshot = z.object({
 });
 export type ConsensusSnapshot = z.infer<typeof ConsensusSnapshot>;
 export const Hypothesis = z.object({
+  propositionId: z.string().uuid().optional(),
+  counterSearchIds: z.array(z.string().uuid()).optional(),
+  competingExplanations: z.array(z.string()).optional(),
+  evidenceLocations: z.array(EvidenceLocation).optional(),
   id: z.string().uuid(),
   taskId: z.string().uuid(),
   consensusId: z.string().uuid(),
@@ -234,7 +252,17 @@ export type EntityKind =
   | "work_runs"
   | "user_questions"
   | "research_plans"
-  | "research_deliveries";
+  | "research_deliveries"
+  | "sampling_plans"
+  | "propositions"
+  | "search_records"
+  | "source_links"
+  | "research_work"
+  | "report_outlines"
+  | "claim_audits"
+  | "investigations"
+  | "calculations"
+  | "figures";
 export interface ResearchRepository {
   getTask(id: string): Promise<ResearchTask | null>;
   updateTask(id: string, patch: Partial<ResearchTask>): Promise<ResearchTask>;

@@ -58,20 +58,20 @@ docker compose --env-file .env -f docker-compose.prod.yml up -d --build
 
 网页登录后，可以调用 `POST /api/auth/token` 获取当前账号的访问令牌。后续请求使用 `Authorization: Bearer <token>`。
 
-| 接口 | 作用 |
-| --- | --- |
-| `POST /api/research` | 创建研究任务 |
-| `GET /api/research/:id` | 读取任务和结构化研究记录 |
-| `GET /api/research/:id/evidence/:evidenceId` | 读取保存的来源原文 |
-| `GET /api/research/:id/events` | 订阅执行事件，支持 `Last-Event-ID` |
-| `POST /api/research/:id/messages` | 发送补充问题或研究指令 |
-| `POST /api/research/:id/cancel` | 取消任务 |
-| `POST /api/research/:id/resume` | 恢复任务 |
-| `GET /api/research/:id/export?format=pdf` | 导出报告 |
-| `POST /api/strategies/propose` | 生成候选研究策略 |
-| `POST /api/strategies/:id/evaluate` | 执行固定任务集评估 |
-| `GET /api/evaluations/:id` | 查看评估进度和结果 |
-| `POST /api/strategies/:id/activate` | 启用通过评估的策略 |
+| 接口                                         | 作用                               |
+| -------------------------------------------- | ---------------------------------- |
+| `POST /api/research`                         | 创建研究任务                       |
+| `GET /api/research/:id`                      | 读取任务和结构化研究记录           |
+| `GET /api/research/:id/evidence/:evidenceId` | 读取保存的来源原文                 |
+| `GET /api/research/:id/events`               | 订阅执行事件，支持 `Last-Event-ID` |
+| `POST /api/research/:id/messages`            | 发送补充问题或研究指令             |
+| `POST /api/research/:id/cancel`              | 取消任务                           |
+| `POST /api/research/:id/resume`              | 恢复任务                           |
+| `GET /api/research/:id/export?format=pdf`    | 导出报告                           |
+| `POST /api/strategies/propose`               | 生成候选研究策略                   |
+| `POST /api/strategies/:id/evaluate`          | 执行固定任务集评估                 |
+| `GET /api/evaluations/:id`                   | 查看评估进度和结果                 |
+| `POST /api/strategies/:id/activate`          | 启用通过评估的策略                 |
 
 ## 工程结构
 
@@ -106,3 +106,11 @@ pnpm ops backup
 ## 数据与凭据
 
 源码仓库不包含模型 API Key、数据库文件、原始来源文件、浏览器缓存或运行日志。生产环境必须使用独立的随机 `MCP_SECRET`、`MODEL_SECRET` 和数据库密码，并限制数据库和管理端口的公网访问。
+
+## 研究工具与调查记录
+
+账户登录后，在“模型设置”配置模型连接，在“研究工具”配置 Tavily、Exa、Firecrawl、SEC 联系标识和单次研究上限。Tavily 为默认资料发现入口；Docling 需要服务主机安装官方解析组件。密钥由服务端加密保存。
+
+研究任务的“证据与来源”提供调查记录、采样覆盖和查询结果；“核查结果”提供关键论断的证据位置与独立检查。报告图表引用保存的计算记录，网页与导出使用相同图表。
+
+配置说明见 [研究工具配置](docs/research-tools.md)，实现机制见 [架构说明](docs/architecture.md)。`/api/health` 与 Pages 的 `release.json` 可用于核对部署提交。

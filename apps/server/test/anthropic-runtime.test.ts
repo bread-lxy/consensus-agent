@@ -50,7 +50,10 @@ describe("Anthropic Messages runtime adapter", () => {
   });
 
   it("parses structured review output without exposing the provider protocol", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => streamResponse('{"passed":true}')));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => streamResponse('{"passed":true}')),
+    );
     const runtime = new AnthropicRuntime({
       baseUrl: "https://example.test",
       apiKey: "secret",
@@ -60,11 +63,13 @@ describe("Anthropic Messages runtime adapter", () => {
     await runtime.start();
     const review = await runtime.review({
       prompt: "检查报告",
-      outputSchema: { type: "object", properties: { passed: { type: "boolean" } } },
+      outputSchema: {
+        type: "object",
+        properties: { passed: { type: "boolean" } },
+      },
     });
     expect(review.output).toEqual({ passed: true });
     expect(review.model).toBe("claude-test");
     vi.unstubAllGlobals();
   });
 });
-

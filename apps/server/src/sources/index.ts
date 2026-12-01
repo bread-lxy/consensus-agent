@@ -32,6 +32,8 @@ export interface FetchSourceOptions {
   signal?: AbortSignal;
   maxBytes?: number;
   timeoutMs?: number;
+  /** Use the official layout/OCR parser for PDF documents. */
+  docling?: boolean;
 }
 export interface ParsedDocument {
   title: string;
@@ -114,7 +116,7 @@ export async function fetchSource(
   if (!isAbsolute(options.dataDir))
     throw new SourceError("来源存储目录必须是绝对路径", "INVALID_DATA_PATH");
   const maxBytes = options.maxBytes ?? 10 * 1024 * 1024;
-  const timeoutMs = options.timeoutMs ?? 45_000;
+  const timeoutMs = options.timeoutMs ?? (options.docling ? 180_000 : 45_000);
   if (
     !Number.isSafeInteger(maxBytes) ||
     maxBytes < 1 ||
@@ -144,10 +146,20 @@ export async function fetchSource(
       maxBytes,
     });
     controller.signal.throwIfAborted();
-    const parsed = await parseSourceDocument(downloaded, {
-      signal: controller.signal,
-      timeoutMs,
-    });
+    const isPdf =
+      downloaded.contentType.toLowerCase().includes("pdf") ||
+      downloaded.bytes.subarray(0, 5).toString() === "%PDF-";
+    const parsed =
+      options.docling && isPdf
+        ? await (await import("./docling.js")).parseWithDocling(downloaded, {
+            dataDir: options.dataDir,
+            signal: controller.signal,
+            timeoutMs,
+          })
+        : await parseSourceDocument(downloaded, {
+            signal: controller.signal,
+            timeoutMs,
+          });
     controller.signal.throwIfAborted();
     const contentHash = createHash("sha256")
       .update(parsed.content, "utf8")

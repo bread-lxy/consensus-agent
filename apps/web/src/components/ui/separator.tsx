@@ -1,10 +1,17 @@
 import type { HTMLAttributes } from "react";
 import { cn } from "./cn";
 
-export function Separator({ className, orientation = "horizontal", ...props }: HTMLAttributes<HTMLDivElement> & { orientation?: "horizontal" | "vertical" }) {
+export function Separator({
+  className,
+  orientation = "horizontal",
+  style,
+  ...props
+}: HTMLAttributes<HTMLHRElement> & {
+  orientation?: "horizontal" | "vertical";
+}) {
   return (
-    <div
-      role="separator"
+    <hr
+      style={{ margin: 0, border: 0, ...style }}
       aria-orientation={orientation}
       data-orientation={orientation}
       className={cn("ui-separator", className)}

@@ -20,11 +20,13 @@ import type { ModelAccess } from "./model-access.js";
 import { modelAccessError } from "./model-errors.js";
 import type { BuiltinModel, ModelRegistry } from "./model-registry.js";
 import { conversationPrompt, researchPrompt } from "./prompts.js";
+import { RepositoryCheckpointStore } from "./runtime/checkpoints.js";
 import {
   AiSdkRuntime,
   type ProviderRuntimeOptions,
   type RuntimeEvent,
 } from "./runtime/index.js";
+import type { ToolSettings } from "./tool-settings.js";
 import { taskToken } from "./tools.js";
 
 export interface EngineOptions {
@@ -38,6 +40,7 @@ export interface EngineOptions {
   concurrency: number;
   modelRegistry?: ModelRegistry;
   modelAccess?: ModelAccess;
+  toolSettings?: ToolSettings;
   defaultProvider?: Omit<
     ProviderRuntimeOptions,
     "model" | "mcp" | "onEvent"
@@ -58,7 +61,10 @@ interface ActiveResearch {
   budget?: { maxToolCalls: number; maxTokens: number; maxRevisions: number };
   toolCalls: number;
   tokens: Map<string, number>;
+  modelUsage: Record<string, ModelUsage>;
   nextPass: number;
+  accumulatedMs: number;
+  startedAt: number;
   turnController?: AbortController;
   priorityInterrupt: boolean;
   waitingForUser: boolean;
@@ -79,7 +85,18 @@ interface ConversationExecution {
   repairPrompt?: string;
   finalStatus?: "completed" | "completed_with_gaps" | "failed";
 }
+interface ModelUsage {
+  totalTokens: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  modelRequests?: number;
+  modelSteps?: number;
+  costUsd?: number;
+  costReportedSteps?: number;
+}
 interface ExecutionUsage {
+  modelUsage?: Record<string, ModelUsage>;
+  elapsedMs?: number;
   toolCalls: number;
   tokens: Record<string, number>;
   nextPass: number;
@@ -306,6 +323,7 @@ function failureCode(error: unknown): string {
   return "EXECUTION_ERROR";
 }
 function retryableFailure(error: unknown): boolean {
+  if (failureCode(error) === "MODEL_SWITCH_PENDING_OPERATION") return true;
   return /timeout|timed out|no progress|abort|interrupt|cancel|connect|socket|transport|network|stream|rate.?limit|capacity|provider/i.test(
     messageOf(error),
   );
@@ -334,6 +352,10 @@ export class ResearchEngine {
     this.boss.on("error", (error) =>
       console.error("Research queue:", error.message),
     );
+  }
+  private queueReady = false;
+  isReady() {
+    return this.queueReady && !this.stopping;
   }
   async start() {
     await this.boss.start();
@@ -382,6 +404,7 @@ export class ResearchEngine {
           await this.enqueue(task.id);
       }
     }
+    this.queueReady = true;
     if (this.options.modelAccess) {
       this.providerRecovery = setInterval(() => {
         void this.recoverProviders().catch((error: unknown) =>
@@ -505,6 +528,95 @@ export class ResearchEngine {
       ...((await this.options.modelAccess?.trialBuiltin(ownerId)) ?? []),
     ];
   }
+  /** RSI uses one explicit configured connection for both arms of its fixed comparison. */
+  async strategyModel(ownerId: string): Promise<{
+    selection: ModelSelection;
+    connection: ProviderRuntimeOptions;
+  }> {
+    let providerId: string | undefined;
+    if (this.options.modelAccess) {
+      const selected = await this.options.modelAccess.auto(ownerId);
+      if (selected.source === "custom") {
+        if (!selected.available)
+          throw Object.assign(new Error(selected.message), { statusCode: 503 });
+        providerId = selected.providerId;
+      }
+    } else if (this.options.modelRegistry) {
+      providerId = (
+        await this.options.modelRegistry.listProviders(ownerId)
+      ).find(
+        (provider) =>
+          provider.enabled &&
+          provider.status === "available" &&
+          provider.capabilities.toolCalling,
+      )?.id;
+    }
+    if (providerId && !this.options.modelRegistry)
+      throw Object.assign(new Error("账户模型配置服务尚未启用"), {
+        statusCode: 503,
+      });
+    if (providerId && this.options.modelRegistry) {
+      const provider = await this.options.modelRegistry.getProvider(
+        ownerId,
+        providerId,
+      );
+      if (
+        !provider ||
+        !provider.enabled ||
+        provider.status !== "available" ||
+        !provider.capabilities.toolCalling
+      )
+        throw Object.assign(
+          new Error("账户默认模型不可用，请在模型设置中重新测试连接"),
+          { statusCode: 503 },
+        );
+      const apiKey = await this.options.modelRegistry.apiKey(
+        ownerId,
+        providerId,
+      );
+      if (!apiKey)
+        throw Object.assign(new Error("账户默认模型缺少 API Key"), {
+          statusCode: 503,
+        });
+      return {
+        selection: {
+          mode: "explicit",
+          source: "custom",
+          providerId,
+          modelId: provider.modelId,
+        },
+        connection: {
+          protocol: provider.protocol as ProviderRuntimeOptions["protocol"],
+          adapter: provider.configuration?.adapter,
+          profile: provider.configuration?.profile,
+          baseUrl: provider.baseUrl,
+          fullUrl: provider.fullUrl,
+          apiKey,
+          providerId,
+          model: provider.modelId,
+        },
+      };
+    }
+    const configured = this.options.defaultProvider;
+    const model = this.options.model ?? configured?.models[0]?.id;
+    if (!configured?.apiKey || !model)
+      throw Object.assign(
+        new Error(
+          "RSI 固定对照评测需要配置账户默认 API 模型；平台体验的新任务额度不能用于批量对照评测",
+        ),
+        { statusCode: 503 },
+      );
+    return {
+      selection: {
+        mode: "explicit",
+        source: "builtin",
+        providerId: configured.providerId,
+        modelId: model,
+      },
+      connection: { ...configured, model },
+    };
+  }
+
   private async controlRuntime() {
     if (!this.control) this.control = this.runtime();
     await this.control.start();
@@ -514,6 +626,7 @@ export class ResearchEngine {
     taskId?: string,
     model?: string,
     provider?: Omit<ProviderRuntimeOptions, "model" | "mcp" | "onEvent">,
+    delegationConcurrency = 3,
   ) {
     const selected = provider ?? this.options.defaultProvider;
     if (!selected?.apiKey) throw new Error("尚未配置可用的模型 API Key");
@@ -525,6 +638,10 @@ export class ResearchEngine {
     return new AiSdkRuntime({
       ...selected,
       model: selectedModel,
+      delegationConcurrency,
+      ...(taskId
+        ? { checkpoints: new RepositoryCheckpointStore(this.repo, taskId) }
+        : {}),
       ...(taskId
         ? { onEvent: (event: RuntimeEvent) => this.accountUsage(taskId, event) }
         : {}),
@@ -533,6 +650,15 @@ export class ResearchEngine {
             mcp: {
               url: this.options.origin + "/mcp/" + taskId,
               bearerToken: taskToken(this.options.secret, taskId),
+              roleTokens: {
+                investigator: taskToken(
+                  this.options.secret,
+                  taskId,
+                  "investigator",
+                ),
+                writer: taskToken(this.options.secret, taskId, "writer"),
+                reviewer: taskToken(this.options.secret, taskId, "reviewer"),
+              },
             },
           }
         : {}),
@@ -543,9 +669,19 @@ export class ResearchEngine {
     task: ResearchTask,
     model?: string,
   ) {
+    const delegationConcurrency =
+      task.ownerId && this.options.toolSettings
+        ? (await this.options.toolSettings.get(task.ownerId)).limits
+            .subagentConcurrency
+        : 3;
     if (this.options.modelAccess) {
       const connection = await this.options.modelAccess.connection(task);
-      return this.runtime(taskId, connection.model, connection);
+      return this.runtime(
+        taskId,
+        connection.model,
+        connection,
+        delegationConcurrency,
+      );
     }
     const selection = task.modelSelection;
     if (
@@ -682,12 +818,13 @@ export class ResearchEngine {
   async cancel(taskId: string) {
     const task = await this.repo.getTask(taskId);
     if (!task) throw new Error("研究任务不存在");
-    await this.repo.withTaskTransaction(taskId, async (tx) => {
-      await tx.updateTask(taskId, { status: "cancelled", phase: "研究已取消" });
-    });
+    // Abort external work before waiting for its transaction lock (for example chart rendering).
     this.active
       .get(taskId)
       ?.controller.abort(new Error("User cancelled research"));
+    await this.repo.withTaskTransaction(taskId, async (tx) => {
+      await tx.updateTask(taskId, { status: "cancelled", phase: "研究已取消" });
+    });
     const jobs = await this.boss.findJobs<ResearchJob>(queueName, {
       key: taskId,
     });
@@ -702,8 +839,10 @@ export class ResearchEngine {
     const run = this.active.get(taskId);
     if (!run?.budget) return Promise.resolve();
     const snapshot: ExecutionUsage = {
+      elapsedMs: run.accumulatedMs + Date.now() - run.startedAt,
       toolCalls: run.toolCalls,
       tokens: Object.fromEntries(run.tokens),
+      modelUsage: run.modelUsage,
       nextPass: run.nextPass,
     };
     const previous = this.budgetTails.get(taskId) ?? Promise.resolve();
@@ -714,7 +853,7 @@ export class ResearchEngine {
       taskId,
       next.catch((error) => {
         run.controller.abort(
-          new Error("固定对照评测的用量记录无法保存：" + messageOf(error)),
+          new Error("研究用量记录无法保存：" + messageOf(error)),
         );
       }),
     );
@@ -730,11 +869,32 @@ export class ResearchEngine {
     )
       run.toolCalls++;
     if (event.method === "thread/tokenUsage/updated") {
-      const total = record(record(params.tokenUsage).total).totalTokens;
+      const details = record(record(params.tokenUsage).total);
+      const total = details.totalTokens;
+      const turnId = String(params.turnId ?? params.threadId);
+      const previous = run.modelUsage[turnId] ?? { totalTokens: 0 };
+      const metrics = { ...previous };
+      for (const key of [
+        "totalTokens",
+        "inputTokens",
+        "outputTokens",
+        "modelRequests",
+        "modelSteps",
+        "costUsd",
+        "costReportedSteps",
+      ] as const) {
+        const value = details[key];
+        if (typeof value === "number" && Number.isFinite(value) && value >= 0)
+          metrics[key] = Math.max(metrics[key] ?? 0, value);
+      }
+      run.modelUsage[turnId] = metrics;
       if (typeof total === "number")
         run.tokens.set(
-          String(params.threadId),
-          Math.max(run.tokens.get(String(params.threadId)) ?? 0, total),
+          String(params.turnId ?? params.threadId),
+          Math.max(
+            run.tokens.get(String(params.turnId ?? params.threadId)) ?? 0,
+            total,
+          ),
         );
     }
     const tokens = [...run.tokens.values()].reduce((a, b) => a + b, 0);
@@ -742,7 +902,7 @@ export class ResearchEngine {
       run.toolCalls > run.budget.maxToolCalls ||
       tokens > run.budget.maxTokens
     )
-      run.controller.abort(new Error("固定对照评测的工具或令牌预算已用完"));
+      run.controller.abort(new Error("研究的工具或令牌预算已用完"));
     return this.persistBudget(taskId);
   }
   private event(taskId: string, event: RuntimeEvent) {
@@ -765,6 +925,34 @@ export class ResearchEngine {
   ) {
     const params = record(event.params);
     const active = this.active.get(taskId);
+    if (
+      event.method === "research/child" &&
+      typeof params.threadId === "string"
+    ) {
+      const previous = (
+        await this.repo.listEntities<{ id: string; taskId: string }>(
+          taskId,
+          "investigations",
+        )
+      ).find((item) => item.id === params.threadId);
+      await this.repo.saveEntity("investigations", {
+        ...previous,
+        id: params.threadId,
+        taskId,
+        ...params,
+        updatedAt: new Date().toISOString(),
+      });
+      await this.repo.appendEvent(taskId, "research.investigation", params);
+      return;
+    }
+    if (["investigator", "writer"].includes(String(params.agentRole))) {
+      if (event.method !== "item/agentMessage/delta")
+        await this.repo.appendEvent(taskId, "research.child_activity", {
+          ...params,
+          method: event.method,
+        });
+      return;
+    }
     if (event.method === "turn/started" && !context.review) {
       const turn = record(params.turn);
       await this.repo.updateTask(taskId, {
@@ -1034,6 +1222,43 @@ export class ResearchEngine {
     }
   }
 
+  private async assertModelSwitchAllowed(taskId: string, threadId: string) {
+    const checkpoint = await new RepositoryCheckpointStore(
+      this.repo,
+      taskId,
+    ).load(threadId);
+    if (checkpoint?.pending.some((operation) => !operation.completed))
+      throw Object.assign(
+        new Error(
+          "原模型会话还有尚未确认的工具操作。请切回原模型连接并继续研究，确认操作结果后再切换模型；原会话和进度已保留。",
+        ),
+        {
+          code: "MODEL_SWITCH_PENDING_OPERATION",
+          resumable: true,
+          previousThreadId: threadId,
+        },
+      );
+  }
+
+  private async researchTurn(
+    runtime: AiSdkRuntime,
+    options: Parameters<AiSdkRuntime["runTurn"]>[0],
+  ) {
+    for (let segment = 0; ; segment++) {
+      options.signal?.throwIfAborted();
+      try {
+        return await runtime.runTurn(options);
+      } catch (error) {
+        if (failureCode(error) !== "AGENT_STEP_LIMIT" || segment >= 9)
+          throw error;
+        options = {
+          ...options,
+          prompt:
+            "Continue the same research from its saved state and completed tool receipts. Inspect unresolved questions, preserve frozen samples, and complete the report when evidence is sufficient. Do not repeat completed searches.",
+        };
+      }
+    }
+  }
   private async executeConversation(
     taskId: string,
     runtime: AiSdkRuntime,
@@ -1076,6 +1301,7 @@ export class ResearchEngine {
         requestedModel &&
         JSON.stringify(requestedModel) !== JSON.stringify(activeModelSelection)
       ) {
+        await this.assertModelSwitchAllowed(taskId, authorThreadId);
         await runtime.stop();
         await this.options.modelAccess?.trial.budget.release(taskId);
         const latestTask = await this.repo.getTask(taskId);
@@ -1215,14 +1441,17 @@ export class ResearchEngine {
                 `Approved research plan and clarified requirements: ${JSON.stringify({ plan: state.plans.find((plan) => plan.id === state.latestPlanId), answers: state.questions.filter((question) => question.status === "answered").map((question) => ({ questions: question.questions, answers: question.answers })) })}`,
               ))
             : conversationPrompt(bundle, state, kind, pending);
-        const turn = await this.conversationTurn(taskId, (signal) =>
-          runtime.runTurn({
+        const turn = await this.conversationTurn(taskId, (signal) => {
+          const turnOptions = {
             threadId: authorThreadId,
             prompt,
             signal,
-            onEvent: (event) => this.event(taskId, event),
-          }),
-        );
+            onEvent: (event: RuntimeEvent) => this.event(taskId, event),
+          };
+          return planning
+            ? runtime.runTurn(turnOptions)
+            : this.researchTurn(runtime, turnOptions);
+        });
         if (active.waitingForUser) {
           const waiting = await this.conversation.state(taskId);
           await this.conversation.reply(taskId, run.id, {
@@ -1510,16 +1739,42 @@ export class ResearchEngine {
       job.signal.removeEventListener("abort", abort);
       return;
     }
-    const usage = evaluation
+    const limits =
+      task.ownerId && this.options.toolSettings
+        ? (await this.options.toolSettings.get(task.ownerId)).limits
+        : null;
+    const budget =
+      evaluation?.budget ??
+      (limits
+        ? {
+            maxToolCalls: limits.maxToolCalls,
+            maxTokens: limits.maxTokens,
+            maxRevisions: 3,
+          }
+        : undefined);
+    const usage = budget
       ? await this.repo.getSetting<ExecutionUsage>("execution-usage:" + taskId)
       : null;
+    const durationTimer = limits
+      ? setTimeout(
+          () =>
+            controller.abort(
+              new Error("研究执行时间已达到配置上限，进度已保存"),
+            ),
+          Math.max(1, limits.maxDurationMs - (usage?.elapsedMs ?? 0)),
+        )
+      : undefined;
+    durationTimer?.unref();
     this.active.set(taskId, {
       controller,
       runtime,
       jobId: job.id,
-      budget: evaluation?.budget,
+      budget,
+      accumulatedMs: usage?.elapsedMs ?? 0,
+      startedAt: Date.now(),
       toolCalls: usage?.toolCalls ?? 0,
       tokens: new Map(Object.entries(usage?.tokens ?? {})),
+      modelUsage: usage?.modelUsage ?? {},
       nextPass: usage?.nextPass ?? 0,
       priorityInterrupt: false,
       waitingForUser: false,
@@ -1530,15 +1785,15 @@ export class ResearchEngine {
     try {
       await (async () => {
         if (
-          evaluation &&
+          budget &&
           usage &&
-          (usage.nextPass > evaluation.budget.maxRevisions ||
-            usage.toolCalls >= evaluation.budget.maxToolCalls ||
+          (usage.nextPass > budget.maxRevisions ||
+            usage.toolCalls >= budget.maxToolCalls ||
             Object.values(usage.tokens).reduce((a, b) => a + b, 0) >=
-              evaluation.budget.maxTokens)
+              budget.maxTokens)
         ) {
           controller.abort(
-            new Error("固定对照评测的总预算已用完，恢复执行不能重置预算"),
+            new Error("研究的总预算已用完，恢复执行不能重置预算"),
           );
           throw controller.signal.reason;
         }
@@ -1593,19 +1848,29 @@ export class ResearchEngine {
               ...threadOptions,
             });
           } catch (error) {
-            if (
+            const modelChanged =
+              failureCode(error) === "CHECKPOINT_MODEL_MISMATCH";
+            if (modelChanged)
+              await this.assertModelSwitchAllowed(taskId, task.threadId);
+            else if (
               task.turnId ||
               !/no rollout|rollout.*not found/i.test(messageOf(error))
             )
               throw error;
-            thread = await runtime.startThread({
-              ...threadOptions,
-            });
-            await this.repo.appendEvent(taskId, "runtime.thread_recovered", {
-              previousThreadId: task.threadId,
-              threadId: thread.threadId,
-              reason: "empty thread had no persisted turn",
-            });
+            thread = await runtime.startThread({ ...threadOptions });
+            await this.repo.appendEvent(
+              taskId,
+              modelChanged
+                ? "runtime.model_switched"
+                : "runtime.thread_recovered",
+              {
+                previousThreadId: task.threadId,
+                threadId: thread.threadId,
+                reason: modelChanged
+                  ? "model identity changed; prior checkpoint retained"
+                  : "empty thread had no persisted turn",
+              },
+            );
           }
         } else
           thread = await runtime.startThread({
@@ -1639,7 +1904,7 @@ export class ResearchEngine {
           const currentRun = this.active.get(taskId);
           if (currentRun) currentRun.nextPass = correction + 1;
           await this.persistBudget(taskId);
-          const turn = await runtime.runTurn({
+          const turn = await this.researchTurn(runtime, {
             threadId: thread.threadId,
             prompt,
             signal: controller.signal,
@@ -1720,9 +1985,9 @@ export class ResearchEngine {
       const accessError = modelAccessError(error);
       const latest = await this.repo.getTask(taskId);
       if (latest?.status !== "cancelled") {
-        const budgetExhausted = /固定对照评测/.test(
-          messageOf(controller.signal.reason),
-        );
+        const budgetExhausted =
+          Boolean(evaluation) &&
+          /预算|上限/.test(messageOf(controller.signal.reason));
         const conversation = await this.conversation.state(taskId);
         const waitingForUser =
           !evaluation &&
@@ -1733,12 +1998,15 @@ export class ResearchEngine {
             ? "failed"
             : this.stopping
               ? "queued"
-              : controller.signal.aborted
+              : controller.signal.aborted ||
+                  failureCode(error) === "AGENT_STEP_LIMIT"
                 ? "interrupted"
                 : accessError ||
-                    ["MODEL_OUTPUT_TRUNCATED", "MODEL_CONTEXT_LIMIT"].includes(
-                      failureCode(error),
-                    ) ||
+                    [
+                      "MODEL_OUTPUT_TRUNCATED",
+                      "MODEL_CONTEXT_LIMIT",
+                      "MODEL_SWITCH_PENDING_OPERATION",
+                    ].includes(failureCode(error)) ||
                     /rate.?limit|quota|unauthoriz|authenticat|credit|capacity/i.test(
                       messageOf(error),
                     )
@@ -1806,6 +2074,7 @@ export class ResearchEngine {
           });
       }
     } finally {
+      clearTimeout(durationTimer);
       job.signal.removeEventListener("abort", abort);
       const active = this.active.get(taskId);
       activeAtCleanup = active;
@@ -1825,6 +2094,7 @@ export class ResearchEngine {
             this.options.modelAccess!.trial.budget.release(taskId),
           );
         await cleanup(async () => {
+          await this.persistBudget(taskId);
           await this.eventTails.get(taskId);
           await this.budgetTails.get(taskId);
         });

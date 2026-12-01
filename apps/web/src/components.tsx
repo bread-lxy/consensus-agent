@@ -13,11 +13,13 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
 import { api } from "./api";
-import { formatDate, statusLabels } from "./model";
-import { remarkEvidence } from "./remarkEvidence";
-import { remarkImageLinks } from "./remarkImageLinks";
-import { Dialog } from "./components/ui/dialog";
 import { IconButton } from "./components/ui/button";
+import { Dialog } from "./components/ui/dialog";
+import { formatDate, statusLabels } from "./model";
+import { ReportFigure } from "./ReportFigure";
+import { remarkEvidence } from "./remarkEvidence";
+import { remarkFigures } from "./remarkFigures";
+import { remarkImageLinks } from "./remarkImageLinks";
 
 export function Loading({ label = "正在读取…" }: { label?: string }) {
   return (
@@ -77,7 +79,8 @@ export function TechnicalFailure({
       ? (structured.details as Record<string, unknown>).signalReason
       : "";
   const incompleteAbortRecord =
-    structuredMessage === "研究执行已中断" && signalReason === structuredMessage;
+    structuredMessage === "研究执行已中断" &&
+    signalReason === structuredMessage;
   const failureDetails =
     structured?.details &&
     typeof structured.details === "object" &&
@@ -105,19 +108,36 @@ export function TechnicalFailure({
       {structured && (
         <dl className="failure-summary">
           {typeof structured.code === "string" && (
-            <div><dt>错误代码</dt><dd>{structured.code}</dd></div>
+            <div>
+              <dt>错误代码</dt>
+              <dd>{structured.code}</dd>
+            </div>
           )}
           {typeof structured.phase === "string" && (
-            <div><dt>失败阶段</dt><dd>{structured.phase}</dd></div>
+            <div>
+              <dt>失败阶段</dt>
+              <dd>{structured.phase}</dd>
+            </div>
           )}
-          {typeof structured.operationLabel === "string" && structured.operationLabel && (
-            <div><dt>失败操作</dt><dd>{structured.operationLabel}</dd></div>
-          )}
-          {typeof structured.lastSuccessfulOperation === "string" && structured.lastSuccessfulOperation && (
-            <div><dt>最后成功</dt><dd>{structured.lastSuccessfulOperation}</dd></div>
-          )}
+          {typeof structured.operationLabel === "string" &&
+            structured.operationLabel && (
+              <div>
+                <dt>失败操作</dt>
+                <dd>{structured.operationLabel}</dd>
+              </div>
+            )}
+          {typeof structured.lastSuccessfulOperation === "string" &&
+            structured.lastSuccessfulOperation && (
+              <div>
+                <dt>最后成功</dt>
+                <dd>{structured.lastSuccessfulOperation}</dd>
+              </div>
+            )}
           {typeof structured.message === "string" && (
-            <div><dt>原因</dt><dd>{structured.message}</dd></div>
+            <div>
+              <dt>原因</dt>
+              <dd>{structured.message}</dd>
+            </div>
           )}
           {runtimeError && (
             <div>
@@ -213,6 +233,20 @@ const MarkdownEvidenceContext = createContext<MarkdownEvidence>({
 
 // Stable component types preserve table scrolling and citation focus during live updates.
 const markdownComponents: Components = {
+  figure: function ResearchFigureBlock({ node, children }) {
+    const { evidence, onEvidence } = useContext(MarkdownEvidenceContext);
+    const id = node?.properties["data-research-figure"];
+    return typeof id === "string" ? (
+      <ReportFigure
+        id={id}
+        taskId={evidence[0]?.taskId}
+        evidence={evidence}
+        onEvidence={onEvidence}
+      />
+    ) : (
+      <figure>{children}</figure>
+    );
+  },
   a: function CitationLink({ href, children }) {
     const { evidence, onEvidence, onArtifact } = useContext(
       MarkdownEvidenceContext,
@@ -305,6 +339,7 @@ export function Markdown({
           remarkPlugins={[
             remarkGfm,
             remarkImageLinks,
+            remarkFigures,
             [remarkEvidence, { evidence }],
           ]}
           components={markdownComponents}

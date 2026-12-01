@@ -36,7 +36,40 @@ export class StrategyService {
     private readonly engine: ResearchEngine,
     private readonly options: EngineOptions,
   ) {}
-  async propose(rationale: string) {
+  async list(ownerId: string) {
+    const strategies = await this.repo.listStrategies();
+    const visible = await Promise.all(
+      strategies.map(async (strategy) =>
+        strategy.status === "active" ||
+        (await this.repo.getSetting("strategy-owner:" + strategy.id)) ===
+          ownerId
+          ? strategy
+          : undefined,
+      ),
+    );
+    return visible.filter(
+      (strategy): strategy is StrategyVersion => strategy !== undefined,
+    );
+  }
+  async runs(candidateId: string, ownerId: string) {
+    const runs = await this.repo.listStrategyEvaluationRuns(
+      evaluationTaskset.version,
+    );
+    const visible = await Promise.all(
+      runs
+        .filter((run) => run.candidateStrategyId === candidateId)
+        .map(async (run) =>
+          (await this.repo.getSetting("evaluation-owner:" + run.id)) === ownerId
+            ? run
+            : undefined,
+        ),
+    );
+    return visible.filter(
+      (run): run is StrategyEvaluationRun => run !== undefined,
+    );
+  }
+
+  async propose(rationale: string, ownerId: string) {
     const baseline = (await this.repo.listStrategies()).find(
       (s) => s.status === "active",
     );
@@ -47,7 +80,10 @@ export class StrategyService {
         .map((t) => t.question),
     );
     const tasks = (await this.repo.listTasks()).filter(
-      (t) => developmentQuestions.has(t.question) && terminal.has(t.status),
+      (t) =>
+        t.ownerId === ownerId &&
+        developmentQuestions.has(t.question) &&
+        terminal.has(t.status),
     );
     const observations = await Promise.all(
       tasks.map(async (task) => {
@@ -64,20 +100,8 @@ export class StrategyService {
         };
       }),
     );
-    const provider = this.options.defaultProvider;
-    const model = this.options.model ?? provider?.models[0]?.id;
-    if (!provider?.apiKey || !model)
-      throw Object.assign(new Error("请先配置服务端默认模型 API Key"), {
-        statusCode: 503,
-      });
-    const runtime = new AiSdkRuntime({
-      protocol: provider.protocol,
-      baseUrl: provider.baseUrl,
-      apiKey: provider.apiKey,
-      providerId: provider.providerId,
-      fullUrl: provider.fullUrl,
-      model,
-    });
+    const { connection } = await this.engine.strategyModel(ownerId);
+    const runtime = new AiSdkRuntime(connection);
     try {
       const status = await runtime.start();
       if (!status.ready) throw new Error(status.message);
@@ -113,18 +137,20 @@ export class StrategyService {
         parentId: baseline.id,
         evaluation: null,
       };
+      await this.repo.setSetting("strategy-owner:" + strategy.id, ownerId);
       return { strategy: await this.repo.saveStrategy(strategy) };
     } finally {
       await runtime.stop();
     }
   }
-  async evaluate(candidateId: string) {
+  async evaluate(candidateId: string, ownerId: string) {
     return this.repo.withLock(
       "strategy-evaluation:" + evaluationTaskset.version,
-      () => this.prepareEvaluation(candidateId),
+      () => this.prepareEvaluation(candidateId, ownerId),
     );
   }
-  private async prepareEvaluation(candidateId: string) {
+  private async prepareEvaluation(candidateId: string, ownerId: string) {
+    await this.assertCandidateOwner(candidateId, ownerId);
     const candidate = await this.repo.getStrategy(candidateId);
     const baseline = (await this.repo.listStrategies()).find(
       (s) => s.status === "active",
@@ -144,7 +170,10 @@ export class StrategyService {
     const existing = priorRuns.find(
       (run) => run.candidateStrategyId === candidateId && !run.completedAt,
     );
-    if (existing) return { run: existing };
+    if (existing) {
+      await this.assertEvaluationOwner(existing.id, ownerId);
+      return { run: existing };
+    }
     if (priorRuns.some((run) => run.completedAt))
       throw Object.assign(
         new Error(
@@ -156,17 +185,28 @@ export class StrategyService {
       throw Object.assign(new Error("当前留出任务正在用于其他候选策略的评测"), {
         statusCode: 409,
       });
-    const runtime = await this.engine.runtimeStatus();
-    if (!runtime.ready || !runtime.model)
-      throw Object.assign(new Error(runtime.message), { statusCode: 503 });
+    const { connection, selection } = await this.engine.strategyModel(ownerId);
+    if (this.options.toolSettings) {
+      const tools = await this.options.toolSettings.connection(ownerId);
+      if (
+        !(["tavily", "exa"] as const).some(
+          (name) =>
+            tools.providers[name].enabled && tools.providers[name].apiKey,
+        )
+      )
+        throw Object.assign(
+          new Error("固定对照评测需要先为当前账户配置 Tavily 或 Exa 搜索 API"),
+          { statusCode: 422 },
+        );
+    }
     const run: StrategyEvaluationRun = {
       id: randomUUID(),
       candidateStrategyId: candidateId,
       baselineStrategyId: baseline.id,
       tasksetVersion: evaluationTaskset.version,
       evaluatorVersion: EVALUATOR_VERSION,
-      generationModel: runtime.model,
-      reviewerModel: runtime.model,
+      generationModel: connection.model,
+      reviewerModel: connection.model,
       startedAt: new Date().toISOString(),
       completedAt: null,
       budget: { maxToolCalls: 300, maxTokens: 50000000, maxRevisions: 3 },
@@ -186,19 +226,23 @@ export class StrategyService {
             title: definition.title + " · " + strategy.name,
             asOf: definition.asOf,
             language: "zh",
+            model: selection,
           },
           {
             strategyVersion: strategy.id,
-            model: runtime.model,
+            researchVersion: 2,
+            interactionMode: "legacy",
+            model: connection.model,
             status: "waiting_user",
             phase: "准备固定对照评测",
           },
+          ownerId,
         );
         await domain.freezeCriteria(task.id, { criteria: definition.criteria });
         await this.repo.setSetting("evaluation-task:" + task.id, {
           runId: run.id,
           budget: run.budget,
-          model: runtime.model,
+          model: connection.model,
         });
         ids.push(task.id);
       }
@@ -209,12 +253,28 @@ export class StrategyService {
         candidateTaskId: ids[1]!,
       });
     }
+    await this.repo.setSetting("evaluation-owner:" + run.id, ownerId);
     await this.repo.saveStrategyEvaluationRun(run);
     for (const pair of run.pairs)
       for (const taskId of [pair.baselineTaskId, pair.candidateTaskId])
         await this.engine.enqueue(taskId);
     return { run };
   }
+  private async assertCandidateOwner(candidateId: string, ownerId: string) {
+    if (
+      (await this.repo.getSetting("strategy-owner:" + candidateId)) !== ownerId
+    )
+      throw Object.assign(new Error("候选策略不存在或不属于当前账户"), {
+        statusCode: 404,
+      });
+  }
+  private async assertEvaluationOwner(runId: string, ownerId: string) {
+    if ((await this.repo.getSetting("evaluation-owner:" + runId)) !== ownerId)
+      throw Object.assign(new Error("评测运行不存在或不属于当前账户"), {
+        statusCode: 404,
+      });
+  }
+
   async recoverPreparedTasks() {
     const runs = await this.repo.listStrategyEvaluationRuns(
       evaluationTaskset.version,
@@ -267,7 +327,8 @@ export class StrategyService {
       }
     }
   }
-  async inspect(runId: string) {
+  async inspect(runId: string, ownerId: string) {
+    await this.assertEvaluationOwner(runId, ownerId);
     const run = await this.repo.getStrategyEvaluationRun(runId);
     if (!run)
       throw Object.assign(new Error("评测运行不存在"), { statusCode: 404 });
@@ -289,7 +350,9 @@ export class StrategyService {
       ),
     };
   }
-  async activate(candidateId: string, runId: string) {
+  async activate(candidateId: string, runId: string, ownerId: string) {
+    await this.assertCandidateOwner(candidateId, ownerId);
+    await this.assertEvaluationOwner(runId, ownerId);
     const eligibility = await evaluateStrategyCandidate(
       this.repo,
       candidateId,

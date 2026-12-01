@@ -3,6 +3,7 @@ import { ArrowUpRight, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Empty, EvidenceRefs, Markdown } from "./components";
 import { formatDate, hypothesisLabels } from "./model";
+import { ResearchNotebook } from "./ResearchNotebook";
 
 type ViewProps = {
   bundle: ResearchBundle;
@@ -37,6 +38,16 @@ export function EvidenceView({ bundle, openEvidence }: ViewProps) {
           </p>
         </div>
       </header>
+      <details className="research-record-details research-evidence-notebook">
+        <summary>调查记录与研究覆盖</summary>
+        <ResearchNotebook
+          taskId={bundle.task.id}
+          evidence={bundle.evidence}
+          openEvidence={openEvidence}
+          active={bundle.task.status === "running"}
+          mode="research"
+        />
+      </details>
       <div className="list-toolbar">
         <label className="search-field">
           <Search size={16} />
@@ -252,6 +263,13 @@ export function RevisionsView({ bundle, openEvidence }: ViewProps) {
         </div>
       </header>
 
+      <ResearchNotebook
+        taskId={bundle.task.id}
+        evidence={bundle.evidence}
+        openEvidence={openEvidence}
+        active={bundle.task.status === "running"}
+        mode="audits"
+      />
       {bundle.criteria.map((version) => (
         <section className="frozen-criteria" key={version.id}>
           <h3>任务评价标准 · 版本 {version.version}</h3>

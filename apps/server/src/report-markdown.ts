@@ -1,10 +1,11 @@
 import type { Evidence, ResearchBundle } from "@consensus/contracts";
-import type { ListItem, PhrasingContent } from "mdast";
+import type { ListItem, PhrasingContent, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkStringify from "remark-stringify";
 import { unified } from "unified";
 import { SKIP, visit } from "unist-util-visit";
+import type { FigureExport } from "./domain/chart.js";
 
 const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkStringify);
 
@@ -58,13 +59,93 @@ function referenceItem(source: CitationSource): ListItem {
 }
 
 /** Number citations in reading order and list complete sources after the report. */
-export function exportMarkdown(bundle: ResearchBundle): string {
+export function exportMarkdown(
+  bundle: ResearchBundle,
+  figures: FigureExport[] = [],
+): string {
   const evidence = new Map(
     bundle.evidence.map((source) => [source.id.toLowerCase(), source]),
   );
   const references: CitationSource[] = [];
   const numbers = new Map<string, number>();
   const tree = markdown.parse(bundle.task.reportMarkdown);
+  visit(tree, "paragraph", (node, index, parent) => {
+    if (
+      index === undefined ||
+      !parent ||
+      node.children.length !== 1 ||
+      node.children[0]?.type !== "text"
+    )
+      return;
+    const match = /^\[figure:([0-9a-f-]{36})\]$/i.exec(
+      node.children[0].value.trim(),
+    );
+    const asset =
+      match &&
+      figures.find(
+        (item) =>
+          item.figure.id.toLowerCase() === match[1]?.toLowerCase() &&
+          item.figure.taskId === bundle.task.id,
+      );
+    if (
+      !asset ||
+      !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(asset.imageDataUrl)
+    )
+      return;
+    const figure = asset.figure;
+    const replacements: RootContent[] = [
+      {
+        type: "paragraph",
+        children: [
+          { type: "image", url: asset.imageDataUrl, alt: figure.title },
+        ],
+      },
+      {
+        type: "paragraph",
+        children: [
+          {
+            type: "text",
+            value: `${figure.title} · 期间：${figure.period} · 单位：${figure.unit} · 来源：${figure.sources.map((source) => `[evidence:${source.id}]`).join(" ")}`,
+          },
+        ],
+      },
+      {
+        type: "table",
+        align: ["left", "right"],
+        children: [
+          {
+            type: "tableRow",
+            children: [
+              {
+                type: "tableCell",
+                children: [{ type: "text", value: "项目" }],
+              },
+              {
+                type: "tableCell",
+                children: [{ type: "text", value: `数值（${figure.unit}）` }],
+              },
+            ],
+          },
+          ...figure.points.map((point) => ({
+            type: "tableRow" as const,
+            children: [
+              {
+                type: "tableCell" as const,
+                children: [{ type: "text" as const, value: point.label }],
+              },
+              {
+                type: "tableCell" as const,
+                children: [{ type: "text" as const, value: point.value }],
+              },
+            ],
+          })),
+        ],
+      },
+    ];
+    (parent.children as RootContent[]).splice(index, 1, ...replacements);
+    return index + replacements.length;
+  });
+
   visit(tree, (node, index, parent) => {
     // Skip the entire link subtree, including emphasis inside a link label.
     if (node.type === "link" || node.type === "linkReference") return SKIP;

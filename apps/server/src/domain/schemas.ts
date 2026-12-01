@@ -26,8 +26,31 @@ export const DIMENSIONS: Record<(typeof dimensionKeys)[number], string> = {
 const shortText = z.string().trim().min(2).max(500);
 const text = z.string().trim().min(8).max(16000);
 const ids = z.array(z.string().uuid()).max(300);
+export const evidenceLocationSchema = z
+  .object({
+    evidenceId: z.string().uuid(),
+    quote: z.string().trim().min(8).max(16000),
+    start: z.number().int().nonnegative().optional(),
+    end: z.number().int().positive().optional(),
+    page: z.number().int().positive().optional(),
+    table: z.string().max(200).optional(),
+  })
+  .strict();
+
+export const claimAuditInputSchema = z
+  .object({
+    outlineClaimId: z.string().uuid().optional(),
+    statement: text,
+    verdict: z.enum(["supported", "insufficient", "contradicted", "uncertain"]),
+    reason: text,
+    evidenceLocations: z.array(evidenceLocationSchema).max(30),
+  })
+  .strict();
+
 export const claimInputSchema = z
   .object({
+    propositionId: z.string().uuid().optional(),
+    evidenceLocations: z.array(evidenceLocationSchema).max(30).optional(),
     actor: shortText,
     statement: text,
     subject: shortText,
@@ -63,6 +86,10 @@ export const consensusInputSchema = z
   .strict();
 export const hypothesisInputSchema = z
   .object({
+    propositionId: z.string().uuid().optional(),
+    counterSearchIds: ids.optional(),
+    competingExplanations: z.array(text).max(20).optional(),
+    evidenceLocations: z.array(evidenceLocationSchema).max(40).optional(),
     consensusId: z.string().uuid(),
     title: shortText,
     statement: text,
@@ -137,6 +164,7 @@ export const independentReviewOutputSchema = z
       )
       .max(20),
     suggestedActions: z.array(z.string().trim().min(4).max(2000)).max(30),
+    claimAudits: z.array(claimAuditInputSchema).max(600).optional(),
   })
   .strict();
 export const independentReviewerSchema = z

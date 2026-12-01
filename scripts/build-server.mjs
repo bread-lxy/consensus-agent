@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,7 +15,19 @@ const manifest = JSON.parse(
     "utf8",
   ),
 );
+let release = process.env.GITHUB_SHA ?? process.env.RENDER_GIT_COMMIT;
+if (!release) {
+  try {
+    release = execFileSync("git", ["rev-parse", "HEAD"], {
+      encoding: "utf8",
+      windowsHide: true,
+    }).trim();
+  } catch {
+    release = "unknown";
+  }
+}
 await build({
+  define: { "process.env.BUILD_GIT_COMMIT": JSON.stringify(release) },
   absWorkingDir: dirname(
     fileURLToPath(new URL("../package.json", import.meta.url)),
   ),
@@ -38,3 +51,8 @@ await copyFile(
 await cp("apps/server/src/db/migrations", "apps/server/dist/migrations", {
   recursive: true,
 });
+
+await copyFile(
+  "apps/server/src/sources/docling-worker.py",
+  "apps/server/dist/docling-worker.py",
+);

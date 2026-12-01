@@ -1,4 +1,5 @@
-import { cp, mkdir } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { cp, mkdir, writeFile } from "node:fs/promises";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +15,25 @@ export default defineConfig(({ mode }) => {
         name: "research-example",
         async writeBundle(options) {
           if (!options.dir) return;
+          let commit = process.env.GITHUB_SHA;
+          if (!commit) {
+            try {
+              commit = execFileSync("git", ["rev-parse", "HEAD"], {
+                encoding: "utf8",
+                windowsHide: true,
+              }).trim();
+            } catch {
+              commit = "unknown";
+            }
+          }
+          await writeFile(
+            join(options.dir, "release.json"),
+            JSON.stringify({
+              commit,
+              researchVersion: 2,
+              builtAt: new Date().toISOString(),
+            }),
+          );
           await mkdir(join(options.dir, "report-demo"), { recursive: true });
           await cp(
             fileURLToPath(

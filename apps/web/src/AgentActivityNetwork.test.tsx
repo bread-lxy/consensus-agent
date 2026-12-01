@@ -73,6 +73,40 @@ describe("AgentActivityNetwork", () => {
     expect(onOpenEvent).toHaveBeenCalledWith("phase-1");
   });
 
+  it("activates a node once per pointer click and supports Enter and Space", () => {
+    const onOpenEvent = vi.fn();
+    render(
+      <AgentActivityNetwork
+        task={task}
+        stage="research"
+        runs={[run]}
+        events={[
+          event("phase-1", "phase", {
+            phase: "sampling",
+            status: "running",
+            runId: run.id,
+          }),
+        ]}
+        onOpenEvent={onOpenEvent}
+      />,
+    );
+    const node = screen.getByRole("button", {
+      name: /研究阶段.*点击查看详细事件/,
+    });
+    const circle = node.querySelector("circle");
+    if (!circle) throw new Error("Missing network node target");
+    fireEvent.pointerDown(circle);
+    fireEvent.pointerUp(circle);
+    fireEvent.click(circle);
+    expect(onOpenEvent).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(node, { key: "Enter" });
+    expect(onOpenEvent).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(node, { key: " " });
+    expect(onOpenEvent).toHaveBeenCalledTimes(3);
+    fireEvent.keyDown(node, { key: "ArrowDown" });
+    expect(onOpenEvent).toHaveBeenCalledTimes(3);
+  });
+
   it("collapses the network while keeping the live status summary visible", () => {
     render(
       <AgentActivityNetwork

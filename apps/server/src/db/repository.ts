@@ -59,6 +59,7 @@ export class Repository implements ResearchRepository {
     connection: string | Pool,
     client?: PoolClient,
     bus?: EventEmitter,
+    private readonly transactionTaskId?: string,
   ) {
     this.pool =
       typeof connection === "string"
@@ -78,6 +79,7 @@ export class Repository implements ResearchRepository {
     taskId: string,
     work: (repository: ResearchRepository) => Promise<T>,
   ): Promise<T> {
+    if (this.transactionTaskId === taskId) return work(this);
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -85,7 +87,7 @@ export class Repository implements ResearchRepository {
         "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
         [taskId],
       );
-      const scoped = new Repository(this.pool, client, this.bus);
+      const scoped = new Repository(this.pool, client, this.bus, taskId);
       const result = await work(scoped);
       await client.query("COMMIT");
       for (const event of scoped.pendingEvents ?? [])
@@ -178,6 +180,7 @@ export class Repository implements ResearchRepository {
         | "model"
         | "strategyVersion"
         | "interactionMode"
+        | "researchVersion"
         | "parentTaskId"
       >
     > = {},
