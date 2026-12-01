@@ -98,3 +98,5 @@ Actual HTTPS Pages with the production service passed old-research access, 232 c
 远端功能提交44feca3通过485项测试及类型、格式、生产构建检查；model-integration、container-build和deploy-pages均通过。Pages版本清单、本机health和Render health均返回44feca3，双方ready确认数据库与队列就绪。真实图表认证加载、390px布局、来源查看、Markdown及两页PDF导出已检查，记录位于verification/architecture-chart-verification.json。
 
 部署复查发现Render临时磁盘不能长期保存图片，增加图表二进制数据库持久化修复；图表数据与PNG在同一事务保存，历史文件图表继续兼容。修复后全套492项测试通过；70项聚焦测试覆盖真实独立PostgreSQL迁移、不同目录和新数据库连接读取、图片字节一致、事务回滚、账户隔离、外键级联和旧图兼容。全仓类型检查与Biome错误检查通过。
+
+图表持久化提交c3ea9d6的GitHub检查通过：51个测试文件、492项测试；模型集成与Pages发布通过。本机已自动重启到c3ea9d6并应用0004迁移，11项原研究payload哈希不变。最终发布记录保存在D:/AgentData/consensus-agent/verification/architecture-release-verification.json，真实研究仍需要账户配置模型和搜索凭据。网页帮助同步说明账户数据与配置独立。
