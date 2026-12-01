@@ -43,8 +43,7 @@ D:/AgentData/consensus-agent/rsi-reproduction/functional-20261202/
 2026年12月2日，实际运行了官方数据划分、训练集与验证集各1题的初始评价，以及 `generate_loop.py` 的一代候选尝试。官方循环使用 `range(start_genid, max_generation + 1)`，因此 `--max_generation 1` 会执行初始节点之后的一代。命令保留官方父代选择、代码继承、领域文件恢复、候选有效性检查和档案记录：
 
 ```text
-python generate_loop.py --domains paper_review --run_id codex_one_generation 
-  --max_generation 1 --eval_samples 1 --eval_workers 1 --skip_staged_eval
+python generate_loop.py --domains paper_review --run_id codex_one_generation --max_generation 1 --eval_samples 1 --eval_workers 1 --skip_staged_eval
 ```
 
 实验通过外部适配器使用已有 Codex 登录，设置最多16次模型请求、24次工具调用，以及下一次请求开始前600,000 tokens的准入阈值。这个 token 数值是调用前阈值，单次响应可能使总量超过阈值。实际使用12次模型请求、9次工具调用、390,840 tokens，包含初始评价的2次请求；兼容运行耗时399.5秒。没有调用新付费 API。
