@@ -311,7 +311,7 @@ function Overview({
               )}
             </div>
             <div>
-              <span className="eyebrow">研究质量指标（RSI）</span>
+              <span className="eyebrow">研究质量评估</span>
               <h3>核查结果</h3>
             </div>
             <button

@@ -37,7 +37,7 @@ function QualityChecks() {
     >
       <div className="method-section-heading">
         <div>
-          <span className="eyebrow">研究质量指标（RSI）</span>
+          <span className="eyebrow">研究质量评估</span>
           <h2 id="quality-checks-title">每份研究都会检查六个维度</h2>
         </div>
         <span className="method-status">
@@ -46,11 +46,10 @@ function QualityChecks() {
         </span>
       </div>
       <p className="method-intro">
-        RSI
-        检查研究中的证据、共识、判断、时间口径、引用和独立评审是否满足当前研究标准。分数反映研究记录的完整程度，不代表市场预测结果。
+        质量评估检查研究中的证据、共识、判断、时间口径、引用和独立评审是否满足当前研究标准。分数反映研究记录的完整程度，不代表市场预测结果。
       </p>
       <div className="quality-version">
-        <span>当前 RSI 标准</span>
+        <span>当前研究质量标准</span>
         <strong>research-integrity-v2</strong>
         <small>
           程序检查负责核对结构和引用；独立评审在隔离上下文中阅读报告与证据。
@@ -111,7 +110,7 @@ export function Strategies() {
         <div>
           <span className="eyebrow">研究设置</span>
           <h1>研究方法与评估</h1>
-          <p>查看当前研究方法、RSI 核查标准，以及已经提出的改进。</p>
+          <p>查看当前研究方法、研究质量核查标准，以及已经提出的改进。</p>
         </div>
         <button
           type="button"
@@ -134,7 +133,7 @@ export function Strategies() {
         />
       ) : !query.data.strategies.length ? (
         <Empty title="研究方法尚未建立">
-          方法建立后，系统会在这里显示当前方法和 RSI 核查标准。
+          方法建立后，系统会在这里显示当前方法和 研究质量核查标准。
         </Empty>
       ) : (
         <>

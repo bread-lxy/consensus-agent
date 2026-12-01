@@ -255,10 +255,9 @@ export function RevisionsView({ bundle, openEvidence }: ViewProps) {
     <div className="tab-page">
       <header className="content-heading">
         <div>
-          <h2>研究质量指标（RSI）</h2>
+          <h2>研究质量评估</h2>
           <p>
-            RSI
-            检查研究中的证据、共识、判断、时间口径、引用和独立评审是否满足当前研究标准。
+            质量评估检查研究中的证据、共识、判断、时间口径、引用和独立评审是否满足当前研究标准。
           </p>
         </div>
       </header>
