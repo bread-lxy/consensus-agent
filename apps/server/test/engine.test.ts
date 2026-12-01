@@ -1588,3 +1588,32 @@ describe("durable collaborative research", () => {
     expect((await repo.getTask(task.id))!.status).toBe("completed");
   });
 });
+
+describe("evolution search prerequisites", () => {
+  it("rejects missing account search before experimental model spending", async () => {
+    engine = new ResearchEngine(
+      new MemoryRepository() as unknown as Repository,
+      options,
+    );
+    await expect(engine.assertEvolutionReady(randomUUID())).rejects.toThrow(
+      "账户搜索配置服务",
+    );
+    const ownerId = randomUUID();
+    const connection = vi.fn(async () => ({
+      providers: { tavily: { enabled: true }, exa: { enabled: false } },
+    }));
+    engine = new ResearchEngine(
+      new MemoryRepository() as unknown as Repository,
+      {
+        ...options,
+        toolSettings: {
+          connection,
+        } as unknown as EngineOptions["toolSettings"],
+      },
+    );
+    await expect(engine.assertEvolutionReady(ownerId)).rejects.toThrow(
+      "搜索 API",
+    );
+    expect(connection).toHaveBeenCalledWith(ownerId);
+  });
+});

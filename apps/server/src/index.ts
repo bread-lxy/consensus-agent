@@ -7,6 +7,9 @@ import { Repository } from "./db/repository.js";
 import { users } from "./db/schema.js";
 import { ChartService } from "./domain/chart.js";
 import { ResearchEngine } from "./engine.js";
+import { EvolutionRepository } from "./evolution/repository.js";
+import { EvolutionService } from "./evolution/service.js";
+import { EvolutionWorker } from "./evolution/worker.js";
 import { exportReportPdf } from "./export.js";
 import { ModelAccess } from "./model-access.js";
 import { ModelRegistry } from "./model-registry.js";
@@ -77,9 +80,24 @@ const titles = new TitleService(
   aiTitleGenerator({ ...options, modelAccess }, modelRegistry),
 );
 const strategies = new StrategyService(repo, engine, options);
-engine.onTaskFinished = (taskId) => strategies.finished(taskId);
+const evolutionStore = new EvolutionRepository(repo);
+const evolutionWorker = new EvolutionWorker({ store: evolutionStore, engine });
+engine.attachEvolution(evolutionStore, evolutionWorker);
+const evolution = new EvolutionService({
+  repo,
+  store: evolutionStore,
+  engine,
+  worker: evolutionWorker,
+  databaseUrl: config.DATABASE_URL,
+  dataDir: config.DATA_DIR,
+});
+engine.onTaskFinished = async (taskId) => {
+  await strategies.finished(taskId);
+  await evolution.finished(taskId);
+};
 const charts = new ChartService(repo, { dataDir: config.DATA_DIR });
 const app = await createApp({
+  evolution,
   charts,
   repo,
   origin: config.WEB_ORIGIN,
@@ -124,6 +142,7 @@ const app = await createApp({
 await app.listen({ host: config.HOST, port: config.PORT });
 // Health and account configuration remain available while the trial provider is verified.
 void trial.refresh().catch((error: unknown) => app.log.error(error));
+await evolution.startQueue();
 await engine.start();
 await titles.start();
 await strategies.recoverPreparedTasks();
@@ -135,6 +154,7 @@ let closing = false;
 async function shutdown() {
   if (closing) return;
   closing = true;
+  await evolution.stop();
   await titles.stop();
   await engine.stop();
   await app.close();

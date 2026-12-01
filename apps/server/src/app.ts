@@ -21,12 +21,15 @@ import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
 import type { ChartService } from "./domain/chart.js";
 import { ResearchNotebook } from "./domain/research.js";
+import { registerEvolutionRoutes } from "./evolution/routes.js";
+import type { EvolutionService } from "./evolution/service.js";
 import type { ModelAccess } from "./model-access.js";
 import type { ModelRegistry } from "./model-registry.js";
 import { exportMarkdown } from "./report-markdown.js";
 import { type ToolSettings, ToolSettingsInput } from "./tool-settings.js";
 
 export interface ApplicationServices {
+  evolution?: EvolutionService;
   repo: Repository;
   origin: string;
   additionalOrigins?: readonly string[];
@@ -108,6 +111,7 @@ export async function createApp(services: ApplicationServices) {
     if (!user) throw Object.assign(new Error("请先登录"), { statusCode: 401 });
     return user;
   };
+  registerEvolutionRoutes(app, services.evolution, currentAccount);
   const ownedTask = async (
     request: Parameters<typeof auth.user>[0],
     id: string,

@@ -40,7 +40,7 @@ export class StrategyService {
     const strategies = await this.repo.listStrategies();
     const visible = await Promise.all(
       strategies.map(async (strategy) =>
-        strategy.status === "active" ||
+        strategy.id === "baseline-v1" ||
         (await this.repo.getSetting("strategy-owner:" + strategy.id)) ===
           ownerId
           ? strategy

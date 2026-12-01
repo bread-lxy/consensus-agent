@@ -56,3 +56,16 @@ await copyFile(
   "apps/server/src/sources/docling-worker.py",
   "apps/server/dist/docling-worker.py",
 );
+
+await cp("experiments/hyperagents/seed", "apps/server/dist/hyperagents/seed", {
+  recursive: true,
+});
+await copyFile(
+  "experiments/hyperagents/upstream.json",
+  "apps/server/dist/hyperagents/upstream.json",
+);
+
+await copyFile(
+  "experiments/hyperagents/LICENSE.hyperagents.md",
+  "apps/server/dist/hyperagents/LICENSE.hyperagents.md",
+);

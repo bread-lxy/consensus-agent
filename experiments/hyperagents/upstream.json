@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/facebookresearch/HyperAgents",
+  "commit": "59a68f672dfb92c74aeb7e61535d776fb36e172d",
+  "license": "CC-BY-NC-SA-4.0",
+  "image": "consensus-hyperagents:59a68f672dfb-rsi3",
+  "scope": "Research reproduction; commercial permission is not established by this record.",
+  "imageDigest": "sha256:de025cd0ba51ead658c8a948119841bf72b93142e1a20c57c8e8db878bd03957"
+}

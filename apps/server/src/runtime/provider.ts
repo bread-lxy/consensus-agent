@@ -18,6 +18,7 @@ import type {
   ResearchRole,
   RuntimeCheckpointStore,
 } from "./checkpoints.js";
+import type { ResearchLoop } from "./external.js";
 import {
   createModel,
   effectiveOutputTokens,
@@ -88,6 +89,8 @@ export interface ProviderRuntimeOptions extends ModelConnection {
   maxRetries?: number;
   /** Runs for each HTTP inference request, including SDK retries. */
   beforeRequest?: BeforeModelRequest;
+  beforeTool?: (name: string, operationId: string) => Promise<void>;
+  researchLoop?: ResearchLoop;
 }
 
 export type AiSdkRuntimeOptions = ProviderRuntimeOptions;
@@ -492,10 +495,32 @@ export class ProviderRuntime {
         onError: () => undefined,
       });
 
-      const result = await agent.stream({
-        messages,
-        abortSignal: timeout.signal,
-      });
+      const external =
+        this.options.researchLoop &&
+        !thread.options.review &&
+        !thread.options.planning &&
+        !thread.options.metadata &&
+        !thread.options.investigator &&
+        !thread.options.writer;
+      const result = external
+        ? await this.options.researchLoop!({
+            model,
+            system,
+            messages,
+            tools,
+            signal: timeout.signal,
+            maxOutputTokens: outputBudget,
+            maxSteps: stepLimit,
+            checkpoint: async (nextMessages) => {
+              if (thread.pending.some((operation) => !operation.completed))
+                throw new Error("工具执行结果尚未确认");
+              thread.messages = nextMessages;
+              recordResponses(nextMessages.slice(messages.length));
+              thread.pending = [];
+              await this.saveThread(options.threadId);
+            },
+          })
+        : await agent.stream({ messages, abortSignal: timeout.signal });
       for await (const part of result.fullStream) {
         const chunk = record(part);
         switch (chunk.type) {
@@ -582,6 +607,15 @@ export class ProviderRuntime {
             }
             if (step) {
               usage.modelSteps++;
+              await this.emit(
+                options,
+                event("model/usage", {
+                  threadId: options.threadId,
+                  turnId,
+                  requestId: turnId + ":" + usage.modelSteps,
+                  tokens: total,
+                }),
+              );
               // Official OpenRouter adapter reports billed USD; unknown provider costs stay absent.
               const cost = nonnegativeNumber(
                 record(record(record(chunk.providerMetadata).openrouter).usage)
@@ -794,6 +828,7 @@ export class ProviderRuntime {
     );
     if (operation?.completed) return operation.output;
     if (!operation) {
+      await this.options.beforeTool?.(name, operationId);
       operation = { operationId, name, input, completed: false };
       state.pending.push(operation);
       await this.saveThread(turn.threadId);

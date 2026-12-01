@@ -181,15 +181,36 @@ export class Repository implements ResearchRepository {
         | "strategyVersion"
         | "interactionMode"
         | "researchVersion"
+        | "agentRevisionId"
         | "parentTaskId"
       >
     > = {},
     ownerId: string | null = null,
   ) {
     const now = new Date().toISOString();
-    const active = (await this.listStrategies()).find(
-      (s) => s.status === "active",
-    );
+    // Global legacy strategies may contain private research; only the checked-in
+    // baseline is shared. New production versions are selected per account.
+    const active = await this.getStrategy("baseline-v1");
+    const current = ownerId
+      ? await this.pool.query(
+          "SELECT r.payload FROM evolution_active_revisions a JOIN agent_revisions r ON r.id=a.revision_id AND r.owner_id=a.owner_id WHERE a.owner_id=$1",
+          [ownerId],
+        )
+      : null;
+    const agentRevision = current?.rows[0]?.payload as
+      | { id: string; instructions: string }
+      | undefined;
+    if (agentRevision)
+      await this.saveStrategy({
+        id: agentRevision.id,
+        name: "已审核 Agent 版本",
+        instructions: agentRevision.instructions,
+        status: "candidate",
+        createdAt: now,
+        parentId: null,
+        rationale: "账户已审核版本",
+        evaluation: null,
+      });
     const task: ResearchTask = {
       id: randomUUID(),
       ownerId,
@@ -211,7 +232,8 @@ export class Repository implements ResearchRepository {
         input.model?.mode === "explicit" ? input.model.providerId : null,
       threadId: null,
       turnId: null,
-      strategyVersion: active?.id || "baseline-v1",
+      strategyVersion: agentRevision?.id ?? active?.id ?? "baseline-v1",
+      ...(agentRevision ? { agentRevisionId: agentRevision.id } : {}),
       revision: 0,
       reportMarkdown: "",
       error: null,

@@ -7,7 +7,8 @@
       "!**/runtime/protocol",
       "!**/dist",
       "!**/output",
-      "!**/pnpm-lock.yaml"
+      "!**/pnpm-lock.yaml",
+      "!experiments/hyperagents/LICENSE.hyperagents.md"
     ]
   },
   "formatter": {
