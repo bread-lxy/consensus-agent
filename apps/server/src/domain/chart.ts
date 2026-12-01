@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { ResearchBundle, ResearchRepository } from "@consensus/contracts";
 import MarkdownIt from "markdown-it";
@@ -262,8 +262,7 @@ export class ChartService {
         "INVALID_CHART_IMAGE",
         "图表渲染结果无效或超过大小限制。",
       );
-    const id = randomUUID(),
-      file = this.path(taskId, id);
+    const id = randomUUID();
     const figure = researchFigureSchema.parse({
       ...snapshot,
       id,
@@ -274,40 +273,32 @@ export class ChartService {
       height: rendered.height,
       reference: `[figure:${id}]`,
     });
-    await mkdir(join(this.options.dataDir, "figures", taskId), {
-      recursive: true,
-    });
-    await writeFile(file, rendered.png, { flag: "wx", signal: options.signal });
-    try {
-      const persist = async (repo: ResearchRepository) => {
-        options.signal?.throwIfAborted();
-        const current = await this.data(repo, taskId, input);
-        if (JSON.stringify(current) !== JSON.stringify(snapshot))
-          throw new DomainError(
-            "STALE_CHART_DATA",
-            "图表生成期间研究数据发生变化，请重新生成。",
-          );
-        const task = await repo.getTask(taskId);
-        if (!task) throw new DomainError("TASK_NOT_FOUND", "研究任务不存在。");
-        await repo.saveEntity("figures", figure);
-        await repo.updateTask(taskId, {
-          revision: task.revision + 1,
-          updatedAt: figure.createdAt,
-        });
-        await repo.appendEvent(taskId, "research.figure.saved", {
-          figureId: id,
-          calculationIds: input.points.map((point) => point.calculationId),
-          evidenceIds: snapshot.sources.map((source) => source.id),
-        });
-        return figure;
-      };
-      return await (this.repo.withTaskTransaction
-        ? this.repo.withTaskTransaction(taskId, persist)
-        : persist(this.repo));
-    } catch (error) {
-      await unlink(file).catch(() => undefined);
-      throw error;
-    }
+    const persist = async (repo: ResearchRepository) => {
+      options.signal?.throwIfAborted();
+      const current = await this.data(repo, taskId, input);
+      if (JSON.stringify(current) !== JSON.stringify(snapshot))
+        throw new DomainError(
+          "STALE_CHART_DATA",
+          "图表生成期间研究数据发生变化，请重新生成。",
+        );
+      const task = await repo.getTask(taskId);
+      if (!task) throw new DomainError("TASK_NOT_FOUND", "研究任务不存在。");
+      await repo.saveEntity("figures", figure);
+      await repo.saveFigureImage(taskId, id, rendered.png);
+      await repo.updateTask(taskId, {
+        revision: task.revision + 1,
+        updatedAt: figure.createdAt,
+      });
+      await repo.appendEvent(taskId, "research.figure.saved", {
+        figureId: id,
+        calculationIds: input.points.map((point) => point.calculationId),
+        evidenceIds: snapshot.sources.map((source) => source.id),
+      });
+      return figure;
+    };
+    return this.repo.withTaskTransaction
+      ? this.repo.withTaskTransaction(taskId, persist)
+      : persist(this.repo);
   }
   async get(taskId: string, id: string): Promise<ResearchFigure> {
     this.path(taskId, id);
@@ -324,12 +315,17 @@ export class ChartService {
     return researchFigureSchema.parse(figure);
   }
   async readImage(taskId: string, id: string): Promise<Buffer> {
-    const figure = await this.get(taskId, id),
-      image = await readFile(this.path(taskId, id));
+    const figure = await this.get(taskId, id);
+    const stored = await this.repo.readFigureImage(taskId, id);
+    // Only pre-migration figures fall back to the original local asset.
+    const image =
+      stored === null
+        ? await readFile(this.path(taskId, id))
+        : Buffer.from(stored);
     if (createHash("sha256").update(image).digest("hex") !== figure.pngHash)
       throw new DomainError(
         "FIGURE_IMAGE_CHANGED",
-        "保存的图表文件与研究记录不一致。",
+        "保存的图表图片与研究记录不一致。",
       );
     return image;
   }

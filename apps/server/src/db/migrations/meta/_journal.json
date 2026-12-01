@@ -29,6 +29,13 @@
       "when": 1796011200000,
       "tag": "0003_model_configuration",
       "breakpoints": false
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796148000000,
+      "tag": "0004_figure_images",
+      "breakpoints": false
     }
   ]
 }

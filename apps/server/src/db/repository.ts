@@ -359,6 +359,36 @@ export class Repository implements ResearchRepository {
       });
     return entity;
   }
+  async saveFigureImage(taskId: string, figureId: string, png: Uint8Array) {
+    const [figure] = await this.db
+      .select({ id: schema.entities.id })
+      .from(schema.entities)
+      .where(
+        and(
+          eq(schema.entities.id, figureId),
+          eq(schema.entities.taskId, taskId),
+          eq(schema.entities.kind, "figures"),
+        ),
+      );
+    if (!figure) throw new Error("图表记录不存在或不属于当前任务");
+    // Use this.db so the binary commits with the figure, task revision and tool receipt.
+    await this.db.insert(schema.figureImages).values({ taskId, figureId, png });
+  }
+  async readFigureImage(
+    taskId: string,
+    figureId: string,
+  ): Promise<Uint8Array | null> {
+    const [image] = await this.db
+      .select({ png: schema.figureImages.png })
+      .from(schema.figureImages)
+      .where(
+        and(
+          eq(schema.figureImages.taskId, taskId),
+          eq(schema.figureImages.figureId, figureId),
+        ),
+      );
+    return image?.png ?? null;
+  }
   async appendEvent(
     taskId: string,
     type: string,

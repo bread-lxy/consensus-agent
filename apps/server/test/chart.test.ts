@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -98,6 +98,52 @@ describe("saved research figures", () => {
       code: "FIGURE_NOT_FOUND",
     });
   });
+  it("reads and exports saved images after the service storage directory changes", async () => {
+    const { repo, task, dataDir, charts, input } = await setup();
+    const figure = await charts.save(task.id, input);
+    expect(await readdir(dataDir)).toEqual([]);
+    const restarted = new ChartService(repo, {
+      dataDir: join(dataDir, "new-instance-without-local-assets"),
+      now: () => NOW,
+    });
+    expect(await restarted.readImage(task.id, figure.id)).toEqual(png);
+    const assets = await restarted.exportAssets(task.id, figure.reference);
+    expect(assets[0]?.imageDataUrl).toBe(
+      `data:image/png;base64,${png.toString("base64")}`,
+    );
+    expect(await repo.readFigureImage(randomUUID(), figure.id)).toBeNull();
+    await expect(
+      restarted.readImage(randomUUID(), figure.id),
+    ).rejects.toMatchObject({ code: "FIGURE_NOT_FOUND" });
+  });
+  it("keeps legacy file-only figures readable and checks database image integrity", async () => {
+    const { repo, task, dataDir, charts, input } = await setup();
+    const figure = await charts.save(task.id, input);
+    await mkdir(join(dataDir, "figures", task.id), { recursive: true });
+    await writeFile(join(dataDir, "figures", task.id, `${figure.id}.png`), png);
+    repo.figureImages.delete(figure.id);
+    expect(await charts.readImage(task.id, figure.id)).toEqual(png);
+    await repo.saveFigureImage(
+      task.id,
+      figure.id,
+      Buffer.concat([png, Buffer.from("changed")]),
+    );
+    await expect(charts.readImage(task.id, figure.id)).rejects.toMatchObject({
+      code: "FIGURE_IMAGE_CHANGED",
+    });
+  });
+  it("rolls back both image and metadata if a later transaction write fails", async () => {
+    const { repo, task, charts, input } = await setup();
+    vi.spyOn(repo, "appendEvent").mockRejectedValueOnce(
+      new Error("event write failed"),
+    );
+    await expect(charts.save(task.id, input)).rejects.toThrow(
+      "event write failed",
+    );
+    expect(repo.figureImages.size).toBe(0);
+    expect(await repo.listEntities(task.id, "figures")).toEqual([]);
+    expect((await repo.getTask(task.id))?.revision).toBe(0);
+  });
   it("rejects foreign calculations, mixed units, duplicate labels, and future sources before rendering", async () => {
     const { repo, task, evidence, renderer, charts, input } = await setup();
     await expect(
@@ -125,7 +171,7 @@ describe("saved research figures", () => {
     await expect(charts.save(task.id, input)).rejects.toThrow();
     expect(renderer).not.toHaveBeenCalled();
   });
-  it("cleans a generated file when data changes during rendering", async () => {
+  it("does not persist an image when data changes during rendering", async () => {
     const { repo, task, calculations, dataDir, input } = await setup();
     const first = calculations[0];
     if (!first) throw new Error("Missing calculation fixture");
@@ -141,7 +187,8 @@ describe("saved research figures", () => {
       code: "STALE_CHART_DATA",
     });
     expect(await repo.listEntities(task.id, "figures")).toHaveLength(0);
-    expect(await readdir(join(dataDir, "figures", task.id))).toEqual([]);
+    expect(await readdir(dataDir)).toEqual([]);
+    expect(repo.figureImages.size).toBe(0);
   });
   it("exports a self-contained image, exact data table, source links and caption", async () => {
     const { repo, task, charts, input, evidence } = await setup();

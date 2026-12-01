@@ -271,6 +271,13 @@ export interface ResearchRepository {
     kind: EntityKind,
     entity: T,
   ): Promise<T>;
+  /** Binary assets stay outside public entity payloads and model context. */
+  saveFigureImage(
+    taskId: string,
+    figureId: string,
+    png: Uint8Array,
+  ): Promise<void>;
+  readFigureImage(taskId: string, figureId: string): Promise<Uint8Array | null>;
   appendEvent(
     taskId: string,
     type: string,

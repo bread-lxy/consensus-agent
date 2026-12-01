@@ -94,3 +94,7 @@ Actual HTTPS Pages with the production service passed old-research access, 232 c
 本机验证：隔离 PostgreSQL 容器上的完整测试 482/482 通过；全仓类型检查、Biome 错误检查、服务端/网页构建和 Pages 构建通过。真实 Docling 解析官方报告得到9页、118个定位元素、3张表，预热129.410秒，真实取消1.803秒。浏览器已检查桌面和390px设置保存、调查记录、核查记录；最终图表与导出检查另行记录。模型和搜索服务没有本机凭据，尚未运行真实付费模型完整研究，不能据此声称研究质量提高。
 
 原工作区 D:/Projects/consensus-agent 的未提交修改保持原样。本次服务将使用独立工作树 D:/Projects/consensus-agent-architecture；生产数据库已备份到 D:/AgentData/consensus-agent/backups/consensus-2026-12-01T16-20-04.652Z.dump。Docling 的 Python、依赖和模型均在D盘，服务环境仅新增 DOCLING_PYTHON。
+
+远端功能提交44feca3通过485项测试及类型、格式、生产构建检查；model-integration、container-build和deploy-pages均通过。Pages版本清单、本机health和Render health均返回44feca3，双方ready确认数据库与队列就绪。真实图表认证加载、390px布局、来源查看、Markdown及两页PDF导出已检查，记录位于verification/architecture-chart-verification.json。
+
+部署复查发现Render临时磁盘不能长期保存图片，增加图表二进制数据库持久化修复；图表数据与PNG在同一事务保存，历史文件图表继续兼容。修复后全套492项测试通过；70项聚焦测试覆盖真实独立PostgreSQL迁移、不同目录和新数据库连接读取、图片字节一致、事务回滚、账户隔离、外键级联和旧图兼容。全仓类型检查与Biome错误检查通过。

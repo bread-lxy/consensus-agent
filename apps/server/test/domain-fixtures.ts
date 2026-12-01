@@ -25,6 +25,7 @@ export class MemoryRepository
   private locks = new Map<string, Promise<void>>();
   tasks = new Map<string, ResearchTask>();
   entities = new Map<EntityKind, Map<string, { id: string; taskId: string }>>();
+  figureImages = new Map<string, { taskId: string; png: Uint8Array }>();
   events: ResearchEvent[] = [];
   strategies = new Map<string, StrategyVersion>();
   runs = new Map<string, StrategyEvaluationRun>();
@@ -66,7 +67,35 @@ export class MemoryRepository
     taskId: string,
     work: (repo: ResearchRepository) => Promise<T>,
   ): Promise<T> {
-    return this.withLock(`task:${taskId}`, () => work(this));
+    return this.withLock(`task:${taskId}`, async () => {
+      const task = structuredClone(this.tasks.get(taskId));
+      const entities = structuredClone(this.entities);
+      const images = structuredClone(this.figureImages);
+      const events = structuredClone(
+        this.events.filter((event) => event.taskId === taskId),
+      );
+      try {
+        return await work(this);
+      } catch (error) {
+        if (task) this.tasks.set(taskId, task);
+        else this.tasks.delete(taskId);
+        for (const [kind, table] of this.entities) {
+          for (const [id, entity] of table)
+            if (entity.taskId === taskId) table.delete(id);
+          for (const [id, entity] of entities.get(kind) ?? [])
+            if (entity.taskId === taskId) table.set(id, entity);
+        }
+        for (const [id, image] of this.figureImages)
+          if (image.taskId === taskId) this.figureImages.delete(id);
+        for (const [id, image] of images)
+          if (image.taskId === taskId) this.figureImages.set(id, image);
+        this.events = [
+          ...this.events.filter((event) => event.taskId !== taskId),
+          ...events,
+        ];
+        throw error;
+      }
+    });
   }
   async createTask(
     input: {
@@ -119,6 +148,19 @@ export class MemoryRepository
     table.set(entity.id, structuredClone(entity));
     this.entities.set(kind, table);
     return structuredClone(entity);
+  }
+  async saveFigureImage(taskId: string, figureId: string, png: Uint8Array) {
+    if (this.entities.get("figures")?.get(figureId)?.taskId !== taskId)
+      throw new Error("图表记录不存在或不属于当前任务");
+    if (this.figureImages.has(figureId)) throw new Error("图表图片已存在");
+    this.figureImages.set(figureId, { taskId, png: new Uint8Array(png) });
+  }
+  async readFigureImage(
+    taskId: string,
+    figureId: string,
+  ): Promise<Uint8Array | null> {
+    const image = this.figureImages.get(figureId);
+    return image?.taskId === taskId ? new Uint8Array(image.png) : null;
   }
   async appendEvent(
     taskId: string,

@@ -1,12 +1,17 @@
 import type { ResearchTask, StrategyVersion } from "@consensus/contracts";
+import { sql } from "drizzle-orm";
 import {
   bigserial,
   boolean,
+  check,
+  customType,
+  foreignKey,
   index,
   jsonb,
   pgTable,
   text,
   timestamp,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
 export const tasks = pgTable("research_tasks", {
@@ -27,7 +32,37 @@ export const entities = pgTable(
     kind: text("kind").notNull(),
     payload: jsonb("payload").notNull(),
   },
-  (t) => [index("entity_task_kind_idx").on(t.taskId, t.kind)],
+  (t) => [
+    index("entity_task_kind_idx").on(t.taskId, t.kind),
+    unique("entity_id_task_unique").on(t.id, t.taskId),
+  ],
+);
+const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
+  dataType: () => "bytea",
+  toDriver: (value) => Buffer.from(value),
+  fromDriver: (value) => new Uint8Array(value),
+});
+export const figureImages = pgTable(
+  "research_figure_images",
+  {
+    figureId: uuid("figure_id").primaryKey(),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    png: bytea("png").notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: "figure_image_entity_fk",
+      columns: [t.figureId, t.taskId],
+      foreignColumns: [entities.id, entities.taskId],
+    }).onDelete("cascade"),
+    index("figure_images_task_idx").on(t.taskId),
+    check(
+      "figure_image_size",
+      sql`octet_length(${t.png}) BETWEEN 8 AND 8388608`,
+    ),
+  ],
 );
 export const events = pgTable(
   "research_events",
