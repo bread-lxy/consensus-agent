@@ -459,4 +459,3 @@ describe("isolated review", () => {
     expect(independent.provenance.reviewerThreadId).not.toBe(task.threadId);
   });
 });
-

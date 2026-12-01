@@ -152,5 +152,3 @@ if (
   throw new Error(
     "Commands: start | status | install-startup | uninstall-startup | doctor | backup | restore --file PATH --database NEW_DATABASE",
   );
-
-

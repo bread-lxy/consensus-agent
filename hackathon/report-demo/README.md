@@ -13,4 +13,3 @@ python -m http.server 8080 --bind 127.0.0.1
 然后打开 `http://localhost:8080`。
 
 页面底部提供本次任务的原始 JSON 和摘要 Markdown 下载链接，完整报告正文也可以在页面的“原始研究报告”区域展开。页面不依赖研究服务，适合现场演示和 GitHub Pages 发布。
-

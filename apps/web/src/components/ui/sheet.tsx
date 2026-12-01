@@ -15,7 +15,12 @@ export function Sheet({
   children: ReactNode;
 }) {
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title={title} description={description}>
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title={title}
+      description={description}
+    >
       {children}
     </Modal>
   );

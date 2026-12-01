@@ -337,4 +337,3 @@ describe("proposition-specific consensus", () => {
     expect((await repo.getBundle(task.id)).consensus).toEqual([legacy]);
   });
 });
-

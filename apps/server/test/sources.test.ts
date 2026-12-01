@@ -81,8 +81,7 @@ describe("public source boundaries", () => {
     controller.abort();
     await expect(
       fetchSource("https://example.com", {
-        dataDir:
-          tmpdir(),
+        dataDir: tmpdir(),
         signal: controller.signal,
       }),
     ).rejects.toMatchObject({ code: "ABORTED" });
@@ -206,5 +205,3 @@ describe("public structured data", parserTestOptions, () => {
     ).rejects.toThrow();
   });
 });
-
-

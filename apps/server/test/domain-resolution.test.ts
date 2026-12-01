@@ -145,4 +145,3 @@ describe("outcome evidence separation", () => {
     ).rejects.toMatchObject({ code: "UNKNOWN_PUBLICATION_DATE" });
   });
 });
-

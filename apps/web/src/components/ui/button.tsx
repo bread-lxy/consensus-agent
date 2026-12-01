@@ -15,7 +15,12 @@ export function Button({
 }) {
   return (
     <button
-      className={cn("ui-button", `ui-button-${variant}`, `ui-button-${size}`, className)}
+      className={cn(
+        "ui-button",
+        `ui-button-${variant}`,
+        `ui-button-${size}`,
+        className,
+      )}
       {...props}
     />
   );

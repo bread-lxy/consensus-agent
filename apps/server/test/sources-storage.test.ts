@@ -31,9 +31,7 @@ vi.mock("../src/sources/http.js", async (importOriginal) => {
 import { downloadPublicSource } from "../src/sources/http.js";
 import { fetchSource } from "../src/sources/index.js";
 
-const testRoot = resolve(
-  tmpdir(),
-);
+const testRoot = resolve(tmpdir());
 const directories: string[] = [];
 const activeReads: {
   controller: AbortController;
@@ -80,5 +78,3 @@ describe("source storage and integrity", () => {
     ).toBe(false);
   });
 });
-
-

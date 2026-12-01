@@ -99,10 +99,7 @@ beforeEach(async () => {
   protocol.calls.length = 0;
   protocol.nextThread = 0;
   protocol.autoComplete = true;
-  directory = join(
-    tmpdir(),
-    "runtime-" + crypto.randomUUID(),
-  );
+  directory = join(tmpdir(), "runtime-" + crypto.randomUUID());
   await mkdir(directory, { recursive: true });
   runtime = new CodexRuntime({
     executable: "protocol-fixture",
@@ -117,9 +114,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await runtime.stop();
-  const expectedRoot = resolve(
-    tmpdir(),
-  );
+  const expectedRoot = resolve(tmpdir());
   if (dirname(resolve(directory)) !== expectedRoot)
     throw new Error("Refusing unsafe test cleanup");
   await rm(directory, { recursive: true, force: true });
@@ -372,5 +367,3 @@ describe("Codex lifecycle orchestration (protocol fixtures, no model calls)", ()
     ).toBe(true);
   });
 });
-
-
