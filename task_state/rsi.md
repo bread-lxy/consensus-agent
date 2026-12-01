@@ -40,6 +40,7 @@ Software implementation and final verification complete. Core commit 28acabb; we
 ## Verification
 
 - Final full Vitest with D: TEMP and real Docker enabled: 60 files, 589/589 pass.
+- Follow-up frozen-experience and taskset consistency fix: 13/13 relevant regression tests and server typecheck pass.
 - Python worker: 8/8 pass including real Docker inheritance/tool admission.
 - Full TypeScript, Biome error check, production build pass; Pages build pass.
 - Compiled real server smoke against consensus_rsi_smoke DB: queue ready, API200, missing-search start422, static UI200, zero model calls. Process exited after verification.

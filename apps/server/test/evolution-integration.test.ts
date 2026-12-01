@@ -274,6 +274,37 @@ describe("real PostgreSQL evolution persistence", () => {
       store.consumeUsage(owner, episode.id, "fraction", { tokens: 0.5 }),
     ).rejects.toThrow("整数");
   });
+  it("retrieves frozen experience IDs independently of the recent-history window and other accounts", async () => {
+    const experience = {
+      id: randomUUID(),
+      ownerId: owner,
+      taskId: null,
+      runId: null,
+      revisionId: null,
+      kind: "research" as const,
+      problem: "Software fixture",
+      evidence: [],
+      hypothesis: "Fixture",
+      observed: "Fixture",
+      verdict: "unverified" as const,
+      modelContext: "fixture",
+      fingerprint: "c".repeat(64),
+      createdAt: new Date().toISOString(),
+    };
+    await store.appendExperience(experience);
+    await store.appendExperience({
+      ...experience,
+      id: randomUUID(),
+      ownerId: other,
+    });
+    expect(
+      (await store.listExperiences(owner, [experience.id])).map(
+        (item) => item.id,
+      ),
+    ).toEqual([experience.id]);
+    expect(await store.listExperiences(other, [experience.id])).toEqual([]);
+    expect(await store.listExperiences(owner, [])).toEqual([]);
+  });
   it("preserves paused budgets and consumes confirmation data once per account", async () => {
     const baseline = await store.saveRevision(revision()),
       episode = await store.saveRun(run(baseline));

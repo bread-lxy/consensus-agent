@@ -469,6 +469,12 @@ export class EvolutionService {
       throw fail("演化实验已达到资源上限；已保存所有候选和执行记录。");
   }
   private async checkModels(run: EvolutionRun) {
+    if (
+      run.tasksetVersion !== evaluationTaskset.version ||
+      run.tasksetHash !== tasksetHash() ||
+      run.evaluatorVersion !== EVALUATOR_VERSION
+    )
+      throw fail("实验的任务集或评价器版本已变化，不能继续使用新的评测条件。");
     const { connection, selection } = await this.options.engine.strategyModel(
       run.ownerId,
     );
@@ -663,7 +669,9 @@ export class EvolutionService {
   }
   private async frozenExperiences(run: EvolutionRun) {
     const ids = new Set(run.experienceIds);
-    const archive = (await this.options.store.listExperiences(run.ownerId))
+    const archive = (
+      await this.options.store.listExperiences(run.ownerId, run.experienceIds)
+    )
       .filter((experience) => ids.has(experience.id))
       .sort(
         (a, b) =>

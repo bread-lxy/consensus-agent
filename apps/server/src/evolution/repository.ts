@@ -292,10 +292,15 @@ export class EvolutionRepository {
     );
     return ImprovementExperience.parse(result.rows[0].payload);
   }
-  async listExperiences(ownerId: string): Promise<ImprovementExperience[]> {
+  async listExperiences(
+    ownerId: string,
+    ids?: string[],
+  ): Promise<ImprovementExperience[]> {
     const result = await this.repo.pool.query(
-      "SELECT payload FROM improvement_experiences WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 500",
-      [ownerId],
+      ids
+        ? "SELECT payload FROM improvement_experiences WHERE owner_id=$1 AND id=ANY($2::uuid[]) ORDER BY created_at DESC"
+        : "SELECT payload FROM improvement_experiences WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 500",
+      ids ? [ownerId, ids] : [ownerId],
     );
     return result.rows.map((row) => ImprovementExperience.parse(row.payload));
   }
