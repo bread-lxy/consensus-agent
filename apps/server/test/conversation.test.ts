@@ -230,6 +230,92 @@ describe("durable research conversation", () => {
     ).toHaveLength(1);
   });
 
+  it("replaces an unapproved draft after clarification while preserving user edits", async () => {
+    const { task, service } = await setup();
+    const planning = await service.startRun(task.id, "planning");
+    const draft = await service.proposePlan(task.id, planning.id, planContent);
+    await service.finishRun(task.id, planning.id, { status: "waiting_user" });
+    const edited = await service.editPlan(task.id, draft.id, {
+      version: draft.version,
+      content: { ...planContent, constraints: ["仅使用公司公告"] },
+    });
+    const reply = await service.startRun(task.id, "reply");
+    const question = await service.ask(task.id, reply.id, questionInput);
+    await service.finishRun(task.id, reply.id, { status: "waiting_user" });
+    expect((await service.state(task.id)).plans.at(-1)).toEqual({
+      ...edited,
+      status: "superseded",
+    });
+    await expect(
+      service.approvePlan(task.id, edited.id, edited.version),
+    ).rejects.toMatchObject({ code: "STALE_PLAN" });
+    await service.answer(task.id, question.id, {
+      submissionId: randomUUID(),
+      answers: { purpose: "经营分析，比较订单兑现情况" },
+    });
+    expect((await service.state(task.id)).stage).toBe("planning");
+    const revision = await service.startRun(task.id, "planning");
+    const next = await service.proposePlan(task.id, revision.id, {
+      ...planContent,
+      objective: "比较订单兑现情况",
+      constraints: edited.constraints,
+    });
+    expect(next).toMatchObject({ version: 3, status: "draft" });
+    expect((await service.state(task.id)).stage).toBe("awaiting_plan");
+  });
+
+  it("resumes planning when answering a question saved alongside an older draft", async () => {
+    const { repo, task, service } = await setup();
+    const planning = await service.startRun(task.id, "planning");
+    const draft = await service.proposePlan(task.id, planning.id, planContent);
+    await service.finishRun(task.id, planning.id, { status: "waiting_user" });
+    const reply = await service.startRun(task.id, "reply");
+    const question = await service.ask(task.id, reply.id, questionInput);
+    await service.finishRun(task.id, reply.id, { status: "waiting_user" });
+    // Previous versions left the original plan approvable while asking questions.
+    await repo.saveEntity("research_plans", draft);
+    const restarted = new ConversationService(repo);
+    const submission = {
+      submissionId: randomUUID(),
+      answers: { purpose: "经营分析" },
+    };
+    await restarted.answer(task.id, question.id, submission);
+    expect(
+      (await restarted.answer(task.id, question.id, submission)).changed,
+    ).toBe(false);
+    expect(await restarted.state(task.id)).toMatchObject({
+      stage: "planning",
+      pendingQuestionId: null,
+      plans: [{ ...draft, status: "superseded" }],
+    });
+    expect(
+      repo.events.filter((event) => event.type === "conversation.answered"),
+    ).toHaveLength(1);
+  });
+
+  it("preserves an approved plan when research needs a further answer", async () => {
+    const { task, service } = await setup();
+    const planning = await service.startRun(task.id, "planning");
+    const draft = await service.proposePlan(task.id, planning.id, planContent);
+    const approved = await service.approvePlan(
+      task.id,
+      draft.id,
+      draft.version,
+    );
+    await service.finishRun(task.id, planning.id, { status: "completed" });
+    const research = await service.startRun(task.id, "research");
+    const question = await service.ask(task.id, research.id, questionInput);
+    await service.finishRun(task.id, research.id, { status: "waiting_user" });
+    await service.answer(task.id, question.id, {
+      submissionId: randomUUID(),
+      answers: { purpose: "经营分析" },
+    });
+    expect(await service.state(task.id)).toMatchObject({
+      stage: "research",
+      plans: [approved.plan],
+    });
+  });
+
   it("versions edited plans and rejects approval from a stale browser", async () => {
     const { repo, task, service } = await setup();
     const run = await service.startRun(task.id, "planning");

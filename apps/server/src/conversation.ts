@@ -604,6 +604,21 @@ export class ConversationService {
     });
   }
 
+  private async supersedeDraftPlans(
+    repo: ResearchRepository,
+    taskId: string,
+  ): Promise<void> {
+    const plans = await repo.listEntities<ResearchPlan>(
+      taskId,
+      "research_plans",
+    );
+    for (const plan of plans.filter((item) => item.status === "draft"))
+      await repo.saveEntity("research_plans", {
+        ...plan,
+        status: "superseded" as const,
+      });
+  }
+
   async ask(
     taskId: string,
     runId: string,
@@ -642,6 +657,8 @@ export class ConversationService {
         answeredAt: null,
         submissionId: null,
       };
+      // A new clarification changes the inputs to an unapproved plan.
+      await this.supersedeDraftPlans(repo, taskId);
       await repo.saveEntity("user_questions", question);
       await repo.updateTask(taskId, {
         status: "waiting_user",
@@ -704,6 +721,8 @@ export class ConversationService {
         status: "answered",
         answeredAt: this.now().toISOString(),
       };
+      // Also recover questions persisted alongside a draft by older versions.
+      await this.supersedeDraftPlans(repo, taskId);
       await repo.saveEntity("user_questions", updated);
       await this.schedule(repo, taskId);
       await repo.appendEvent(taskId, "conversation.answered", {

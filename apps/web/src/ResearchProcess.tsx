@@ -748,7 +748,7 @@ export function ResearchProcess({
             </div>
           </section>
         )}
-        {plan && (
+        {plan && !pendingQuestion && (
           <PlanEditor
             key={plan.id}
             plan={plan}
