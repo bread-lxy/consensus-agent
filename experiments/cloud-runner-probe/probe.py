@@ -41,6 +41,17 @@ checks = {
         "unshare", "--user", "--map-root-user", "--net", "--pid", "--mount",
         "--ipc", "--uts", "--fork", "/bin/true",
     ]),
+    "namespacesWithoutMountChanges": check([
+        "setpriv", "--reuid=65532", "--regid=65532", "--clear-groups",
+        "unshare", "--user", "--map-root-user", "--net", "--pid",
+        "--ipc", "--uts", "--fork", "python", "-c",
+        "import os,tempfile; p=tempfile.mkdtemp(); os.chroot(p); os.chdir('/'); assert os.getpid() == 1",
+    ]),
+    "mountNamespaceWithoutPropagation": check([
+        "setpriv", "--reuid=65532", "--regid=65532", "--clear-groups",
+        "unshare", "--user", "--map-root-user", "--net", "--pid", "--mount",
+        "--propagation", "unchanged", "--ipc", "--uts", "--fork", "/bin/true",
+    ]),
     "chroot": check([
         "python", "-c",
         "import os,tempfile; p=tempfile.mkdtemp(); os.chroot(p); os.chdir('/'); print(os.getcwd())",
