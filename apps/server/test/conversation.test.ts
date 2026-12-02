@@ -148,6 +148,20 @@ describe("durable research conversation", () => {
     ).rejects.toMatchObject({ code: "MESSAGE_NOT_PENDING" });
   });
 
+  it("bounds activity summaries without splitting Unicode and still rejects blank updates", async () => {
+    const { task, service } = await setup();
+    const run = await service.startRun(task.id, "research");
+    await service.activity(task.id, run.id, "a".repeat(1498) + "😀" + "x");
+    expect((await service.state(task.id)).runs[0]?.activity).toBe(
+      "a".repeat(1498) + "…",
+    );
+    await expect(service.activity(task.id, run.id, "  ")).rejects.toThrow();
+    await service.activity(task.id, run.id, "正在核查来源日期");
+    expect((await service.state(task.id)).runs[0]?.activity).toBe(
+      "正在核查来源日期",
+    );
+  });
+
   it("preserves input after interruption and prevents two active work rounds", async () => {
     const { task, service } = await setup();
     const immediate = await userMessage(service, task.id);

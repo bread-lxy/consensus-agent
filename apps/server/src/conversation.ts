@@ -539,7 +539,13 @@ export class ConversationService {
   }
 
   async activity(taskId: string, runId: string, text: string): Promise<void> {
-    const activity = z.string().trim().min(1).max(1500).parse(text);
+    const value = z.string().trim().min(1).parse(text);
+    // Activity is a display summary; full commands and queries live in tool events.
+    // Avoid leaving half of a UTF-16 surrogate pair at the truncation boundary.
+    const activity =
+      value.length <= 1500
+        ? value
+        : `${value.slice(0, 1499).replace(/[\uD800-\uDBFF]$/u, "")}…`;
     await this.serial(taskId, async (repo) => {
       const run = await this.requireRun(repo, taskId, runId);
       if (run.status !== "running")
