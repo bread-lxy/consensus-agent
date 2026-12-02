@@ -12,7 +12,7 @@ export function registerEvolutionRoutes(
 ) {
   const requireService = () => {
     if (!service)
-      throw Object.assign(new Error("当前服务尚未启用演化模块"), {
+      throw Object.assign(new Error("当前工作区暂时无法执行自进化实验。"), {
         statusCode: 503,
       });
     return service;
@@ -22,7 +22,7 @@ export function registerEvolutionRoutes(
     if (!service)
       return {
         available: false,
-        message: "当前服务尚未启用演化模块",
+        message: "当前工作区暂时无法执行自进化实验。",
         activeRevisionId: null,
         revisions: [],
         runs: [],

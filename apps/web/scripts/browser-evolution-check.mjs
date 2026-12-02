@@ -100,7 +100,7 @@ try {
     const label = `${width}x${height}`;
     await page.setViewportSize({ width, height });
     await page.goto(`${base}/evolution`, { waitUntil: "domcontentloaded" });
-    await page.getByText("界面测试环境", { exact: true }).waitFor();
+    await page.getByRole("tab", { name: "计划与评测", exact: true }).waitFor();
     await layout(`${label}-plans`);
     await page.getByRole("tab", { name: "版本与改动" }).click();
     assert.equal(
