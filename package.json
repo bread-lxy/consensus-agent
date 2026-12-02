@@ -12,7 +12,8 @@
     "start": "pnpm --filter @consensus/server start",
     "lint": "biome check .",
     "ops": "node scripts/ops.mjs",
-    "build:pages": "pnpm --filter @consensus/web build:pages"
+    "build:pages": "pnpm --filter @consensus/web build:pages",
+    "codex:connect": "node apps/server/dist/codex-connector.js"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.0",

@@ -554,13 +554,12 @@ export function ResearchProcess({
   const activeRun = runs.find(
     (run) => run.id === conversation?.activeRunId && run.status === "running",
   );
-  const awaitingReply =
-    send.isPending ||
-    messages.some(
-      (item) =>
-        item.role === "user" &&
-        ["received", "processing"].includes(item.status),
-    );
+  // Message receipt survives failed runs. Only current execution or a new send
+  // should prevent choosing another model to recover the original task.
+  const executionActive =
+    busyStatuses.has(task.status) ||
+    runs.some((run) => run.status === "running");
+  const awaitingReply = send.isPending || executionActive;
   const latestDelivery = conversation?.deliveries.at(-1);
   return (
     <section
@@ -666,15 +665,16 @@ export function ResearchProcess({
                   <time dateTime={entry.at}>{formatDate(entry.at, true)}</time>
                   {entry.message.role === "user" && (
                     <span className="message-state">
-                      {
-                        {
-                          received: "已收到，准备处理",
-                          queued: "已加入待办",
-                          processing: "正在处理",
-                          handled: "已处理",
-                          withdrawn: "已撤回",
-                        }[entry.message.status]
-                      }
+                      {!executionActive &&
+                      ["received", "processing"].includes(entry.message.status)
+                        ? "待继续处理"
+                        : {
+                            received: "已收到，准备处理",
+                            queued: "已加入待办",
+                            processing: "正在处理",
+                            handled: "已处理",
+                            withdrawn: "已撤回",
+                          }[entry.message.status]}
                     </span>
                   )}
                 </header>

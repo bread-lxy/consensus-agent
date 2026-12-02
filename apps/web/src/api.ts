@@ -36,6 +36,20 @@ import type {
   ResearchToolSettingsInput,
 } from "./researchTypes";
 
+export interface CodexConnectorSummary {
+  id: string;
+  name: string;
+  online: boolean;
+  authenticated: boolean;
+  models: { id: string; displayName?: string }[];
+  lastSeenAt?: string | null;
+  statusMessage?: string;
+}
+export interface CodexConnectorPairing {
+  code: string;
+  expiresAt: string;
+}
+
 export interface Account {
   id: string;
   username: string | null;
@@ -209,6 +223,15 @@ export const api = {
   runtime: () => request<RuntimeStatus>("/api/runtime"),
   runtimeLogin: () => post<Record<string, unknown>>("/api/runtime/login"),
   models: () => request<ModelCatalog>("/api/models"),
+  codexConnectors: () =>
+    request<{ connectors: CodexConnectorSummary[] }>("/api/codex-connector"),
+  createCodexPairing: () =>
+    post<CodexConnectorPairing>("/api/codex-connector/pairing"),
+  revokeCodexConnector: (id: string) =>
+    request<{ revoked: true }>(
+      `/api/codex-connector/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
   setDefaultModel: (defaultProviderId: string | null) =>
     request<{ defaultProviderId: string | null }>("/api/model-preferences", {
       method: "PUT",

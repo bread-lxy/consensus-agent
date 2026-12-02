@@ -6,6 +6,7 @@ import type {
   ResearchTask,
 } from "@consensus/contracts";
 import { z } from "zod";
+import type { NativeSearchRecord } from "../runtime/native-search.js";
 import type { ResearchFigure } from "./chart.js";
 import { DomainError } from "./errors.js";
 import {
@@ -58,7 +59,9 @@ export const propositionInputSchema = z
   .strict();
 export const searchRecordInputSchema = z
   .object({
-    provider: z.enum(["tavily", "exa", "sec"]),
+    provider: z.enum(["tavily", "exa", "sec", "codex"]),
+    resultSetAvailable: z.boolean().optional(),
+    nativeSearchId: z.string().uuid().optional(),
     query: z.string().trim().min(1).max(4000),
     purpose: z.enum(["sampling", "directed", "counter_evidence"]),
     propositionId: z.string().uuid().optional(),
@@ -166,7 +169,23 @@ export type SamplingPlan = z.infer<typeof samplingPlanInputSchema> &
 export type Proposition = Omit<z.infer<typeof propositionInputSchema>, "id"> &
   RecordIdentity;
 export type SearchRecord = z.infer<typeof searchRecordInputSchema> &
-  RecordIdentity & { samplingPlanId: string; sequence: number };
+  RecordIdentity & {
+    samplingPlanId: string;
+    sequence: number;
+    nativeAudit?: Pick<
+      NativeSearchRecord,
+      | "nativeItemId"
+      | "threadId"
+      | "turnId"
+      | "queries"
+      | "startedAt"
+      | "completedAt"
+      | "runtimeStartedAt"
+      | "runtimeCompletedAt"
+      | "startEventId"
+      | "completionEventId"
+    >;
+  };
 export type SourceLink = z.infer<typeof sourceLinkInputSchema> & RecordIdentity;
 export type ResearchWork = z.infer<typeof researchWorkInputSchema> &
   RecordIdentity & { version: number };
@@ -450,9 +469,14 @@ export class ResearchNotebook {
         taskId,
         "search_records",
       );
+      const nativeSearches = await repo.listEntities<NativeSearchRecord>(
+        taskId,
+        "native_searches",
+      );
       if (
         !prior.length &&
-        (searches.length ||
+        (nativeSearches.some((search) => search.status !== "ignored") ||
+          searches.length ||
           bundle.evidence.length ||
           bundle.claims.length ||
           bundle.consensus.length)
@@ -479,7 +503,10 @@ export class ResearchNotebook {
           ...value,
           ...this.identity(taskId),
           version: Math.max(0, ...prior.map((p) => p.version)) + 1,
-          beforeFirstSearch: !searches.length && !bundle.evidence.length,
+          beforeFirstSearch:
+            !searches.length &&
+            !nativeSearches.some((search) => search.status !== "ignored") &&
+            !bundle.evidence.length,
         },
         "sampling.plan.saved",
       );
@@ -501,8 +528,139 @@ export class ResearchNotebook {
   async recordSearch(taskId: string, input: unknown): Promise<SearchRecord> {
     const value = searchRecordInputSchema.parse(input);
     return this.write(taskId, async (repo, bundle) => {
+      const prior = await repo.listEntities<SearchRecord>(
+        taskId,
+        "search_records",
+      );
+      const existing = value.nativeSearchId
+        ? prior.find((search) => search.nativeSearchId === value.nativeSearchId)
+        : undefined;
+      if (existing) {
+        if (
+          existing.provider !== value.provider ||
+          existing.purpose !== value.purpose ||
+          existing.propositionId !== value.propositionId
+        )
+          throw new DomainError(
+            "NATIVE_SEARCH_ALREADY_RECORDED",
+            "同一原生检索已经登记，不能修改其用途或命题。",
+          );
+        return existing;
+      }
       const notebook = new ResearchNotebook(repo, this.options);
-      const plan = await notebook.assertSearchAllowed(taskId);
+      let plan = await notebook.assertSearchAllowed(taskId);
+      let nativeFields: Partial<SearchRecord> = {};
+      if (value.provider === "codex") {
+        const native = (
+          await repo.listEntities<NativeSearchRecord>(taskId, "native_searches")
+        ).find((search) => search.id === value.nativeSearchId);
+        if (
+          !native ||
+          native.status !== "completed" ||
+          !native.startedAt ||
+          !native.completedAt ||
+          !native.startEventId ||
+          !native.completionEventId ||
+          !native.queries.length
+        )
+          throw new DomainError(
+            "NATIVE_SEARCH_NOT_VERIFIED",
+            "没有完整的官方原生检索开始与完成记录，不能登记查询。",
+          );
+        const started = Date.parse(native.startedAt),
+          completed = Date.parse(native.completedAt);
+        if (
+          !Number.isFinite(started) ||
+          !Number.isFinite(completed) ||
+          completed < started
+        )
+          throw new DomainError(
+            "NATIVE_SEARCH_INVALID_TIME",
+            "原生检索事件时间无效。",
+          );
+        const plans = await repo.listEntities<SamplingPlan>(
+          taskId,
+          "sampling_plans",
+        );
+        const atSearch = plans
+          .filter((candidate) => Date.parse(candidate.createdAt) <= started)
+          .sort((a, b) => b.version - a.version)[0];
+        if (!atSearch)
+          throw new DomainError(
+            "NATIVE_SEARCH_BEFORE_PLAN",
+            "原生检索发生在采样计划之前，不能补记为事前采样。",
+          );
+        plan = atSearch;
+        if (value.purpose !== "sampling") {
+          const snapshots = bundle.consensus.filter(
+            (snapshot) =>
+              !value.propositionId ||
+              snapshot.claimIds.some((id) =>
+                bundle.claims.some(
+                  (claim) =>
+                    claim.id === id &&
+                    claim.propositionId === value.propositionId,
+                ),
+              ),
+          );
+          if (
+            !snapshots.some(
+              (snapshot) => Date.parse(snapshot.createdAt) <= started,
+            )
+          )
+            throw new DomainError(
+              "NATIVE_SEARCH_BEFORE_CONSENSUS",
+              "该原生检索早于对应共识冻结，不能标为定向或反证检索。",
+            );
+        }
+        if (value.purpose === "counter_evidence" && !value.propositionId)
+          throw new DomainError(
+            "COUNTER_SEARCH_PROPOSITION_REQUIRED",
+            "反证检索必须指定冻结共识中的具体命题。",
+          );
+        const {
+          nativeItemId,
+          threadId,
+          turnId,
+          queries,
+          startedAt,
+          completedAt,
+          runtimeStartedAt,
+          runtimeCompletedAt,
+          startEventId,
+          completionEventId,
+        } = native;
+        nativeFields = {
+          query: native.queries.join("\n").slice(0, 4000),
+          results: native.results,
+          resultSetAvailable: native.resultSetAvailable,
+          searchedAt: native.startedAt,
+          status: "succeeded",
+          requestId: native.nativeItemId,
+          warnings: native.resultSetAvailable
+            ? []
+            : [
+                "官方运行时未返回完整检索结果集合；不能解释为没有结果，来源关联也不能据此视为已验证。",
+              ],
+          nativeAudit: {
+            nativeItemId,
+            threadId,
+            turnId,
+            queries,
+            startedAt,
+            completedAt,
+            runtimeStartedAt,
+            runtimeCompletedAt,
+            startEventId,
+            completionEventId,
+          },
+        };
+      } else if (value.nativeSearchId || value.resultSetAvailable === false) {
+        throw new DomainError(
+          "INVALID_NATIVE_SEARCH_METADATA",
+          "只有可核对的原生检索可以声明结果集合不可用。",
+        );
+      }
       if (value.propositionId)
         await requireProposition(repo, taskId, value.propositionId);
       if (value.purpose === "sampling" && bundle.consensus.length)
@@ -515,22 +673,52 @@ export class ResearchNotebook {
           "CONSENSUS_REQUIRED_FOR_DIRECTED_SEARCH",
           "定向调查前需要冻结广泛采样得到的共识。",
         );
-      const prior = await repo.listEntities<SearchRecord>(
-        taskId,
-        "search_records",
-      );
       return this.save(
         repo,
         bundle.task,
         "search_records",
         {
           ...value,
+          ...nativeFields,
           ...this.identity(taskId),
           samplingPlanId: plan.id,
           sequence: Math.max(0, ...prior.map((p) => p.sequence)) + 1,
         },
         "research.search.recorded",
       );
+    });
+  }
+  async recordNativeSearch(
+    taskId: string,
+    input: {
+      nativeItemId: string;
+      purpose: SearchRecord["purpose"];
+      propositionId?: string;
+    },
+  ): Promise<SearchRecord> {
+    const matches = (
+      await this.repo.listEntities<NativeSearchRecord>(
+        taskId,
+        "native_searches",
+      )
+    ).filter(
+      (search) =>
+        search.nativeItemId === input.nativeItemId &&
+        search.status === "completed",
+    );
+    if (matches.length !== 1)
+      throw new DomainError(
+        "NATIVE_SEARCH_NOT_VERIFIED",
+        "无法唯一定位该任务已完成的官方原生检索，请读取 research_searches。",
+      );
+    return this.recordSearch(taskId, {
+      provider: "codex",
+      nativeSearchId: matches[0]!.id,
+      query: "Derived from verified native event",
+      results: [],
+      status: "succeeded",
+      purpose: input.purpose,
+      ...(input.propositionId ? { propositionId: input.propositionId } : {}),
     });
   }
   async saveProposition(taskId: string, input: unknown): Promise<Proposition> {
