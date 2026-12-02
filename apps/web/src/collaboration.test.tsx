@@ -181,6 +181,31 @@ afterEach(() => {
 });
 
 describe("collaborative research controls", () => {
+  it("waits for clarification before offering approval of an older draft", async () => {
+    mount(
+      <ResearchProcess
+        {...processProps}
+        conversation={{
+          ...state,
+          stage: "awaiting_answers",
+          questions: [questions],
+          pendingQuestionId: questions.id,
+          plans: [plan],
+          latestPlanId: plan.id,
+        }}
+      />,
+    );
+    expect(
+      await screen.findByRole("region", { name: "明确研究范围" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "确认计划并开始" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "电池需求计划" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("retains submitted requirements and approved plans in chronological read-only records", async () => {
     const runId = "77777777-7777-4777-8777-777777777777";
     const answered = {

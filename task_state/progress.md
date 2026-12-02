@@ -12,6 +12,8 @@
 
 功能提交2da0504的GitHub checks通过507项测试，模型集成及Pages发布通过。本机和Render健康接口、Pages版本清单均核实对应提交，本机数据库与队列就绪。启动项改用本次检出；备份保存到D:/AgentData/consensus-agent/backups/consensus-2026-12-02T02-58-17.787Z.dump。本机2个旧模板任务已升级，14项历史回答/批准计划的内容哈希不变；本机未配置模型，升级任务保持等待模型服务。线上账户的免费模型已实际生成创新药授权交易计划并停在批准前。后续提示明确解释“至今”的年份，准备状态文案统一为分析主题与已有要求。
 
+真实模型进一步验证了用户提出修改后的主题相关澄清。新增回归复现并修复“已有草稿时再次提问，回答后仍停留在旧计划”的状态问题：提问及提交回答时在同一事务内将未批准草稿标记为历史版本，兼容旧服务保存的待答问题；用户编辑内容和批准计划保持不变。待答期间不显示旧计划的确认操作。完整部署和真实模型复验记录保存在 D:/AgentData/consensus-agent/verification。
+
 Source: D:/Projects/consensus-agent. Private repository: https://github.com/bread-lxy/consensus-agent.
 
 The complete web/API research agent uses official Codex 0.172.0 with the existing account, scoped MCP tools, public sources, PostgreSQL/Drizzle/pg-boss, frozen criteria and consensus, falsifiable hypotheses, independent review, revisions, strategy evaluation and report exports. No model training.
