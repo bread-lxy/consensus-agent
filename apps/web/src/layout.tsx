@@ -53,17 +53,9 @@ export function ShellLayout({
   useEffect(() => {
     if (!mobile) panel.current?.resize(desktopWidth.current);
   }, [mobile, panel]);
-  if (mobile) {
-    return (
-      <div className="shell-panels shell-mobile">
-        <div className="shell-navigation">{sidebar}</div>
-        <div className="shell-content">{children}</div>
-      </div>
-    );
-  }
   return (
     <Group
-      className="shell-panels"
+      className={`shell-panels ${mobile ? "shell-mobile" : ""}`}
       orientation="horizontal"
       disabled={mobile}
       onLayoutChanged={(_layout, meta) => {
@@ -75,11 +67,12 @@ export function ShellLayout({
     >
       <Panel
         id="navigation"
+        data-shell-panel="navigation"
         panelRef={panel}
         className="shell-navigation"
         defaultSize={desktopWidth.current}
-        minSize={192}
-        maxSize={320}
+        minSize={mobile ? 0 : 192}
+        maxSize={mobile ? "100%" : 320}
         groupResizeBehavior="preserve-pixel-size"
       >
         {sidebar}
@@ -95,7 +88,12 @@ export function ShellLayout({
           saveSize(key, 228);
         }}
       />
-      <Panel id="main" minSize={0} className="shell-content">
+      <Panel
+        id="main"
+        data-shell-panel="main"
+        minSize={0}
+        className="shell-content"
+      >
         {children}
       </Panel>
     </Group>
