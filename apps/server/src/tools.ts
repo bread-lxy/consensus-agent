@@ -404,11 +404,13 @@ export function createMcpHandler(
           state.runs.find((run) => run.id === state.activeRunId)?.kind ===
             "reply";
         if (
-          !["planning", "awaiting_plan"].includes(state.stage) &&
+          !["clarification", "planning", "awaiting_plan"].includes(
+            state.stage,
+          ) &&
           !isPlanRevision
         )
           throw new Error(
-            "请先完成需求确认；研究开始后请通过对话说明需要修改的计划",
+            "请先回答当前待确认问题；研究开始后请通过对话说明需要修改的计划",
           );
         const plan = await conversation.proposePlan(
           taskId,

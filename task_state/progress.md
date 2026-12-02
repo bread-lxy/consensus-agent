@@ -1,5 +1,15 @@
 # Implementation state
 
+## 2026-12-02 主题分析与研究确认交互
+
+基于远端 main a1e58a3，在 D:/Projects/consensus-agent-interactions 独立检出实施，保留原检出的未提交内容。删除研究前固定提问和固定计划：模型读取主题、历史要求、已提交回答及用户计划修改，只询问必要信息，也可直接生成待批准计划。没有工具产出时只纠正一次，并持久保存次数；用户可以重试错误。正式研究仍需明确批准计划。
+
+界面参照实际 Codex 确认组件：输入框上方的紧凑面板，一次显示一个问题，编号选项、问题切换、自由填写、关闭后保留草稿。保留产品原有字体、绿色与边框，不加入装饰或遮罩。键盘操作限定在面板内，中文输入期间不提交。以桌面和手机的真实浏览器截图核查可见范围与滚动。
+
+仅识别旧版本生成器的完整内容指纹，事务内替换未批准的固定问题或计划；保留所有已提交回答、计划修改与历史记录。换用新模型会话防止旧工具恢复重放，已批准、已完成及有研究记录的任务不修改。兼容尚未保存 interactionMode 的历史对话，撤回消息不再进入需求上下文。
+
+验证：本次专用 PostgreSQL 容器上全套506项测试通过，随后补充旧模式兼容检查并通过64项后端回归。最终面板通过23项网页回归、全仓类型检查及生产/Pages构建。真实Chrome检查1440×1000、1100×800、390×844、320×640及1440×600，逐一查看截图；验证选择、切换、关闭、刷新恢复及实际提交请求。较小窗口允许研究区滚动，选项区独立滚动，自由填写和提交保持可见。截图与检查记录位于 apps/web/output/playwright/interactions（不提交模拟任务图片）。这组测试不代表模型研究质量。发布及真实模型准备阶段另行核查。
+
 Source: D:/Projects/consensus-agent. Private repository: https://github.com/bread-lxy/consensus-agent.
 
 The complete web/API research agent uses official Codex 0.172.0 with the existing account, scoped MCP tools, public sources, PostgreSQL/Drizzle/pg-boss, frozen criteria and consensus, falsifiable hypotheses, independent review, revisions, strategy evaluation and report exports. No model training.

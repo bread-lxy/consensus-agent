@@ -22,10 +22,11 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
-import { PlanEditor, QuestionsDialog } from "./CollaborationControls";
+import { PlanEditor } from "./CollaborationControls";
 import { Markdown, TechnicalFailure } from "./components";
 import { selectEndpoint } from "./connection";
 import { draftKey, useStoredDraft } from "./conversation";
+import { QuestionsPanel } from "./QuestionsPanel";
 import { ResearchArtifacts } from "./ResearchArtifacts";
 import { ResearchProcess } from "./ResearchProcess";
 import { source } from "./test/fixtures";
@@ -332,7 +333,7 @@ describe("collaborative research controls", () => {
     expect(screen.getByText(gap)).toBeVisible();
     expect(screen.queryByText("错误详情")).not.toBeInTheDocument();
   });
-  it("keeps an unanswered question available after closing its dialog and refreshing", async () => {
+  it("keeps an unanswered question available after closing its inline panel and refreshing", async () => {
     const props = {
       ...processProps,
       conversation: {
@@ -344,21 +345,25 @@ describe("collaborative research controls", () => {
     };
     const first = mount(<ResearchProcess {...props} />);
     expect(
-      await screen.findByRole("dialog", { name: questions.title }),
+      await screen.findByRole("region", { name: questions.title }),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "稍后回答" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: questions.title }),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "回答问题并继续" }),
     ).toBeInTheDocument();
     first.unmount();
     mount(<ResearchProcess {...props} />);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: questions.title }),
+    ).not.toBeInTheDocument();
     await userEvent.click(
       screen.getByRole("button", { name: "回答问题并继续" }),
     );
     expect(
-      screen.getByRole("dialog", { name: questions.title }),
+      screen.getByRole("region", { name: questions.title }),
     ).toBeInTheDocument();
   });
   it("retains a free-text answer after closing and submits the saved answer with an idempotency key", async () => {
@@ -367,15 +372,14 @@ describe("collaborative research controls", () => {
       accepted: true,
     });
     const first = mount(
-      <QuestionsDialog question={questions} close={vi.fn()} />,
+      <QuestionsPanel question={questions} close={vi.fn()} />,
     );
-    await userEvent.click(screen.getByRole("button", { name: /全球市场/ }));
     await userEvent.type(
       screen.getByLabelText("你的回答或补充"),
-      "，重点比较欧洲",
+      "全球市场，重点比较欧洲",
     );
     first.unmount();
-    mount(<QuestionsDialog question={questions} close={vi.fn()} />);
+    mount(<QuestionsPanel question={questions} close={vi.fn()} />);
     expect(screen.getByLabelText("你的回答或补充")).toHaveValue(
       "全球市场，重点比较欧洲",
     );
@@ -386,6 +390,88 @@ describe("collaborative research controls", () => {
         answers: { region: "全球市场，重点比较欧洲" },
       }),
     );
+  });
+
+  it("advances one question at a time and submits only explicit choices", async () => {
+    const answer = vi.spyOn(api, "answerQuestions").mockResolvedValue({
+      question: { ...questions, status: "answered" },
+      accepted: true,
+    });
+    const group = {
+      ...questions,
+      questions: [
+        ...questions.questions,
+        {
+          id: "metric",
+          header: "统计口径",
+          prompt: "按什么口径比较？",
+          options: [
+            { label: "装机量（推荐）", description: "按实际使用统计" },
+            { label: "出货量", description: "" },
+          ],
+        },
+      ],
+    };
+    mount(<QuestionsPanel question={group} close={vi.fn()} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("按什么口径比较？")).not.toBeInTheDocument();
+    expect(answer).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: /全球市场/ }));
+    expect(screen.getByText("2 / 2")).toBeVisible();
+    expect(answer).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "上一项问题" }));
+    expect(screen.getByRole("button", { name: /全球市场/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "下一项问题" }));
+    await userEvent.click(screen.getByRole("button", { name: /出货量/ }));
+    await waitFor(() => expect(answer).toHaveBeenCalledOnce());
+    expect(answer).toHaveBeenCalledWith(task.id, questions.id, {
+      submissionId: expect.any(String),
+      answers: { region: "全球市场", metric: "出货量" },
+    });
+  });
+
+  it("keeps shortcuts local and does not submit during IME composition", async () => {
+    const answer = vi.spyOn(api, "answerQuestions").mockResolvedValue({
+      question: { ...questions, status: "answered" },
+      accepted: true,
+    });
+    mount(
+      <>
+        <textarea aria-label="外部输入框" />
+        <QuestionsPanel question={questions} close={vi.fn()} />
+      </>,
+    );
+    await userEvent.type(screen.getByLabelText("外部输入框"), "1{enter}");
+    const input = screen.getByLabelText("你的回答或补充");
+    await userEvent.type(input, "中国市场");
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true, keyCode: 229 });
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(answer).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(answer).toHaveBeenCalledOnce());
+  });
+
+  it("preserves answers and submission identity when retrying a failed request", async () => {
+    const close = vi.fn();
+    const answer = vi
+      .spyOn(api, "answerQuestions")
+      .mockRejectedValueOnce(new Error("连接暂时中断"))
+      .mockResolvedValueOnce({
+        question: { ...questions, status: "answered" },
+        accepted: true,
+      });
+    mount(<QuestionsPanel question={questions} close={close} />);
+    fireEvent.keyDown(screen.getByRole("region", { name: questions.title }), {
+      key: "2",
+    });
+    expect(await screen.findByText("连接暂时中断")).toBeVisible();
+    expect(close).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(answer.mock.calls[1]).toEqual(answer.mock.calls[0]);
   });
 
   it("saves edited plan content before approving the returned version", async () => {
