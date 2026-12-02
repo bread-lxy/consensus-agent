@@ -214,3 +214,9 @@ The native gpt-6-sol run saved 18 real evidence sources from 10 publishers to th
 Further production execution saved 31 sources, 13 registered views, one consensus snapshot and two testable hypotheses before reaching 10,129,162 cumulative tokens. It exposed a separate prerequisite defect: an authorized reply turn could write research results without the criteria instruction used in autonomous turns. The original task therefore has no preregistered task-specific criteria, and late freezing remains correctly rejected.
 
 Research writes now require frozen criteria in the domain transaction. Existing historical results can be assembled only through an explicit missing_criteria report recovery mode, preserving all records and disclosing that limitation. The engine performs a separate retrospective diagnosis with the same six dimensions, source references and quote validation; the server always records the missing-criteria error and passed=false. No frozen record or timestamp is invented. The webpage distinguishes independent diagnosis from a standard pass. Only the irreversible missing-standard issue stops repair retries; other evidence errors still require correction. Configurable token ceilings now allow longer studies without changing defaults or resetting usage.
+
+## 2026-12-02 研究进度摘要长度修复
+
+具身智能 Demo 的独立复核已经实际保存，随后自动修订被长命令触发的 1500 字符进度校验终止。运行进度现在保存为有明确长度的显示摘要，完整命令与检索词继续保存在工具事件；空白更新仍被拒绝，截断边界保留完整 Unicode 字符。
+
+验证：长命令、长查询两项引擎回归在修复前复现 failed 状态，修复后完整研究与独立复核执行通过；另检查 Unicode 边界和空白输入。相关 80 项测试通过，未修改报告、评分或冻结记录。真实任务仍需完成报告修订与后续复核。
