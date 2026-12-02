@@ -17,6 +17,7 @@ import { createApp } from "../src/app.js";
 import { config } from "../src/config.js";
 import { Repository } from "../src/db/repository.js";
 import { ResearchProviders, SearchInput } from "../src/research-providers.js";
+import { observeNativeSearch } from "../src/runtime/native-search.js";
 import { ToolSettings } from "../src/tool-settings.js";
 import { createMcpHandler, taskToken } from "../src/tools.js";
 import { makeEvidence } from "./domain-fixtures.js";
@@ -420,6 +421,112 @@ describe("sampling and source discovery", () => {
       ).id,
     ).toBe(fetched.id);
     expect((await repo.getBundle(research.id)).evidence).toHaveLength(1);
+  });
+  it("registers trusted native searches and marks unavailable source-result provenance without weakening URL checks", async () => {
+    const user = await account(),
+      research = await task(user.user.id);
+    await expectDenied(
+      call(research.id, "native_search_record", {
+        nativeItemId: "invented",
+        purpose: "sampling",
+      }),
+    );
+    await repo.updateTask(research.id, {
+      modelProvider: "codex:integration-fixture",
+    });
+    data(await call(research.id, "sampling_plan_save", sampling));
+    const id = randomUUID();
+    const emit = (
+      nativeId: string,
+      complete: boolean,
+      results: unknown = null,
+    ) =>
+      observeNativeSearch(repo, research.id, {
+        method: complete ? "item/completed" : "item/started",
+        params: {
+          threadId: "native-author",
+          turnId: "native-turn",
+          item: {
+            type: "webSearch",
+            id: nativeId,
+            query: "公开需求原文",
+            action: complete
+              ? { type: "search", queries: ["公开需求原文"] }
+              : { type: "other" },
+            results,
+          },
+        },
+      });
+    await emit(id, false);
+    await emit(id, true);
+    const pending = data<{
+      pendingNativeSearches: Array<{
+        nativeItemId: string;
+        resultCount: number | null;
+      }>;
+    }>(await call(research.id, "research_searches", {}));
+    expect(pending.pendingNativeSearches).toEqual([
+      expect.objectContaining({ nativeItemId: id, resultCount: null }),
+    ]);
+    await expectDenied(
+      call(
+        research.id,
+        "native_search_record",
+        { nativeItemId: id, purpose: "sampling" },
+        { role: "reviewer" },
+      ),
+    );
+    await expectDenied(
+      call(research.id, "native_search_record", {
+        nativeItemId: "invented",
+        purpose: "sampling",
+      }),
+    );
+    const registered = data<{ id: string; resultSetAvailable: boolean }>(
+      await call(
+        research.id,
+        "native_search_record",
+        { nativeItemId: id, purpose: "sampling" },
+        { operationId: randomUUID() },
+      ),
+    );
+    expect(registered.resultSetAvailable).toBe(false);
+    const source = makeEvidence(research.id);
+    vi.mocked(ResearchProviders.prototype.fetch).mockResolvedValue({
+      ...source,
+      rawPath: "D:/AgentData/consensus-agent/architecture-test/fixture.html",
+    });
+    const fetched = data<{
+      metadata: { searchId: string; searchLinkVerified: boolean };
+    }>(
+      await call(research.id, "source_fetch", {
+        url: source.url,
+        searchId: registered.id,
+      }),
+    );
+    expect(fetched.metadata).toMatchObject({
+      searchId: registered.id,
+      searchLinkVerified: false,
+    });
+    const knownId = randomUUID();
+    await emit(knownId, false);
+    await emit(knownId, true, [{ url: source.url, title: source.title }]);
+    const known = data<{ id: string; resultSetAvailable: boolean }>(
+      await call(research.id, "native_search_record", {
+        nativeItemId: knownId,
+        purpose: "sampling",
+      }),
+    );
+    expect(known.resultSetAvailable).toBe(true);
+    const calls = vi.mocked(ResearchProviders.prototype.fetch).mock.calls
+      .length;
+    await expectDenied(
+      call(research.id, "source_fetch", {
+        url: "https://example.com/absent-from-results",
+        searchId: known.id,
+      }),
+    );
+    expect(ResearchProviders.prototype.fetch).toHaveBeenCalledTimes(calls);
   });
   it("replays committed searches and sources without a second provider call and rejects changed retry inputs", async () => {
     const user = await account(),

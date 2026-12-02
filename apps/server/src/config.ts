@@ -44,6 +44,8 @@ const Env = z.object({
     .transform((value) => value === "true"),
   MCP_SECRET: z.string().min(32),
   MODEL_SECRET: z.string().min(32).optional(),
+  CODEX_CONNECTOR_PUBLIC_ORIGIN: webOrigin.optional(),
+  RENDER_EXTERNAL_URL: webOrigin.optional(),
   MODEL: z.string().optional(),
   MODEL_API_KEY: z.string().optional(),
   MODEL_BASE_URL: z.string().url().default("https://api.openai.com/v1"),

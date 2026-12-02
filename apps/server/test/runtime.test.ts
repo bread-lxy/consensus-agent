@@ -9,6 +9,7 @@ const protocol = vi.hoisted(() => ({
   calls: [] as Array<{ method: string; params: Record<string, unknown> }>,
   nextThread: 0,
   autoComplete: true,
+  nextTurn: 0,
 }));
 vi.mock("../src/runtime/rpc.js", async (importOriginal) => {
   const original =
@@ -57,9 +58,10 @@ vi.mock("../src/runtime/rpc.js", async (importOriginal) => {
           return { thread: { id: params.threadId } };
         if (method === "turn/start") {
           const threadId = String(params.threadId);
+          const turnId = "turn-" + ++protocol.nextTurn;
           protocol.options?.onNotification?.({
             method: "turn/started",
-            params: { threadId, turn: { id: "turn-1", status: "inProgress" } },
+            params: { threadId, turn: { id: turnId, status: "inProgress" } },
           });
           if (protocol.autoComplete)
             queueMicrotask(() =>
@@ -67,11 +69,11 @@ vi.mock("../src/runtime/rpc.js", async (importOriginal) => {
                 method: "turn/completed",
                 params: {
                   threadId,
-                  turn: { id: "turn-1", status: "completed", items: [] },
+                  turn: { id: turnId, status: "completed", items: [] },
                 },
               }),
             );
-          return { turn: { id: "turn-1", status: "inProgress" } };
+          return { turn: { id: turnId, status: "inProgress" } };
         }
         if (method === "turn/interrupt") {
           queueMicrotask(() =>
@@ -95,11 +97,14 @@ import { CodexRuntime } from "../src/runtime/codex.js";
 
 let runtime: CodexRuntime;
 let directory: string;
+const runtimeTemp =
+  process.platform === "win32" ? "D:/AgentData/consensus-agent/tmp" : tmpdir();
 beforeEach(async () => {
   protocol.calls.length = 0;
   protocol.nextThread = 0;
+  protocol.nextTurn = 0;
   protocol.autoComplete = true;
-  directory = join(tmpdir(), "runtime-" + crypto.randomUUID());
+  directory = join(runtimeTemp, "runtime-" + crypto.randomUUID());
   await mkdir(directory, { recursive: true });
   runtime = new CodexRuntime({
     executable: "protocol-fixture",
@@ -108,19 +113,188 @@ beforeEach(async () => {
     mcp: {
       url: "http://127.0.0.1:4311/mcp/test",
       bearerToken: "fixture-token",
+      roleTokens: { reviewer: "fixture-review-token" },
     },
   });
   await runtime.start();
 });
 afterEach(async () => {
   await runtime.stop();
-  const expectedRoot = resolve(tmpdir());
+  const expectedRoot = resolve(runtimeTemp);
   if (dirname(resolve(directory)) !== expectedRoot)
     throw new Error("Refusing unsafe test cleanup");
   await rm(directory, { recursive: true, force: true });
 });
 
 describe("Codex lifecycle orchestration (protocol fixtures, no model calls)", () => {
+  it("accounts only new turn usage across multiple turns, duplicate updates and resume snapshots", async () => {
+    protocol.autoComplete = false;
+    const events: Array<{ method: string; params: unknown }> = [];
+    const thread = await runtime.startThread();
+    const notifyUsage = (
+      turnId: string,
+      totalTokens: number,
+      lastTokens: number,
+    ) =>
+      protocol.options?.onNotification?.({
+        method: "thread/tokenUsage/updated",
+        params: {
+          threadId: thread.threadId,
+          turnId,
+          tokenUsage: {
+            total: {
+              totalTokens,
+              inputTokens: totalTokens - 2,
+              outputTokens: 2,
+            },
+            last: {
+              totalTokens: lastTokens,
+              inputTokens: lastTokens - 1,
+              outputTokens: 1,
+            },
+          },
+        },
+      });
+    const complete = (turnId: string) =>
+      protocol.options?.onNotification?.({
+        method: "turn/completed",
+        params: {
+          threadId: thread.threadId,
+          turn: { id: turnId, status: "completed", items: [] },
+        },
+      });
+    const first = runtime.runTurn({
+      threadId: thread.threadId,
+      prompt: "first",
+      onEvent: (e) => {
+        events.push(e);
+      },
+    });
+    notifyUsage("turn-1", 20, 20);
+    notifyUsage("turn-1", 20, 20);
+    notifyUsage("turn-1", 30, 10);
+    complete("turn-1");
+    await first;
+    await runtime.resumeThread(thread.threadId);
+    notifyUsage("turn-1", 30, 10);
+    const second = runtime.runTurn({
+      threadId: thread.threadId,
+      prompt: "second",
+      onEvent: (e) => {
+        events.push(e);
+      },
+    });
+    notifyUsage("turn-1", 30, 10); // delayed replay from the previous turn
+    notifyUsage("turn-2", 45, 15);
+    notifyUsage("turn-2", 40, 10);
+    notifyUsage("turn-2", 45, 15);
+    complete("turn-2");
+    await second;
+    const totals = events
+      .filter((e) => e.method === "thread/tokenUsage/updated")
+      .map(
+        (e) =>
+          e.params as {
+            turnId: string;
+            tokenUsage: {
+              total: { totalTokens: number };
+              threadTotal: { totalTokens: number };
+            };
+          },
+      );
+    expect(
+      totals
+        .filter((e) => e.turnId === "turn-1")
+        .map((e) => e.tokenUsage.total.totalTokens),
+    ).toEqual([20, 20, 30]);
+    expect(
+      totals
+        .filter((e) => e.turnId === "turn-2")
+        .map((e) => e.tokenUsage.total.totalTokens),
+    ).toEqual([15, 15, 15]);
+    expect(totals.at(-1)?.tokenUsage.threadTotal.totalTokens).toBe(45);
+  });
+  it("does not charge historic tokens when a fresh runtime resumes an existing thread", async () => {
+    protocol.autoComplete = false;
+    await runtime.resumeThread("old-thread");
+    const usage = (turnId: string, totalTokens: number, lastTokens: number) =>
+      protocol.options?.onNotification?.({
+        method: "thread/tokenUsage/updated",
+        params: {
+          threadId: "old-thread",
+          turnId,
+          tokenUsage: {
+            total: { totalTokens },
+            last: { totalTokens: lastTokens },
+          },
+        },
+      });
+    usage("historic-turn", 1000, 400);
+    const events: Array<{ method: string; params: unknown }> = [];
+    const turn = runtime.runTurn({
+      threadId: "old-thread",
+      prompt: "continue",
+      onEvent: (e) => {
+        events.push(e);
+      },
+    });
+    usage("turn-1", 1030, 30);
+    usage("turn-1", 1040, 10);
+    protocol.options?.onNotification?.({
+      method: "turn/completed",
+      params: {
+        threadId: "old-thread",
+        turn: { id: "turn-1", status: "completed", items: [] },
+      },
+    });
+    await turn;
+    expect(
+      events
+        .filter((e) => e.method === "thread/tokenUsage/updated")
+        .map(
+          (e) =>
+            (e.params as { tokenUsage: { total: { totalTokens: number } } })
+              .tokenUsage.total.totalTokens,
+        ),
+    ).toEqual([30, 40]);
+  });
+  it("uses reported last-inference usage when a resumed server omits its initial snapshot", async () => {
+    protocol.autoComplete = false;
+    await runtime.resumeThread("old-thread");
+    const events: Array<{ method: string; params: unknown }> = [];
+    const turn = runtime.runTurn({
+      threadId: "old-thread",
+      prompt: "continue",
+      onEvent: (e) => {
+        events.push(e);
+      },
+    });
+    protocol.options?.onNotification?.({
+      method: "thread/tokenUsage/updated",
+      params: {
+        threadId: "old-thread",
+        turnId: "turn-1",
+        tokenUsage: { total: { totalTokens: 1200 }, last: { totalTokens: 20 } },
+      },
+    });
+    protocol.options?.onNotification?.({
+      method: "turn/completed",
+      params: {
+        threadId: "old-thread",
+        turn: { id: "turn-1", status: "completed", items: [] },
+      },
+    });
+    await turn;
+    expect(
+      events
+        .filter((e) => e.method === "thread/tokenUsage/updated")
+        .map(
+          (e) =>
+            (e.params as { tokenUsage: { total: { totalTokens: number } } })
+              .tokenUsage.total.totalTokens,
+        ),
+    ).toEqual([20]);
+  });
   it("uses account-accessible models and disables inherited MCP servers", async () => {
     expect(await runtime.status()).toMatchObject({
       ready: true,
@@ -152,10 +326,113 @@ describe("Codex lifecycle orchestration (protocol fixtures, no model calls)", ()
     expect(protocol.options?.env?.CONSENSUS_RESEARCH_MCP_TOKEN).toBe(
       "fixture-token",
     );
+    expect(protocol.options?.env?.CONSENSUS_REVIEW_MCP_TOKEN).toBe(
+      "fixture-review-token",
+    );
     expect(protocol.options?.env?.NO_PROXY).toContain("127.0.0.1");
     expect(
       protocol.calls.some((call) => call.method === "config/value/write"),
     ).toBe(false);
+  });
+  it("exposes the current complete research MCP catalog without allowing arbitrary tools", async () => {
+    await runtime.startThread();
+    const params = protocol.calls.at(-1)!.params;
+    const server = (
+      params.config as {
+        mcp_servers: { consensus_research: { enabled_tools: string[] } };
+      }
+    ).mcp_servers.consensus_research;
+    expect(server.enabled_tools).toEqual(
+      expect.arrayContaining([
+        "sampling_plan_save",
+        "proposition_save",
+        "source_link",
+        "research_work_update",
+        "report_outline_save",
+        "research_searches",
+        "chart_save",
+        "web_search",
+        "company_filings",
+        "company_facts",
+        "report_save",
+        "research_assess",
+        "deliver",
+      ]),
+    );
+  });
+  it("requires a separate reviewer token before creating a review thread", async () => {
+    await runtime.stop();
+    runtime = new CodexRuntime({
+      executable: "protocol-fixture",
+      dataDir: directory,
+      cwd: join(directory, "scratch"),
+      mcp: {
+        url: "http://localhost:4311/mcp/test",
+        bearerToken: "research-token",
+      },
+    });
+    await runtime.start();
+    const callsBefore = protocol.calls.length;
+    await expect(
+      runtime.review({ prompt: "Independent review" }),
+    ).rejects.toMatchObject({ code: "MISSING_REVIEW_TOKEN" });
+    expect(protocol.calls).toHaveLength(callsBefore);
+  });
+  it("accepts only explicitly trusted remote HTTPS origins", () => {
+    const options = {
+      executable: "protocol-fixture",
+      dataDir: directory,
+      cwd: join(directory, "scratch"),
+    };
+    expect(
+      () =>
+        new CodexRuntime({
+          ...options,
+          allowedMcpOrigin: "https://research.example",
+          mcp: {
+            url: "https://research.example/mcp/task",
+            bearerToken: "task-token",
+          },
+        }),
+    ).not.toThrow();
+    for (const url of [
+      "https://research.example/mcp/task",
+      "http://research.example/mcp/task",
+      "file:///mcp/task",
+    ])
+      expect(
+        () =>
+          new CodexRuntime({
+            ...options,
+            mcp: { url, bearerToken: "task-token" },
+          }),
+      ).toThrow();
+    for (const url of [
+      "https://research.example.evil.test/mcp/task",
+      "https://research.example@evil.test/mcp/task",
+      "https://user:password@research.example/mcp/task",
+      "https://research.example:444/mcp/task",
+      "https://research.example/mcp/task?token=secret",
+      "https://research.example/mcp/task#fragment",
+    ])
+      expect(
+        () =>
+          new CodexRuntime({
+            ...options,
+            allowedMcpOrigin: "https://research.example",
+            mcp: { url, bearerToken: "task-token" },
+          }),
+      ).toThrow();
+    for (const allowedMcpOrigin of [
+      "https://research.example/",
+      "https://research.example/mcp/task",
+      "https://research.example?url=other",
+      "http://research.example",
+      "https://user@research.example",
+    ])
+      expect(
+        () => new CodexRuntime({ ...options, allowedMcpOrigin }),
+      ).toThrow();
   });
   it("runs title generation in an ephemeral thread with every research tool disabled", async () => {
     await runtime.startThread({ metadata: true });
@@ -229,7 +506,11 @@ describe("Codex lifecycle orchestration (protocol fixtures, no model calls)", ()
           unknown
         >
       ).consensus_research,
-    ).toMatchObject({ enabled_tools: ["evidence_list"] });
+    ).toMatchObject({
+      enabled_tools: ["evidence_list"],
+      bearer_token_env_var: "CONSENSUS_REVIEW_MCP_TOKEN",
+      http_headers: { "x-research-role": "reviewer" },
+    });
     expect(params.config).toMatchObject({ web_search: "disabled" });
     const reviewerServer = (
       (params.config as Record<string, unknown>).mcp_servers as Record<
@@ -270,6 +551,7 @@ describe("Codex lifecycle orchestration (protocol fixtures, no model calls)", ()
         consensus_research: {
           enabled_tools: [
             "research_state",
+            "research_searches",
             "ask_user",
             "present_plan",
             "progress",

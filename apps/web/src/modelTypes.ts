@@ -12,9 +12,11 @@ export type TaskModelBinding = NonNullable<ResearchTask["modelBinding"]>;
 export function modelSourceLabel(source: TaskModelBinding["source"]): string {
   return source === "custom"
     ? "账户 API"
-    : source === "trial"
-      ? "平台免费体验"
-      : "平台模型";
+    : source === "codex"
+      ? "当前账号 Codex CLI"
+      : source === "trial"
+        ? "平台免费体验"
+        : "平台模型";
 }
 
 export interface AutoModelStatus {

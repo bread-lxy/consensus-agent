@@ -40,6 +40,7 @@ import {
   sourceLinkInputSchema,
 } from "./domain/research.js";
 import { ResearchProviders } from "./research-providers.js";
+import { pendingNativeSearches } from "./runtime/native-search.js";
 import { fetchSource } from "./sources/index.js";
 import type { ToolSettings } from "./tool-settings.js";
 
@@ -167,6 +168,7 @@ export function createMcpHandler(
       "report_save",
       "source_date",
       "sampling_plan_save",
+      "native_search_record",
       "proposition_save",
       "source_link",
       "research_work_update",
@@ -239,6 +241,12 @@ export function createMcpHandler(
       },
       callback: (input: z.output<z.ZodObject<S>>) => Promise<CallToolResult>,
     ) => {
+      if (
+        name === "native_search_record" &&
+        task.modelBinding?.source !== "codex" &&
+        !task.modelProvider?.startsWith("codex:")
+      )
+        return;
       if (role.data === "reviewer" && name !== "evidence_list") return;
       if (role.data === "writer" && !readTools.has(name)) return;
       if (role.data === "investigator" && !investigatorTools.has(name)) return;
@@ -312,6 +320,9 @@ export function createMcpHandler(
         return result({
           ...bundle,
           toolAvailability: {
+            nativeSearch:
+              task.modelBinding?.source === "codex" ||
+              Boolean(task.modelProvider?.startsWith("codex:")),
             searchProviders: (["tavily", "exa"] as const).filter(
               (name) =>
                 credentials?.providers[name].enabled &&
@@ -328,9 +339,11 @@ export function createMcpHandler(
             ...research,
             searches: research.searches.map(({ results, ...entry }) => ({
               ...entry,
-              resultCount: results.length,
+              resultCount:
+                entry.resultSetAvailable === false ? null : results.length,
             })),
             searchResultsTool: "research_searches",
+            pendingNativeSearches: await pendingNativeSearches(repo, taskId),
           },
           investigations: await repo.listEntities(taskId, "investigations"),
           calculations: await repo.listEntities(taskId, "calculations"),
@@ -363,6 +376,7 @@ export function createMcpHandler(
         );
         return result({
           records: searches.slice(offset, offset + limit),
+          pendingNativeSearches: await pendingNativeSearches(repo, taskId),
           total: searches.length,
           nextOffset: offset + limit < searches.length ? offset + limit : null,
         });
@@ -536,9 +550,14 @@ export function createMcpHandler(
         if (
           searchId &&
           (!query ||
-            !query.results.some(
+            (!query.results.some(
               (item) => new URL(item.url).href === new URL(url).href,
-            ))
+            ) &&
+              !(
+                query.provider === "codex" &&
+                query.resultSetAvailable === false &&
+                query.nativeAudit
+              )))
         )
           throw new Error("查询记录中没有这个来源地址");
         await repo.appendEvent(taskId, "tool", {
@@ -567,6 +586,9 @@ export function createMcpHandler(
             await tx.appendEvent(taskId, "evidence.discovered", {
               evidenceId: duplicate.id,
               searchId: searchId ?? null,
+              searchLinkVerified: searchId
+                ? query?.resultSetAvailable !== false
+                : null,
               url,
             });
             return result({
@@ -593,7 +615,12 @@ export function createMcpHandler(
             metadata: {
               ...document.metadata,
               rawPath: document.rawPath,
-              ...(searchId ? { searchId } : {}),
+              ...(searchId
+                ? {
+                    searchId,
+                    searchLinkVerified: query?.resultSetAvailable !== false,
+                  }
+                : {}),
               researchCutoff: task.asOf,
             },
           });
@@ -949,6 +976,22 @@ export function createMcpHandler(
       },
     );
 
+    registerTool(
+      "native_search_record",
+      {
+        description:
+          "Register the purpose of an actually completed Codex native search. Read pendingNativeSearches from research_searches to obtain nativeItemId. Only original runtime events establish query/time; never invent an ID or claim unavailable result sets are empty. Register before fetching sources. Sampling requires prior sampling plan and no frozen consensus; directed/counter_evidence require the relevant consensus to have been frozen before the search began.",
+        inputSchema: {
+          nativeItemId: z.string().min(1).max(500),
+          purpose: z.enum(["sampling", "directed", "counter_evidence"]),
+          propositionId: z.string().uuid().optional(),
+        },
+      },
+      async (input) => {
+        await guard();
+        return result(await notebook.recordNativeSearch(taskId, input));
+      },
+    );
     registerTool(
       "sampling_plan_save",
       {

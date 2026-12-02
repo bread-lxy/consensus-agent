@@ -26,6 +26,13 @@ import {
   type ModelConnection,
 } from "./model-factory.js";
 import type { BeforeModelRequest } from "./model-network.js";
+import {
+  INVESTIGATION_TOOLS,
+  PLANNING_TOOLS,
+  RESEARCH_TOOLS,
+  REVIEW_TOOLS,
+  WRITER_TOOLS,
+} from "./tool-policy.js";
 
 type JsonObject = Record<string, unknown>;
 
@@ -104,58 +111,6 @@ interface ThreadState {
   completion?: { promptHash: string; text: string; output?: unknown };
 }
 
-const RESEARCH_TOOLS = new Set([
-  "web_search",
-  "company_filings",
-  "company_facts",
-  "sampling_plan_save",
-  "proposition_save",
-  "source_link",
-  "research_work_update",
-  "report_outline_save",
-  "source_fetch",
-  "source_date",
-  "evidence_list",
-  "claim_add",
-  "criteria_freeze",
-  "consensus_freeze",
-  "hypothesis_add",
-  "hypothesis_resolve",
-  "report_save",
-  "research_assess",
-  "research_state",
-  "research_searches",
-  "calculate",
-  "chart_save",
-  "ask_user",
-  "present_plan",
-  "progress",
-  "deliver",
-]);
-const PLANNING_TOOLS = new Set([
-  "research_state",
-  "research_searches",
-  "ask_user",
-  "present_plan",
-  "progress",
-]);
-const REVIEW_TOOLS = new Set(["evidence_list"]);
-const INVESTIGATION_TOOLS = new Set([
-  "research_state",
-  "research_searches",
-  "evidence_list",
-  "web_search",
-  "source_fetch",
-  "source_date",
-  "company_filings",
-  "company_facts",
-  "calculate",
-]);
-const WRITER_TOOLS = new Set([
-  "research_state",
-  "research_searches",
-  "evidence_list",
-]);
 const delegatedInput = z
   .object({
     tasks: z
