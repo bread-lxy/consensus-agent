@@ -91,9 +91,15 @@ class Execution(unittest.IsolatedAsyncioTestCase):
         socket = await self.client.ws_connect('/execute')
         await socket.send_json(dict(input=request, timeoutMs=timeout, ticket=ticket(self.key, request, timeout)))
         result = None
+        completed = False
         async with asyncio.timeout(timeout / 1000 + 10):
             async for message in socket:
-                self.assertEqual(message.type, WSMsgType.TEXT)
+                self.assertFalse(completed, 'No output may follow completion')
+                if message.type == WSMsgType.TEXT:
+                    self.assertEqual(json.loads(message.data), {'type': 'completed', 'protocol': PROTOCOL})
+                    completed = True
+                    continue
+                self.assertEqual(message.type, WSMsgType.BINARY)
                 packet = json.loads(message.data)
                 if packet['method'] == 'worker.result':
                     result = packet['params']
@@ -101,6 +107,7 @@ class Execution(unittest.IsolatedAsyncioTestCase):
                     self.assertIsNotNone(handler, 'Unexpected model/tool call from software fixture')
                     await socket.send_json(dict(jsonrpc='2.0', id=packet['id'], result=handler(packet)))
         self.assertEqual(socket.close_code, 1000)
+        self.assertTrue(completed, 'The trusted runner must confirm process exit and cleanup')
         self.assertIsNotNone(result)
         self.assertEqual(result['status'], 'ok', result)
         self.assertEqual(result['upstreamCommit'], UPSTREAM)
@@ -180,6 +187,24 @@ class TaskAgent:
         await socket.receive()
         self.assertEqual(socket.close_code, 1008)
         self.assertFalse(self.runner.lock.locked())
+
+    async def test_failed_process_cannot_confirm_completion(self):
+        task = '''import os
+class TaskAgent:
+    def __init__(self, **kwargs): pass
+    def forward(self, inputs):
+        open('/candidate/failure.txt', 'w').write('must be removed')
+        os._exit(4)
+'''
+        request = json.dumps(dict(mode='task', inputs={}, artifacts=[dict(path='task_agent.py', content=task)],
+                                  limits=dict(modelRequests=1, toolCalls=1)))
+        socket = await self.client.ws_connect('/execute')
+        await socket.send_json(dict(input=request, timeoutMs=30000, ticket=ticket(self.key, request)))
+        async with asyncio.timeout(30):
+            async for message in socket:
+                self.assertEqual(message.type, WSMsgType.BINARY, 'Failed execution must not send trusted completion')
+        self.assertEqual(socket.close_code, 1011)
+        self.assertFalse(any((ROOT / 'candidate').iterdir()))
 
     async def test_concurrent_tasks_have_independent_workspaces(self):
         def program(marker):
