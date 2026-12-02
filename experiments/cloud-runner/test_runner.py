@@ -84,9 +84,9 @@ class Execution(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.client.close()
 
-    async def execute(self, mode, artifacts, timeout=30000):
+    async def execute(self, mode, artifacts, timeout=30000, handler=None, **options):
         request = json.dumps(dict(mode=mode, artifacts=artifacts, inputs={},
-                                  limits=dict(modelRequests=1, toolCalls=1)))
+                                  limits=dict(modelRequests=2, toolCalls=1), **options))
         socket = await self.client.ws_connect('/execute')
         await socket.send_json(dict(input=request, timeoutMs=timeout, ticket=ticket(self.key, request, timeout)))
         result = None
@@ -94,14 +94,51 @@ class Execution(unittest.IsolatedAsyncioTestCase):
             async for message in socket:
                 self.assertEqual(message.type, WSMsgType.TEXT)
                 packet = json.loads(message.data)
-                self.assertEqual(packet['method'], 'worker.result', 'Software fixtures must make no model/tool calls')
-                result = packet['params']
+                if packet['method'] == 'worker.result':
+                    result = packet['params']
+                else:
+                    self.assertIsNotNone(handler, 'Unexpected model/tool call from software fixture')
+                    await socket.send_json(dict(jsonrpc='2.0', id=packet['id'], result=handler(packet)))
         self.assertEqual(socket.close_code, 1000)
         self.assertIsNotNone(result)
         self.assertEqual(result['status'], 'ok', result)
         self.assertEqual(result['upstreamCommit'], UPSTREAM)
-        self.assertEqual(result['usage']['modelRequests'], 0)
+        if handler is None:
+            self.assertEqual(result['usage']['modelRequests'], 0)
         return result
+
+    async def test_official_meta_tools_use_the_authenticated_host_channel(self):
+        calls = []
+        def reply(packet):
+            calls.append(packet['method'])
+            if packet['method'] == 'tool.admit':
+                self.assertEqual(packet['params']['name'], 'bash')
+                return {'allowed': True}
+            if len(calls) == 1:
+                return {'text': '<json>{"tool_name":"bash","tool_input":{"command":"echo admitted-command"}}</json>'}
+            self.assertIn('admitted-command', packet['params']['messages'][-1]['content'])
+            return {'text': 'No source change needed for this software fixture.'}
+        result = await self.execute('meta', [], handler=reply)
+        self.assertEqual(calls, ['model.complete', 'tool.admit', 'model.complete'])
+        self.assertEqual(result['usage']['toolCalls'], 1)
+
+    async def test_research_tools_use_the_same_host_protocol(self):
+        calls = []
+        def reply(packet):
+            calls.append(packet['method'])
+            if packet['method'] == 'research.tool':
+                self.assertEqual(packet['params'], {'name': 'get_state', 'arguments': {}})
+                return {'content': [{'type': 'text', 'text': 'fixture-state'}]}
+            if len(calls) == 1:
+                return {'text': '<json>{"tool_name":"get_state","tool_input":{}}</json>'}
+            self.assertIn('fixture-state', packet['params']['messages'][-1]['content'])
+            return {'text': 'fixture research completed'}
+        seed = (ROOT / 'adapter/seed/task_agent.py').read_text(encoding='utf-8-sig')
+        result = await self.execute('task', [dict(path='task_agent.py', content=seed)], handler=reply,
+                                    researchTools=[dict(name='get_state', description='Read software fixture',
+                                                        input_schema={'type': 'object', 'properties': {}})])
+        self.assertEqual(result['prediction'], 'fixture research completed')
+        self.assertEqual(calls, ['model.complete', 'research.tool', 'model.complete'])
 
     async def test_recursive_code_inheritance_and_research_execution(self):
         first = await self.execute('meta', [dict(path='meta_agent.py', content=META), dict(path='task_agent.py', content=TASK)])

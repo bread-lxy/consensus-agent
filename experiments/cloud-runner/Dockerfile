@@ -18,6 +18,7 @@ RUN git clone https://github.com/facebookresearch/HyperAgents.git /upstream \
     && cd /upstream && git checkout 59a68f672dfb92c74aeb7e61535d776fb36e172d \
     && rm -rf .git
 COPY experiments/hyperagents/worker.py experiments/hyperagents/upstream-manifest.json /adapter/
+COPY experiments/hyperagents/seed/task_agent.py /adapter/seed/task_agent.py
 # No host files, credentials or evaluation data are included in this root filesystem.
 RUN mkdir -p /candidate /output /tmp /dev /proc \
     && find / -xdev -type f -perm /6000 -exec chmod a-s {} + \
