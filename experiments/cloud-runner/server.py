@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.exceptions import InvalidSignature
 
 from isolation import MAX_LINE, MAX_OUTPUT, check_workspace_size, launch, reset_workspace, self_test, stop
 
@@ -30,12 +31,14 @@ def decode(value):
 
 
 class Runner:
-    def __init__(self, origin: str):
+    def __init__(self, origin: str, audience: str):
         parsed = urlparse(origin)
         if origin and (parsed.scheme != 'https' or parsed.path not in ('', '/') or parsed.query or parsed.fragment or parsed.username):
             raise ValueError('RSI_AUTH_ORIGIN must be an exact HTTPS origin')
         self.origin = origin.rstrip('/')
+        self.audience = audience.rstrip('/')
         self.lock = asyncio.Lock()
+        self.admission = asyncio.Semaphore(8)
         self.used = {}
         self.key = None
         self.key_time = 0
@@ -58,7 +61,7 @@ class Runner:
         self.key_time = time.monotonic()
         return self.key
 
-    async def authorize(self, token: str, request_text: str):
+    async def authorize(self, token: str, request_text: str, timeout_ms: int):
         if len(token) > 4096:
             raise ValueError('Invalid execution ticket')
         payload, signature = token.split('.')
@@ -69,6 +72,8 @@ class Runner:
                 or claims.get('iat', now + 1) > now + 10
                 or claims.get('exp', 0) - claims.get('iat', 0) > 120
                 or claims.get('sha256') != hashlib.sha256(request_text.encode()).hexdigest()
+                or claims.get('aud') != self.audience
+                or claims.get('timeoutMs') != timeout_ms
                 or not isinstance(claims.get('id'), str)):
             raise ValueError('Execution ticket is expired or does not match the request')
         self.used = {key: expiry for key, expiry in self.used.items() if expiry >= now}
@@ -85,10 +90,11 @@ class Runner:
     async def execute(self, request):
         if not self.isolated or not self.origin:
             raise web.HTTPServiceUnavailable()
-        if self.lock.locked():
+        if self.admission.locked():
             raise web.HTTPTooManyRequests(headers={'Retry-After': '5'})
-        # Reservation is made before accepting a socket; anonymous connections are bounded.
-        async with self.lock:
+        # Anonymous sockets cannot occupy the execution slot. Only authenticated,
+        # bounded requests enter the serial queue shared by task and meta agents.
+        async with self.admission:
             socket = web.WebSocketResponse(max_msg_size=MAX_LINE, heartbeat=20, compress=False)
             await socket.prepare(request)
             self.sockets.add(socket)
@@ -101,15 +107,18 @@ class Runner:
                     request_text = envelope['input']
                     if not isinstance(request_text, str) or len(request_text.encode()) > MAX_LINE:
                         raise ValueError('Invalid worker input')
-                    await self.authorize(envelope['ticket'], request_text)
                     seconds = envelope.get('timeoutMs', 0) / 1000
                     if not 1 <= seconds <= 1800:
                         raise ValueError('Invalid execution deadline')
+                    await self.authorize(envelope['ticket'], request_text, envelope['timeoutMs'])
                     worker_input = json.loads(request_text)
                     if worker_input.get('mode') not in ('task', 'meta'):
                         raise ValueError('Invalid execution mode')
-                await self.run(socket, request_text, math.ceil(seconds))
-            except (TimeoutError, ValueError, KeyError, TypeError):
+                async with asyncio.timeout(seconds):
+                    async with self.lock:
+                        if not socket.closed:
+                            await self.run(socket, request_text, math.ceil(seconds))
+            except (TimeoutError, ValueError, KeyError, TypeError, InvalidSignature):
                 await socket.close(code=1008, message=b'Execution request rejected')
             except asyncio.CancelledError:
                 raise
@@ -185,9 +194,14 @@ class Runner:
         await asyncio.gather(*(socket.close(code=1001) for socket in list(self.sockets)))
 
 
-def create_app(origin=None):
-    runner = Runner(origin if origin is not None else os.environ.get('RSI_AUTH_ORIGIN', ''))
+RUNNER = web.AppKey('runner', Runner)
+
+
+def create_app(origin=None, audience=None):
+    runner = Runner(origin if origin is not None else os.environ.get('RSI_AUTH_ORIGIN', ''),
+                    audience if audience is not None else os.environ.get('RENDER_EXTERNAL_URL', ''))
     app = web.Application(client_max_size=MAX_LINE)
+    app[RUNNER] = runner
     app.router.add_get('/health', runner.health)
     app.router.add_get('/execute', runner.execute)
     app.on_startup.append(runner.startup)
