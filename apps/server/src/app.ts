@@ -99,6 +99,7 @@ export async function createApp(services: ApplicationServices) {
   await app.register(cookie);
   await app.register(cors, {
     origin: [...allowedOrigins],
+    methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     credentials: true,
   });
   await app.register(rateLimit, { max: 200, timeWindow: "1 minute" });

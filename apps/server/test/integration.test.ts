@@ -411,38 +411,69 @@ describe("owner authentication and HTTP boundaries", () => {
   });
 });
 describe("GitHub Pages cross-origin access", () => {
-  it("allows exact trusted preflights and rejects foreign origins before authentication", async () => {
-    const trusted = await app.inject({
-      method: "OPTIONS",
-      url: "/api/research",
-      headers: {
-        origin: pagesOrigin,
-        "access-control-request-method": "POST",
-        "access-control-request-headers":
-          "authorization,content-type,last-event-id",
-      },
-    });
-    expect(trusted.statusCode).toBe(204);
-    expect(trusted.headers["access-control-allow-origin"]).toBe(pagesOrigin);
-    expect(trusted.headers["access-control-allow-headers"]).toContain(
-      "authorization",
-    );
-    expect(trusted.headers["access-control-allow-headers"]).toContain(
-      "last-event-id",
-    );
+  it.each([
+    ["POST", "/api/research"],
+    ["PUT", "/api/tool-settings"],
+    ["PATCH", "/api/model-providers/provider-id"],
+    ["DELETE", "/api/model-providers/provider-id"],
+  ] as const)(
+    "allows trusted %s preflights while retaining authentication",
+    async (method, url) => {
+      const trusted = await app.inject({
+        method: "OPTIONS",
+        url,
+        headers: {
+          origin: pagesOrigin,
+          "access-control-request-method": method,
+          "access-control-request-headers":
+            "authorization,content-type,last-event-id",
+        },
+      });
+      expect(trusted.statusCode).toBe(204);
+      expect(trusted.headers["access-control-allow-origin"]).toBe(pagesOrigin);
+      expect(
+        trusted.headers["access-control-allow-methods"]?.split(/\s*,\s*/),
+      ).toContain(method);
+      expect(trusted.headers["access-control-allow-credentials"]).toBe("true");
+      expect(trusted.headers["access-control-allow-headers"]).toContain(
+        "authorization",
+      );
+      expect(trusted.headers["access-control-allow-headers"]).toContain(
+        "last-event-id",
+      );
+      const unauthenticated = await app.inject({
+        method,
+        url,
+        headers: { origin: pagesOrigin },
+      });
+      expect(unauthenticated.statusCode).toBe(401);
+    },
+  );
+  it("rejects foreign origins for writes and their preflights before authentication", async () => {
     for (const untrusted of [
       "https://untrusted.example",
       `${pagesOrigin}.evil.example`,
       "null",
     ]) {
-      for (const method of ["GET", "POST", "OPTIONS"] as const) {
-        const denied = await app.inject({
-          method,
-          url: "/api/session",
-          headers: { origin: untrusted },
-        });
-        expect(denied.statusCode).toBe(403);
-        expect(denied.headers["access-control-allow-origin"]).toBeUndefined();
+      for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"] as const) {
+        for (const preflight of [false, true]) {
+          const denied = await app.inject({
+            method: preflight ? "OPTIONS" : method,
+            url: "/api/tool-settings",
+            headers: {
+              origin: untrusted,
+              ...(preflight
+                ? {
+                    "access-control-request-method": method,
+                    "access-control-request-headers":
+                      "authorization,content-type",
+                  }
+                : {}),
+            },
+          });
+          expect(denied.statusCode).toBe(403);
+          expect(denied.headers["access-control-allow-origin"]).toBeUndefined();
+        }
       }
     }
   });

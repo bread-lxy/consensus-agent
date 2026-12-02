@@ -1,0 +1,83 @@
+.technical-failure.failure-disclosure {
+  padding: 0;
+  min-width: 0;
+}
+.failure-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+}
+.failure-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  text-align: left;
+  color: #755647;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.failure-toggle > svg,
+.failure-toggle-label,
+.failure-heading .failure-retry {
+  flex-shrink: 0;
+}
+.failure-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0;
+}
+.failure-toggle-label {
+  color: var(--muted);
+}
+.failure-chevron {
+  transition: transform 150ms ease;
+}
+.failure-toggle[aria-expanded="true"] .failure-chevron {
+  transform: rotate(180deg);
+}
+.failure-heading .failure-retry {
+  margin: 0;
+  font-size: 12px;
+}
+.failure-body {
+  max-height: min(320px, 32svh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px;
+  border-top: 1px solid #e8dcd0;
+  scrollbar-gutter: stable;
+}
+.failure-reason {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.failure-body .failure-summary {
+  margin: 0 0 12px;
+}
+.failure-body .failure-raw > pre {
+  max-height: none;
+  overflow: visible;
+}
+.failure-raw > summary {
+  padding: 4px 0;
+}
+@media (max-width: 480px) {
+  .failure-heading {
+    gap: 8px;
+    padding: 9px 10px;
+  }
+  .failure-toggle {
+    gap: 6px;
+  }
+  .failure-toggle-label {
+    display: none;
+  }
+}

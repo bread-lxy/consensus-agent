@@ -3,12 +3,19 @@ import { useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
   ArrowUpRight,
+  ChevronDown,
   Copy,
   FileSearch,
   LoaderCircle,
   X,
 } from "lucide-react";
-import { createContext, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useId,
+  useState,
+} from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
@@ -20,6 +27,7 @@ import { ReportFigure } from "./ReportFigure";
 import { remarkEvidence } from "./remarkEvidence";
 import { remarkFigures } from "./remarkFigures";
 import { remarkImageLinks } from "./remarkImageLinks";
+import "./TechnicalFailure.css";
 
 export function Loading({ label = "正在读取…" }: { label?: string }) {
   return (
@@ -57,6 +65,9 @@ export function TechnicalFailure({
   retry?: () => void;
   retrying?: boolean;
 }) {
+  const detailsId = useId();
+  const [expandedDetail, setExpandedDetail] = useState<string | null>(null);
+  const expanded = expandedDetail === detail;
   let structured: Record<string, unknown> | null = null;
   try {
     const parsed: unknown = JSON.parse(detail);
@@ -70,8 +81,7 @@ export function TechnicalFailure({
       ? structured.message
       : "";
   const signalReason =
-    structured &&
-    structured.details &&
+    structured?.details &&
     typeof structured.details === "object" &&
     !Array.isArray(structured.details) &&
     typeof (structured.details as Record<string, unknown>).signalReason ===
@@ -103,88 +113,124 @@ export function TechnicalFailure({
     ? "本轮只记录了中断状态，没有保存底层运行时的具体错误；请展开错误详情查看已记录的执行事件，重新研究会使用新的诊断记录。"
     : structuredMessage || detail.trim() || "运行过程中出现未知错误。";
   return (
-    <div className="technical-failure">
-      <p role="alert">本轮工作未完成：{readableReason}</p>
-      {structured && (
-        <dl className="failure-summary">
-          {typeof structured.code === "string" && (
-            <div>
-              <dt>错误代码</dt>
-              <dd>{structured.code}</dd>
-            </div>
-          )}
-          {typeof structured.phase === "string" && (
-            <div>
-              <dt>失败阶段</dt>
-              <dd>{structured.phase}</dd>
-            </div>
-          )}
-          {typeof structured.operationLabel === "string" &&
-            structured.operationLabel && (
-              <div>
-                <dt>失败操作</dt>
-                <dd>{structured.operationLabel}</dd>
-              </div>
-            )}
-          {typeof structured.lastSuccessfulOperation === "string" &&
-            structured.lastSuccessfulOperation && (
-              <div>
-                <dt>最后成功</dt>
-                <dd>{structured.lastSuccessfulOperation}</dd>
-              </div>
-            )}
-          {typeof structured.message === "string" && (
-            <div>
-              <dt>原因</dt>
-              <dd>{structured.message}</dd>
-            </div>
-          )}
-          {runtimeError && (
-            <div>
-              <dt>运行时错误</dt>
-              <dd>
-                {String(runtimeError.method ?? "运行时事件")}
-                {typeof runtimeError.details === "object"
-                  ? ` · ${JSON.stringify(runtimeError.details)}`
-                  : ""}
-              </dd>
-            </div>
-          )}
-          {lastOperation && (
-            <div>
-              <dt>最后操作</dt>
-              <dd>
-                {typeof lastOperation.command === "string"
-                  ? lastOperation.command
-                  : typeof lastOperation.method === "string"
-                    ? lastOperation.method
-                    : JSON.stringify(lastOperation)}
-              </dd>
-            </div>
-          )}
-          {typeof structured.retryable === "boolean" && (
-            <div>
-              <dt>是否可以重试</dt>
-              <dd>{structured.retryable ? "可以重试" : "需要先处理原因"}</dd>
-            </div>
-          )}
-        </dl>
-      )}
-      <details open>
-        <summary>错误详情</summary>
-        <pre>{detail}</pre>
-      </details>
-      {retry && (
+    <section className="technical-failure failure-disclosure">
+      <div className="failure-heading">
         <button
           type="button"
-          className="button button-quiet"
-          onClick={retry}
-          disabled={retrying}
+          className="failure-toggle"
+          aria-label={expanded ? "收起错误详情" : "展开错误详情"}
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          onClick={() => setExpandedDetail(expanded ? null : detail)}
         >
-          {retrying && <LoaderCircle size={14} className="spin" />}继续研究
+          <AlertCircle size={16} aria-hidden="true" />
+          <span className="failure-preview" role="alert">
+            本轮工作未完成：<span>{readableReason}</span>
+          </span>
+          <span className="failure-toggle-label">
+            {expanded ? "收起" : "详情"}
+          </span>
+          <ChevronDown
+            size={15}
+            className="failure-chevron"
+            aria-hidden="true"
+          />
         </button>
+        {retry && (
+          <button
+            type="button"
+            className="text-button failure-retry"
+            onClick={retry}
+            disabled={retrying}
+          >
+            {retrying && <LoaderCircle size={14} className="spin" />}
+            继续研究
+          </button>
+        )}
+      </div>
+      {expanded && (
+        <section
+          id={detailsId}
+          className="failure-body"
+          aria-label="错误详情"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users must be able to scroll the bounded diagnostic region.
+          tabIndex={0}
+        >
+          <p className="failure-reason">{readableReason}</p>
+          {structured && (
+            <dl className="failure-summary">
+              {typeof structured.code === "string" && (
+                <div>
+                  <dt>错误代码</dt>
+                  <dd>{structured.code}</dd>
+                </div>
+              )}
+              {typeof structured.phase === "string" && (
+                <div>
+                  <dt>失败阶段</dt>
+                  <dd>{structured.phase}</dd>
+                </div>
+              )}
+              {typeof structured.operationLabel === "string" &&
+                structured.operationLabel && (
+                  <div>
+                    <dt>失败操作</dt>
+                    <dd>{structured.operationLabel}</dd>
+                  </div>
+                )}
+              {typeof structured.lastSuccessfulOperation === "string" &&
+                structured.lastSuccessfulOperation && (
+                  <div>
+                    <dt>最后成功</dt>
+                    <dd>{structured.lastSuccessfulOperation}</dd>
+                  </div>
+                )}
+              {typeof structured.message === "string" && (
+                <div>
+                  <dt>原因</dt>
+                  <dd>{structured.message}</dd>
+                </div>
+              )}
+              {runtimeError && (
+                <div>
+                  <dt>运行时错误</dt>
+                  <dd>
+                    {String(runtimeError.method ?? "运行时事件")}
+                    {typeof runtimeError.details === "object"
+                      ? ` · ${JSON.stringify(runtimeError.details)}`
+                      : ""}
+                  </dd>
+                </div>
+              )}
+              {lastOperation && (
+                <div>
+                  <dt>最后操作</dt>
+                  <dd>
+                    {typeof lastOperation.command === "string"
+                      ? lastOperation.command
+                      : typeof lastOperation.method === "string"
+                        ? lastOperation.method
+                        : JSON.stringify(lastOperation)}
+                  </dd>
+                </div>
+              )}
+              {typeof structured.retryable === "boolean" && (
+                <div>
+                  <dt>是否可以重试</dt>
+                  <dd>
+                    {structured.retryable ? "可以重试" : "需要先处理原因"}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          )}
+          <details className="failure-raw">
+            <summary>原始错误记录</summary>
+            <pre>{detail}</pre>
+          </details>
+        </section>
       )}
-    </div>
+    </section>
   );
 }
 export function Empty({
