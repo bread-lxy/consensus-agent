@@ -91,3 +91,96 @@ describe("task-scoped independent review references", () => {
     ).toThrowError(/不存在的证据/);
   });
 });
+
+describe("Codex strict review response schema", () => {
+  it("requires every property recursively and uses closed objects", async () => {
+    const { repo, task } = await prepareResearch();
+    const schema = buildIndependentReviewRequest(
+      await repo.getBundle(task.id),
+    ).outputSchema;
+    let objects = 0;
+    function check(value: unknown) {
+      if (!value || typeof value !== "object") return;
+      if (Array.isArray(value)) return value.forEach(check);
+      const node = value as Record<string, unknown>;
+      if (node.type === "object" && node.properties) {
+        objects++;
+        expect(node.additionalProperties).toBe(false);
+        expect([...((node.required as string[]) ?? [])].sort()).toEqual(
+          Object.keys(node.properties as object).sort(),
+        );
+      }
+      for (const bound of ["exclusiveMinimum", "exclusiveMaximum"]) {
+        if (bound in node) expect(typeof node[bound]).toBe("number");
+      }
+      Object.values(node).forEach(check);
+    }
+    check(schema);
+    expect(objects).toBeGreaterThanOrEqual(6);
+    expect(schema).not.toHaveProperty("$schema");
+  });
+
+  it("accepts null for absent optional audit fields and preserves required references", async () => {
+    const { repo, task, evidence } = await prepareResearch();
+    const bundle = await repo.getBundle(task.id);
+    const result = parseIndependentReviewOutput(
+      {
+        ...fixtureReview(bundle),
+        claimAudits: [
+          {
+            outlineClaimId: null,
+            statement: "这是一条供软件回归测试使用的报告论断。",
+            verdict: "supported",
+            reason: "检查引用是否被限制在当前研究的证据编号集合。",
+            evidenceLocations: [
+              {
+                evidenceId: evidence.id,
+                quote: QUOTE,
+                start: null,
+                end: null,
+                page: null,
+                table: null,
+              },
+            ],
+          },
+        ],
+      },
+      bundle,
+    );
+    expect(result.claimAudits?.[0]?.outlineClaimId).toBeUndefined();
+    expect(result.claimAudits?.[0]?.evidenceLocations[0]).toMatchObject({
+      evidenceId: evidence.id,
+      quote: QUOTE,
+      start: undefined,
+      end: undefined,
+      page: undefined,
+      table: undefined,
+    });
+    expect(() =>
+      parseIndependentReviewOutput(
+        {
+          ...fixtureReview(bundle),
+          criteria: [
+            { ...fixtureReview(bundle).criteria[0], evidenceIds: null },
+          ],
+        },
+        bundle,
+      ),
+    ).toThrow();
+  });
+
+  it("accepts historical omitted audits and explicit null without changing scores", async () => {
+    const { repo, task } = await prepareResearch();
+    const bundle = await repo.getBundle(task.id);
+    const historical = fixtureReview(bundle);
+    expect(
+      parseIndependentReviewOutput(
+        { ...historical, claimAudits: null },
+        bundle,
+      ),
+    ).toEqual({
+      ...parseIndependentReviewOutput(historical, bundle),
+      claimAudits: undefined,
+    });
+  });
+});

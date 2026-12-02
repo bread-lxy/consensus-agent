@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { ResearchBundle } from "@consensus/contracts";
 import { z } from "zod";
-import { zodToJsonSchema } from "zod-to-json-schema";
+import {
+  ignoreOverride,
+  parseNumberDef,
+  zodToJsonSchema,
+} from "zod-to-json-schema";
 import { RUBRIC_VERSION } from "./assessment.js";
 import { referencedFigureIds } from "./chart.js";
 import { DomainError } from "./errors.js";
@@ -18,9 +22,25 @@ import {
   evidenceLocationSchema,
   independentReviewOutputSchema,
 } from "./schemas.js";
-export const independentReviewJsonSchema = zodToJsonSchema(
+
+function reviewJsonSchema(schema: z.ZodTypeAny) {
+  const { $schema: _dialect, ...output } = zodToJsonSchema(schema, {
+    $refStrategy: "none",
+    target: "openAi",
+    // The converter's OpenAI target still emits draft-04 boolean number bounds.
+    // Reuse its draft-07 number parser so Codex receives numeric bounds.
+    override: (definition, refs) =>
+      "typeName" in definition && definition.typeName === "ZodNumber"
+        ? parseNumberDef(definition as z.ZodNumberDef, {
+            ...refs,
+            target: "jsonSchema7",
+          })
+        : ignoreOverride,
+  });
+  return output;
+}
+export const independentReviewJsonSchema = reviewJsonSchema(
   independentReviewOutputSchema,
-  { $refStrategy: "none" },
 );
 // Scope the output contract to immutable task records before asking the model.
 // Parsing still checks references even when a provider ignores JSON Schema.
@@ -33,7 +53,7 @@ function scopedReviewJsonSchema(bundle: ResearchBundle) {
     group.criteria.map((criterion) => criterion.id),
   );
   const shape = independentReviewOutputSchema.shape;
-  return zodToJsonSchema(
+  return reviewJsonSchema(
     independentReviewOutputSchema.extend({
       findings: z
         .array(shape.findings.element.extend({ evidenceIds }))
@@ -54,10 +74,8 @@ function scopedReviewJsonSchema(bundle: ResearchBundle) {
               .max(30),
           }),
         )
-        .max(600)
-        .optional(),
+        .max(600),
     }),
-    { $refStrategy: "none" },
   );
 }
 export interface IndependentReviewRequest {
@@ -364,6 +382,34 @@ research 存在时，它是采样、实际搜索、命题、来源关系和报�
     outputSchema: scopedReviewJsonSchema(bundle),
   };
 }
+// Strict structured output represents omitted optional fields as null.
+// Normalize only those optional review fields; required IDs and scores stay strict.
+const optionalReviewField = <T extends z.ZodTypeAny>(field: T) =>
+  field.nullable().transform((value) => value ?? undefined);
+const reviewResponseSchema = independentReviewOutputSchema.extend({
+  claimAudits: optionalReviewField(
+    z
+      .array(
+        claimAuditInputSchema.extend({
+          outlineClaimId: optionalReviewField(
+            claimAuditInputSchema.shape.outlineClaimId,
+          ),
+          evidenceLocations: z
+            .array(
+              evidenceLocationSchema.extend({
+                start: optionalReviewField(evidenceLocationSchema.shape.start),
+                end: optionalReviewField(evidenceLocationSchema.shape.end),
+                page: optionalReviewField(evidenceLocationSchema.shape.page),
+                table: optionalReviewField(evidenceLocationSchema.shape.table),
+              }),
+            )
+            .max(30),
+        }),
+      )
+      .max(600)
+      .optional(),
+  ),
+});
 export function parseIndependentReviewOutput(
   raw: unknown,
   bundle?: ResearchBundle,
@@ -384,7 +430,7 @@ export function parseIndependentReviewOutput(
       );
     }
   }
-  const result = independentReviewOutputSchema.parse(value);
+  const result = reviewResponseSchema.parse(value);
   if (
     new Set(result.dimensions.map((d) => d.key)).size !== dimensionKeys.length
   )
