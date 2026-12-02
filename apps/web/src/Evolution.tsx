@@ -20,6 +20,7 @@ import { type FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAccount } from "./account";
 import { Empty, ErrorNotice, Loading, Modal } from "./components";
+import { isPagesDeployment } from "./connection";
 import {
   ArtifactChanges,
   Evaluation,
@@ -226,6 +227,25 @@ export function Evolution() {
       )}
       {action.isError && !confirmation && (
         <ErrorNotice message={messageOf(action.error)} />
+      )}
+      {isPagesDeployment() && (query.isError || data?.available === false) && (
+        <section
+          className="evolution-service-message"
+          aria-label="本机 RSI 入口"
+        >
+          <p>
+            当前服务无法执行隔离演化。如果这台电脑已安装本机服务，可以打开本机工作区。
+            本机与云端的账户、模型配置和研究记录分别保存。
+          </p>
+          <a
+            className="text-button"
+            href="http://127.0.0.1:4311/evolution"
+            target="_blank"
+            rel="noreferrer"
+          >
+            打开本机 RSI 工作区
+          </a>
+        </section>
       )}
       {data && (
         <>

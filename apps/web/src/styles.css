@@ -5706,12 +5706,27 @@ button.research-stage:hover {
     padding-bottom: 10px;
   }
   .sidebar {
-    padding-top: 14px;
-    padding-bottom: 10px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-top: 10px;
+    padding-bottom: 8px;
     row-gap: 4px;
   }
-  .sidebar .brand small {
+  .sidebar .brand {
+    margin-bottom: 4px;
+  }
+  .runtime-banner {
+    padding-block: 6px;
+  }
+  .sidebar .brand small,
+  .main-nav a > svg,
+  .secondary-nav a > svg,
+  .secondary-nav button > svg {
     display: none;
+  }
+  .main-nav a,
+  .secondary-nav a,
+  .secondary-nav button {
+    padding-inline: 6px;
   }
   .composer textarea {
     height: 64px;
