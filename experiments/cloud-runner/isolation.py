@@ -81,6 +81,9 @@ assert os.getppid() == 0
 assert not os.path.exists('/runner/server.py')
 assert not os.path.exists('/proc/self/environ')
 assert 'HOST_SECRET_SENTINEL' not in os.environ
+with open('/dev/null', 'wb') as stream: stream.write(b'discard')
+with open('/dev/zero', 'rb') as stream: assert stream.read(8) == bytes(8)
+with open('/dev/urandom', 'rb') as stream: assert len(stream.read(8)) == 8
 for path in ('/adapter/worker.py', '/upstream/task_agent.py', '/usr/local/bin/python'):
     try:
         with open(path, 'a'): pass
@@ -101,6 +104,10 @@ print(json.dumps({'filesystem': True, 'processes': True, 'network': True, 'subpr
 
 
 async def self_test():
+    for name, minor in (('null', 3), ('zero', 5), ('urandom', 9)):
+        info = (ROOT / 'dev' / name).stat()
+        if not stat.S_ISCHR(info.st_mode) or info.st_rdev != os.makedev(1, minor):
+            raise RuntimeError('Invalid sandbox device: ' + name)
     reset_workspace()
     process = await launch(15, '/usr/local/bin/python', '-B', '-c', SELF_TEST)
     try:
@@ -110,12 +117,6 @@ async def self_test():
         result = json.loads(output)
         if not all(result.values()):
             raise RuntimeError('Incomplete isolation self-test')
-        print('Namespace and syscall isolation passed', flush=True)
-        for name, minor in (('null', 3), ('zero', 5), ('urandom', 9)):
-            path = ROOT / 'dev' / name
-            if not path.exists():
-                os.mknod(path, stat.S_IFCHR | 0o666, os.makedev(1, minor))
-            os.chmod(path, 0o666)
         return result
     finally:
         await stop(process)

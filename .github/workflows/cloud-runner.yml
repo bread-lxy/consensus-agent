@@ -17,6 +17,9 @@ jobs:
   isolation:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - name: Build the pinned cloud runner
@@ -34,3 +37,13 @@ jobs:
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
             --entrypoint python consensus-cloud-runner \
             -c 'import asyncio; from isolation import self_test; print(asyncio.run(self_test()))'
+      - name: Publish the verified deployment image
+        if: github.event_name != 'pull_request'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image="ghcr.io/${{ github.repository_owner }}/consensus-rsi-runner:${{ github.sha }}"
+          docker tag consensus-cloud-runner "$image"
+          docker push "$image"
+          echo "Verified image: \`$image\`" >> "$GITHUB_STEP_SUMMARY"
