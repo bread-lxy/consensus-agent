@@ -14,7 +14,7 @@ import type {
 import { type Job, PgBoss } from "pg-boss";
 import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
-import { ResearchService } from "./domain/index.js";
+import { DomainError, ResearchService } from "./domain/index.js";
 import { modelConfigurationHash } from "./evolution/models.js";
 import type { EvolutionRepository } from "./evolution/repository.js";
 import type { EvolutionWorker } from "./evolution/worker.js";
@@ -28,6 +28,7 @@ import {
   AiSdkRuntime,
   type ProviderRuntimeOptions,
   type RuntimeEvent,
+  type TurnResult,
 } from "./runtime/index.js";
 import type { ToolSettings } from "./tool-settings.js";
 import { taskToken } from "./tools.js";
@@ -1595,16 +1596,10 @@ export class ResearchEngine {
             "报告已保存。我正在独立核对引用、关键判断和反证；完成后会说明结果与仍需核查的内容。",
           phase: "commentary",
         });
-        const request = await this.domain.prepareIndependentReview(taskId);
-        const review = await this.conversationTurn(taskId, (signal) =>
-          runtime.review({
-            prompt: request.prompt,
-            outputSchema: request.outputSchema as Record<string, unknown>,
-            signal,
-            onEvent: (event) => this.event(taskId, event),
-          }),
+        const assessment = await this.conversationTurn(taskId, (signal) =>
+          this.reviewAssessment(taskId, runtime, signal, model),
         );
-        if (!review) {
+        if (!assessment) {
           await this.finishConversationRun(
             taskId,
             "interrupted",
@@ -1612,21 +1607,7 @@ export class ResearchEngine {
           );
           continue;
         }
-        if (review.status !== "completed") {
-          active.controller.abort(new Error("独立复核已中断"));
-          throw active.controller.signal.reason;
-        }
-        independent = await this.domain.saveIndependentReview(
-          taskId,
-          request,
-          review.output,
-          {
-            threadId: review.threadId,
-            turnId: review.turnId,
-            model: review.model ?? model ?? "unknown",
-            isolated: true,
-          },
-        );
+        independent = assessment;
         await this.finishConversationRun(
           taskId,
           "completed",
@@ -1693,6 +1674,81 @@ export class ResearchEngine {
         await tx.appendEvent(taskId, "status", { status: finalStatus });
       });
       return;
+    }
+  }
+
+  /** Correct transport-level references inside the same read-only reviewer context.
+   * Research quality scores and frozen criteria never change to make a retry pass.
+   */
+  private async reviewAssessment(
+    taskId: string,
+    runtime: AiSdkRuntime,
+    signal: AbortSignal,
+    fallbackModel: string | null | undefined,
+  ): Promise<Assessment> {
+    const request = await this.domain.prepareIndependentReview(taskId);
+    const onEvent = (event: RuntimeEvent) => this.event(taskId, event);
+    const initial = await runtime.review({
+      prompt: request.prompt,
+      outputSchema: request.outputSchema as Record<string, unknown>,
+      signal,
+      onEvent,
+    });
+    let review: TurnResult = initial;
+    for (let attempt = 0; ; attempt++) {
+      // A returned turn has stopped; preserve the confirmed-interruption contract.
+      if (review.status !== "completed" || signal.aborted)
+        throw Object.assign(new Error("独立复核已中断"), { code: "ABORTED" });
+      const active = this.active.get(taskId);
+      if (active) {
+        active.currentOperationId = undefined;
+        active.currentOperationLabel = "校验独立复核结果";
+        active.lastRuntimeError = undefined;
+        active.lastOperationDetails = {
+          name: "independentReviewValidation",
+          reviewerThreadId: review.threadId,
+          reviewerTurnId: review.turnId,
+          attempt,
+        };
+      }
+      try {
+        return await this.domain.saveIndependentReview(
+          taskId,
+          request,
+          review.output,
+          {
+            threadId: review.threadId,
+            turnId: review.turnId,
+            model: initial.model ?? fallbackModel ?? "unknown",
+            isolated: true,
+          },
+        );
+      } catch (error) {
+        if (
+          !(error instanceof DomainError) ||
+          error.code !== "REVIEW_UNKNOWN_EVIDENCE" ||
+          attempt >= 2
+        )
+          throw error;
+        await this.repo.appendEvent(taskId, "review.output_repair", {
+          attempt: attempt + 1,
+          code: error.code,
+          ...error.details,
+          reviewerThreadId: review.threadId,
+        });
+        review = await runtime.runTurn({
+          threadId: initial.threadId,
+          prompt:
+            "上一份独立复核未保存：引用了不属于当前任务证据目录的编号。" +
+            "请在当前独立复核上下文中重新核查这些引用，按来源实际内容和目录中的原始 ID 修正，" +
+            "不能猜测或按相似编号替换。无法找到依据时应如实保留问题，并使用空证据列表。" +
+            "保持评分规则和冻结标准，返回符合原 schema 的完整复核 JSON。错误详情：" +
+            JSON.stringify(error.details),
+          outputSchema: request.outputSchema as Record<string, unknown>,
+          signal,
+          onEvent,
+        });
+      }
     }
   }
 
@@ -1950,26 +2006,11 @@ export class ResearchEngine {
               phase: "独立证据复核",
               correction,
             });
-            const request = await this.domain.prepareIndependentReview(taskId);
-            const review = await runtime.review({
-              prompt: request.prompt,
-              outputSchema: request.outputSchema as Record<string, unknown>,
-              signal: controller.signal,
-            });
-            if (review.status !== "completed") {
-              controller.abort(new Error("独立复核已中断"));
-              throw controller.signal.reason;
-            }
-            independent = await this.domain.saveIndependentReview(
+            independent = await this.reviewAssessment(
               taskId,
-              request,
-              review.output,
-              {
-                threadId: review.threadId,
-                turnId: review.turnId,
-                model: review.model ?? status.model ?? "unknown",
-                isolated: true,
-              },
+              runtime,
+              controller.signal,
+              status.model,
             );
           }
           passed = programmatic.passed && Boolean(independent?.passed);
@@ -2073,6 +2114,9 @@ export class ResearchEngine {
                 signalReason: messageOf(controller.signal.reason),
                 lastOperation: activeRun?.lastOperationDetails ?? null,
                 runtimeError: activeRun?.lastRuntimeError ?? null,
+                ...(error instanceof DomainError
+                  ? { domainError: boundedValue(error.details) }
+                  : {}),
               },
             } satisfies WorkRunFailure);
         if (activeRun && failure) activeRun.failure = failure;

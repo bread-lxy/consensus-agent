@@ -1753,3 +1753,96 @@ describe("evolution search prerequisites", () => {
     expect(connection).toHaveBeenCalledWith(ownerId);
   });
 });
+
+describe("independent review citation repair", () => {
+  it.each([false, true])(
+    "repairs an invalid reference in the same isolated reviewer (interactive=%s)",
+    async (interactive) => {
+      const fixture = interactive
+        ? await interactiveFixture(true)
+        : await readyFixture();
+      const { repo, task, dispatch } = fixture;
+      const bundle = await repo.getBundle(task.id);
+      const originalReport = bundle.task.reportMarkdown;
+      const invalid = fixtureReview(bundle);
+      const unknown = randomUUID();
+      invalid.criteria[0]!.evidenceIds = [unknown];
+      const reviewerThread = "isolated-review-citation-repair";
+      mock.review.mockResolvedValueOnce({
+        threadId: reviewerThread,
+        turnId: "invalid-review",
+        model: "fixture-reviewer",
+        status: "completed",
+        text: "",
+        output: invalid,
+      });
+      mock.run.mockImplementation(async (args: TurnOptions) => {
+        if (args.threadId === reviewerThread) {
+          expect(args.prompt).toContain(unknown);
+          expect(args.prompt).not.toContain("programmatic");
+          return {
+            ...completed(args),
+            output: fixtureReview(await repo.getBundle(task.id)),
+          };
+        }
+        return completed(args);
+      });
+      await dispatch();
+      expect((await repo.getTask(task.id))!.status).not.toBe("failed");
+      const assessments = (await repo.getBundle(task.id)).assessments.filter(
+        (a) => a.kind === "independent",
+      );
+      expect(
+        assessments.some(
+          (a) => a.provenance?.reviewerThreadId === reviewerThread,
+        ),
+      ).toBe(true);
+      expect(
+        assessments.flatMap((a) => a.findings.flatMap((f) => f.evidenceIds)),
+      ).not.toContain(unknown);
+      expect((await repo.getTask(task.id))!.reportMarkdown).toBe(
+        originalReport,
+      );
+      expect(
+        repo.events.filter((event) => event.type === "review.output_repair"),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("stops after two correction attempts and records validation as the failed operation", async () => {
+    const { repo, task, conversation, dispatch } =
+      await interactiveFixture(true);
+    const invalid = fixtureReview(await repo.getBundle(task.id));
+    const unknown = randomUUID();
+    invalid.criteria[0]!.evidenceIds = [unknown];
+    const reviewerThread = "repeated-invalid-review";
+    mock.review.mockResolvedValue({
+      threadId: reviewerThread,
+      turnId: "invalid-review",
+      model: "fixture-reviewer",
+      status: "completed",
+      text: "",
+      output: invalid,
+    });
+    mock.run.mockImplementation(async (args: TurnOptions) => ({
+      ...completed(args),
+      ...(args.threadId === reviewerThread ? { output: invalid } : {}),
+    }));
+    await dispatch();
+    expect((await repo.getTask(task.id))!.status).toBe("failed");
+    expect(
+      mock.run.mock.calls.filter(([args]) => args.threadId === reviewerThread),
+    ).toHaveLength(2);
+    expect(
+      (await repo.getBundle(task.id)).assessments.filter(
+        (a) => a.kind === "independent",
+      ),
+    ).toEqual([]);
+    const failure = (await conversation.state(task.id)).runs.at(-1)?.failure;
+    expect(failure).toMatchObject({
+      code: "REVIEW_UNKNOWN_EVIDENCE",
+      operationLabel: "校验独立复核结果",
+      details: { domainError: { unknownEvidenceIds: [unknown] } },
+    });
+  });
+});
