@@ -2081,3 +2081,57 @@ describe("Codex connector research execution", () => {
     },
   );
 });
+
+describe("missing-criteria diagnosis completion", () => {
+  it.each([false, true])(
+    "saves independent diagnosis once without retrying an irreversible prerequisite (interactive=%s)",
+    async (interactive) => {
+      const { repo, task, dispatch } = interactive
+        ? await interactiveFixture(true)
+        : await readyFixture();
+      repo.entities.get("criteria")!.clear();
+      await dispatch();
+      expect(mock.review).toHaveBeenCalledTimes(1);
+      expect(mock.run).toHaveBeenCalledTimes(interactive ? 0 : 1);
+      expect(mock.review.mock.calls[0]![0].prompt).toContain("回顾性独立诊断");
+      const bundle = await repo.getBundle(task.id);
+      expect(bundle.task.status).toBe("completed_with_gaps");
+      expect(bundle.criteria).toEqual([]);
+      expect(
+        bundle.assessments.filter((a) => a.kind === "independent"),
+      ).toEqual([
+        expect.objectContaining({
+          passed: false,
+          provenance: expect.objectContaining({ mode: "retrospective" }),
+          findings: expect.arrayContaining([
+            expect.objectContaining({ code: "TASK_CRITERIA_NOT_FROZEN" }),
+          ]),
+        }),
+      ]);
+    },
+  );
+  it.each([false, true])(
+    "still repairs independent evidence defects before finishing diagnosis (interactive=%s)",
+    async (interactive) => {
+      const { repo, task, dispatch } = interactive
+        ? await interactiveFixture(true)
+        : await readyFixture();
+      repo.entities.get("criteria")!.clear();
+      mock.review.mockImplementationOnce(async () => ({
+        threadId: randomUUID(),
+        turnId: randomUUID(),
+        model: "fixture-reviewer",
+        status: "completed",
+        text: "",
+        output: fixtureReview(await repo.getBundle(task.id), 2),
+      }));
+      await dispatch();
+      expect(mock.review).toHaveBeenCalledTimes(2);
+      expect(mock.run).toHaveBeenCalledTimes(interactive ? 1 : 2);
+      expect(mock.run.mock.calls.at(-1)![0].prompt).toContain(
+        "Missing preregistered criteria cannot be repaired retrospectively",
+      );
+      expect((await repo.getTask(task.id))?.status).toBe("completed_with_gaps");
+    },
+  );
+});

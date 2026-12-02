@@ -835,12 +835,17 @@ export function createMcpHandler(
           openWorldHint: false,
         },
         description:
-          "Save a complete research report. Cite material claims using [evidence:UUID]. Separate observations, inference and forecasts; disclose unverified gaps. A normal research report without a non-consensus insight is allowed.",
-        inputSchema: { markdown: z.string().min(100).max(180000) },
+          "Save a complete research report. Cite material claims using [evidence:UUID]. Separate observations, inference and forecasts; disclose unverified gaps. A normal research report without a non-consensus insight is allowed. Freeze task criteria before research results. Only legacy tasks already containing research results may explicitly use recoveryMode=missing_criteria; their report records the missing preregistration and receives independent diagnosis without claiming a passing assessment.",
+        inputSchema: {
+          markdown: z.string().min(100).max(180000),
+          recoveryMode: z.literal("missing_criteria").optional(),
+        },
       },
-      async ({ markdown }) => {
+      async ({ markdown, recoveryMode }) => {
         await guard();
-        const saved = await service.saveReport(taskId, markdown);
+        const saved = await service.saveReport(taskId, markdown, {
+          recoveryMode,
+        });
         await repo.appendEvent(taskId, "report.updated", {
           revision: (await repo.getTask(taskId))?.revision,
         });

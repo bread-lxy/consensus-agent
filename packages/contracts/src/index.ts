@@ -188,6 +188,7 @@ export const Assessment = z.object({
       reviewerThreadId: z.string(),
       reviewerTurnId: z.string(),
       isolated: z.boolean(),
+      mode: z.enum(["standard", "retrospective"]).optional(),
     })
     .optional(),
   rubricVersion: z.string(),
