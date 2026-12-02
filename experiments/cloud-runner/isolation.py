@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 
 ROOT = Path('/sandbox')
 CONFIG = Path(__file__).with_name('sandbox.cfg')
@@ -100,6 +101,10 @@ print(json.dumps({'filesystem': True, 'processes': True, 'network': True, 'subpr
 
 
 async def self_test():
+    for name, minor in (('null', 3), ('zero', 5), ('urandom', 9)):
+        path = ROOT / 'dev' / name
+        if not path.exists():
+            os.mknod(path, stat.S_IFCHR | 0o666, os.makedev(1, minor))
     reset_workspace()
     process = await launch(15, '/usr/local/bin/python', '-B', '-c', SELF_TEST)
     try:

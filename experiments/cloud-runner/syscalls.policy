@@ -24,7 +24,7 @@ POLICY agent {
     prlimit64 { new_limit == 0 },
     prctl { option == 15 || option == 16 },
     ioctl { request == 0x5401 || request == 0x5413 || request == 0x541b }
-  }
+  },
   ERRNO(38) { clone3 }
 }
 USE agent DEFAULT ERRNO(1)

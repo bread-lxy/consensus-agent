@@ -31,10 +31,7 @@ COPY --from=nsjail /src/nsjail /usr/local/bin/nsjail
 COPY --from=agent / /sandbox/
 COPY experiments/cloud-runner/requirements.txt /runner/requirements.txt
 RUN pip install --no-cache-dir -r /runner/requirements.txt \
-    && mkdir -p /sandbox/dev /sandbox/candidate /sandbox/output /sandbox/tmp \
-    && mknod -m 666 /sandbox/dev/null c 1 3 \
-    && mknod -m 666 /sandbox/dev/zero c 1 5 \
-    && mknod -m 666 /sandbox/dev/urandom c 1 9
+    && mkdir -p /sandbox/dev /sandbox/candidate /sandbox/output /sandbox/tmp
 COPY experiments/cloud-runner/ /runner/
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /runner
