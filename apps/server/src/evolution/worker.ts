@@ -115,7 +115,10 @@ export class EvolutionWorker {
           signal,
           80000,
         ),
-      );
+      ).catch((error: unknown) => {
+        console.warn("Evolution diagnostics failed:", error);
+        throw new Error("云端功能检查未完成，请稍后重试。");
+      });
       void this.diagnostics.catch(() => {
         this.diagnostics = undefined;
       });

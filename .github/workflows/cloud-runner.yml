@@ -4,11 +4,17 @@ on:
     paths:
       - experiments/cloud-runner/**
       - experiments/hyperagents/**
+      - apps/server/src/evolution/**
+      - apps/server/test/evolution-cloud.integration.test.ts
+      - packages/contracts/src/evolution.ts
       - .github/workflows/cloud-runner.yml
   pull_request:
     paths:
       - experiments/cloud-runner/**
       - experiments/hyperagents/**
+      - apps/server/src/evolution/**
+      - apps/server/test/evolution-cloud.integration.test.ts
+      - packages/contracts/src/evolution.ts
       - .github/workflows/cloud-runner.yml
   workflow_dispatch:
 permissions:
@@ -45,6 +51,21 @@ jobs:
           docker run --rm --memory 512m --cpus 1 \
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
             --entrypoint python consensus-cloud-runner -m unittest -v test_runner
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the production protocol dependencies
+        run: |
+          pnpm config set --location=project storeDir "${{ runner.temp }}/pnpm-store"
+          pnpm config set --location=project cacheDir "${{ runner.temp }}/pnpm-metadata"
+          pnpm install --frozen-lockfile
+      - name: Verify the complete production diagnostics protocol
+        env:
+          EVOLUTION_CLOUD_TEST_IMAGE: consensus-cloud-runner
+        run: pnpm exec vitest run apps/server/test/evolution-cloud.integration.test.ts
       - name: Publish the verified deployment image
         if: github.event_name != 'pull_request'
         env:
