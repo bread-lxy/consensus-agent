@@ -112,3 +112,11 @@ Actual HTTPS Pages with the production service passed old-research access, 232 c
 本次没有启用演化候选，正在运行的服务仍使用原发布版本。原dirty工作区与其他分支保持原样。D盘剩余约230MiB，不能再安排大型下载；官方原始轨迹及压缩源码快照保存在D:/AgentData/consensus-agent/rsi-reproduction。
 
 提交按职责区分：28acabb（后端、隔离执行与验证）、552d186（网页工作台），研究文档另行提交。源码、普通及Pages构建均已验证；研究验收中的真实行业实验和外部基线仍待完成。
+
+## 2026-12-02 Agent RSI 发布验证
+
+用户授权完成软件检查后合并、推送并更新本机服务；本次不运行真实研究任务，不调用模型。完整回归在独立临时 PostgreSQL 容器运行，60个文件、590项测试全部通过；Python工作器8项测试通过。原有研究网页84项浏览器检查和RSI网页17项检查通过，覆盖320至1440像素宽度，没有浏览器错误或意外网络请求。Pages无法执行隔离演化时提供本机入口，本机与云端账户和配置分别保存。320像素窄屏导航采用三列文字布局，为原有研究对话保留阅读空间。
+
+数据库已备份到 D:/AgentData/consensus-agent/backups/consensus-2026-12-02T02-30-28.849Z.dump。11项研究、680条实体记录的原始内容指纹保存在 rsi-verification/pre-release-data.json；升级后的核对、实际发布提交、健康接口、自动启动和页面检查结果保存为 D:/AgentData/consensus-agent/rsi-verification/release-verification.json。正式候选仍需用户审核启用；本次发布不改变研究 Agent 的当前版本。
+
+测试数据库与网页预览必须使用本次独立容器和端口，避免其他工作区运行同名测试库时相互清理。源码职责提交与使用说明保存在本分支，主分支通过PR合并；原dirty工作区保持原样。此前记录的D盘空间不足已经解除。

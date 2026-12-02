@@ -33,17 +33,22 @@
 
 ## 软件验证
 
-完整 Vitest 测试 60 个文件、589 项全部通过，包含真实 PostgreSQL 和两项宿主 Docker 边界测试；随后新增冻结经验读取检查，相关 13 项回归全部通过。Python 工作器另有 8 项测试全部通过。全仓类型检查、Biome 错误检查、生产构建及 GitHub Pages 构建通过。编译后服务器已使用独立测试数据库实际启动：持久队列就绪、RSI API 返回 200、缺少搜索配置的实验请求返回 422，网页构建可以加载；这一检查没有调用模型。
+发布前完整 Vitest 测试 60 个文件、590 项全部通过，包含真实 PostgreSQL 和两项宿主 Docker 边界测试。测试使用独立临时 PostgreSQL 容器，避免多个工作区清理同名测试数据库时互相影响。Python 工作器另有 8 项测试全部通过。全仓类型检查、Biome 错误检查、生产构建及 GitHub Pages 构建通过。编译后服务器已使用独立测试数据库实际启动：持久队列就绪、RSI API 返回 200、缺少搜索配置的实验请求返回 422，网页构建可以加载；这一检查没有调用模型。
 
 验证包含实际 PostgreSQL 的增量迁移、账户隔离、并发准入、重复回执、累积时间、版本审核、过时父版本拒绝、任务版本固定及回退；模型与工具服务采用标明用途的软件测试数据。HTTP 验证涵盖账户身份来源、严格输入校验和全部演化操作。
 
-隔离执行验证包括候选绕过 Python 计数器直接发送请求、非法协议、超时、取消、进程清理、工具准入和后代类重新加载。真实 Docker 测试不调用模型服务。网页检查覆盖计划创建、状态操作、审核后启用失败重试、账户切换、历史版本，以及四种屏幕宽度。
+隔离执行验证包括候选绕过 Python 计数器直接发送请求、非法协议、超时、取消、进程清理、工具准入和后代类重新加载。真实 Docker 测试不调用模型服务。RSI 网页17项浏览器检查覆盖计划创建、状态操作、审核后启用失败重试、账户切换、历史版本和四种屏幕宽度；原有研究页面另有84项布局检查通过。
 
 在 Windows 上使用以下命令，避免旧运行时测试把临时文件放到 C 盘：
 
 ```powershell
 Set-Location D:/Projects/consensus-agent-rsi
 $env:CONSENSUS_ENV_FILE='D:/AgentData/consensus-agent/.env'
+# 专用临时数据库；已有同名容器时先核实归属，不删除其他工作区的容器。
+docker run --detach --name consensus-rsi-release-db --label com.consensus.verification=rsi-release --publish 127.0.0.1:55439:5432 --env POSTGRES_USER=consensus --env POSTGRES_PASSWORD=verification-only --env POSTGRES_DB=consensus --memory 512m --tmpfs /var/lib/postgresql/data:rw,size=256m postgres:17-alpine
+docker exec consensus-rsi-release-db pg_isready -U consensus
+# 等待上一步返回 accepting connections，再运行测试。
+$env:DATABASE_URL='postgresql://consensus:verification-only@127.0.0.1:55439/consensus'
 $env:TEMP='D:/AgentData/consensus-agent/cache/test-temp'
 $env:TMP=$env:TEMP
 New-Item -ItemType Directory -Force $env:TEMP | Out-Null
@@ -56,7 +61,7 @@ $env:RUN_DOCKER_TESTS='1'
 python -B -m unittest discover -s experiments/hyperagents -p test_worker.py -v
 ```
 
-数据库测试仅创建和清理各自命名的测试数据库；不会清空研究生产数据库。`pnpm lint` 仍报告仓库已有及部分新增的非空断言等警告，错误检查必须通过。可发布构建包含官方来源信息与许可文本。
+测试结束后使用 `docker stop consensus-rsi-release-db` 和 `docker rm consensus-rsi-release-db` 清理本次专用容器。该容器使用临时数据目录；数据库测试不会连接研究生产数据库。`pnpm lint` 仍报告仓库已有及部分新增的非空断言等警告，错误检查必须通过。可发布构建包含官方来源信息与许可文本。
 
 ## 实际研究结果
 
@@ -71,6 +76,8 @@ python -B -m unittest discover -s experiments/hyperagents -p test_worker.py -v
 官方基座、模型传输差异、命令、原始轨迹及无效候选均见[复现记录](rsi-reproduction.md)。没有训练模型，没有自动充值，也没有启用未经审核的演化版本。
 
 ## 验收范围
+
+本次发布按用户要求进行软件功能与兼容性验收，不运行真实研究任务，不使用模型额度，不自动启用候选版本。
 
 当前交付提供可执行的 Agent 演化系统与网页入口。真实行业多代实验、四种模式在相同总预算下的能力比较、独立任务上的改进能力比较，以及预测到期效果仍需要实际数据和可用额度。当前 Meta 比较使用开发任务，属于开发诊断，不能作为未见任务泛化提升的证据。
 
