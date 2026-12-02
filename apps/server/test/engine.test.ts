@@ -293,6 +293,43 @@ describe("research lifecycle", () => {
       command: "webSearch 具身智能产业链",
     });
   });
+  it.each([
+    { statusCode: 503, expected: "MODEL_PROVIDER_ERROR", retryable: true },
+    { statusCode: 400, expected: "MODEL_REQUEST_ERROR", retryable: false },
+    { statusCode: undefined, expected: "EXECUTION_ERROR", retryable: false },
+  ])(
+    "classifies upstream failures using HTTP status $statusCode",
+    async ({ statusCode, expected, retryable }) => {
+      const { task, conversation, dispatch } = await interactiveFixture(true);
+      await conversation.acceptMessage(task.id, {
+        id: randomUUID(),
+        content: "解释已保存的研究结果。",
+        priority: "immediate",
+      });
+      mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+        await args.onEvent?.({
+          method: "error",
+          params: {
+            message: "Upstream pool request could not be completed",
+            ...(statusCode ? { statusCode } : {}),
+            requestId: "request-fixture",
+          },
+        } as never);
+        throw Object.assign(
+          new Error("Upstream pool request could not be completed"),
+          { statusCode },
+        );
+      });
+      await dispatch();
+      const failure = (await conversation.state(task.id)).runs.at(-1)?.failure;
+      expect(failure?.code).toBe(expected);
+      expect(failure?.retryable).toBe(retryable);
+      expect(failure?.details?.runtimeError).toMatchObject({
+        method: "error",
+        details: { requestId: "request-fixture" },
+      });
+    },
+  );
   it("preserves progress on quota or authentication unavailability", async () => {
     const { repo, task, dispatch } = await readyFixture();
     mock.start.mockResolvedValueOnce({

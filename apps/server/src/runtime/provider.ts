@@ -13,6 +13,7 @@ import {
 } from "ai";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
+import { modelErrorDetails } from "../model-errors.js";
 import type {
   PendingRuntimeTool,
   ResearchRole,
@@ -749,10 +750,18 @@ export class ProviderRuntime {
           text: finalText,
         };
       }
-      if (timeout.signal.aborted) {
-        throw Object.assign(new Error("模型请求超时"), { code: "TIMEOUT" });
-      }
-      throw error;
+      const failure = timeout.signal.aborted
+        ? Object.assign(new Error("模型请求超时"), { code: "TIMEOUT" })
+        : error;
+      await this.emit(
+        options,
+        event("error", {
+          threadId: options.threadId,
+          turnId,
+          ...modelErrorDetails(failure, this.options.apiKey),
+        }),
+      );
+      throw failure;
     } finally {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", abort);

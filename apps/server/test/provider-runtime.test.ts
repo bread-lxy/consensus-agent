@@ -165,6 +165,66 @@ describe("provider runtime with real SDK protocol handling", () => {
     await instance.stop();
   });
 
+  it.each([0, 1])(
+    "persists only safe HTTP failure diagnostics with %i retries",
+    async (maxRetries) => {
+      fixture.fetch.mockImplementation(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                message:
+                  "Upstream pool request could not be completed: test-key",
+                code: "upstream_pool_error",
+                type: "server_error",
+              },
+              echoedRequest: {
+                prompt: "private research prompt",
+                apiKey: "test-key",
+              },
+            }),
+            {
+              status: 503,
+              headers: {
+                "content-type": "application/json",
+                "x-request-id": "request-fixture-503",
+                "set-cookie": "private-session=secret",
+              },
+            },
+          ),
+      );
+      const onEvent = vi.fn();
+      const instance = runtime({ maxRetries });
+      const thread = await instance.startThread();
+      await expect(
+        instance.runTurn({
+          threadId: thread.threadId,
+          prompt: "private research prompt",
+          onEvent,
+        }),
+      ).rejects.toThrow("Upstream pool");
+      const errors = onEvent.mock.calls
+        .map(([event]) => event)
+        .filter((event) => event.method === "error");
+      expect(errors).toHaveLength(1);
+      expect(errors[0].params).toEqual({
+        agentRole: "researcher",
+        threadId: thread.threadId,
+        turnId: expect.any(String),
+        message: "Upstream pool request could not be completed: [REDACTED]",
+        statusCode: 503,
+        requestId: "request-fixture-503",
+        providerCode: "upstream_pool_error",
+        providerType: "server_error",
+        retryable: true,
+      });
+      expect(JSON.stringify(errors)).not.toMatch(
+        /test-key|private research prompt|private-session|responseBody|responseHeaders/,
+      );
+      await instance.stop();
+    },
+  );
+
   it("preserves quota failure details without making an inference request", async () => {
     const quota = new ModelAccessError(
       "Trial exhausted",

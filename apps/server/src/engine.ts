@@ -19,7 +19,7 @@ import { modelConfigurationHash } from "./evolution/models.js";
 import type { EvolutionRepository } from "./evolution/repository.js";
 import type { EvolutionWorker } from "./evolution/worker.js";
 import type { ModelAccess } from "./model-access.js";
-import { modelAccessError } from "./model-errors.js";
+import { modelAccessError, modelErrorDetails } from "./model-errors.js";
 import type { BuiltinModel, ModelRegistry } from "./model-registry.js";
 import { conversationPrompt, researchPrompt } from "./prompts.js";
 import { RepositoryCheckpointStore } from "./runtime/checkpoints.js";
@@ -184,10 +184,14 @@ function operationFields(item: Record<string, unknown>, status?: string) {
 function failureCode(error: unknown): string {
   const code = record(error).code;
   if (typeof code === "string" && code) return code;
+  const statusCode = modelErrorDetails(error).statusCode;
+  if (statusCode === 429) return "MODEL_RATE_LIMIT";
+  if (statusCode && statusCode >= 500) return "MODEL_PROVIDER_ERROR";
+  if (statusCode && statusCode >= 400) return "MODEL_REQUEST_ERROR";
   const message = messageOf(error);
   if (/timeout|timed out|no progress/i.test(message)) return "TIMEOUT";
   if (/abort|interrupt|cancel/i.test(message)) return "INTERRUPTED";
-  if (/connect|socket|transport|network|stream/i.test(message))
+  if (/connect|socket|transport|network|\bstream(?:ing)?\b/i.test(message))
     return "CONNECTION_ERROR";
   return "EXECUTION_ERROR";
 }
@@ -198,7 +202,13 @@ function retryableFailure(error: unknown): boolean {
     )
   )
     return true;
-  return /timeout|timed out|no progress|abort|interrupt|cancel|connect|socket|transport|network|stream|rate.?limit|capacity|provider/i.test(
+  const details = modelErrorDetails(error);
+  if (details.retryable !== undefined) return details.retryable;
+  if (details.statusCode !== undefined)
+    return (
+      [408, 409, 429].includes(details.statusCode) || details.statusCode >= 500
+    );
+  return /timeout|timed out|no progress|abort|interrupt|cancel|connect|socket|transport|network|\bstream(?:ing)?\b|rate.?limit|capacity|provider/i.test(
     messageOf(error),
   );
 }
@@ -2044,7 +2054,7 @@ export class ResearchEngine {
             ? `运行时在“${activeRun.currentOperationLabel ?? activeRun.lastRuntimeError.method}”报告了错误${
                 recordedRuntimeReason ? `：${recordedRuntimeReason}` : ""
               }`
-            : messageOf(error);
+            : (recordedRuntimeReason ?? messageOf(error));
         const failure = ["waiting_user", "queued"].includes(status)
           ? undefined
           : ({
