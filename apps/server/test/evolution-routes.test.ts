@@ -1,3 +1,4 @@
+import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ZodError } from "zod";
@@ -25,6 +26,38 @@ const input = {
 const servers: FastifyInstance[] = [];
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.close()));
+});
+
+it("limits diagnostics per authenticated account behind a shared proxy", async () => {
+  const app = Fastify({ logger: false });
+  servers.push(app);
+  await app.register(rateLimit);
+  const checkRuntime = vi.fn().mockResolvedValue({ modelRequests: 0 });
+  registerEvolutionRoutes(
+    app,
+    { checkRuntime } as unknown as EvolutionService,
+    async (request) => {
+      const owner = request.headers["test-account"];
+      if (owner !== ownerId && owner !== otherId)
+        throw Object.assign(new Error("Authentication required"), {
+          statusCode: 401,
+        });
+      return { id: owner };
+    },
+  );
+  const check = (owner?: string) =>
+    app.inject({
+      method: "POST",
+      url: "/api/evolution/diagnostics",
+      headers: owner ? { "test-account": owner } : {},
+    });
+  expect((await check()).statusCode).toBe(401);
+  expect((await check(ownerId)).statusCode).toBe(200);
+  expect((await check(ownerId)).statusCode).toBe(200);
+  expect((await check(ownerId)).statusCode).toBe(429);
+  expect((await check(otherId)).statusCode).toBe(200);
+  expect((await check()).statusCode).toBe(401);
+  expect(checkRuntime).toHaveBeenCalledTimes(3);
 });
 
 function fixture(

@@ -6,8 +6,9 @@ import json
 import time
 import unittest
 import uuid
+from unittest.mock import patch
 
-from aiohttp import WSMsgType
+from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -197,6 +198,35 @@ class TaskAgent:
                                                 for marker in ('account-a-fixture', 'account-b-fixture')))
         self.assertEqual(first['prediction'], 'account-a-fixture')
         self.assertEqual(second['prediction'], 'account-b-fixture')
+
+    async def test_heartbeats_continue_during_authorization_and_queue_wait(self):
+        original_key = self.runner.public_key
+        async def slow_key():
+            await asyncio.sleep(.7)
+            return await original_key()
+        self.runner.public_key = slow_key
+        response_type = web.WebSocketResponse
+        task = '''class TaskAgent:
+    def __init__(self, **kwargs): pass
+    def forward(self, inputs): return 'queue completed', []
+'''
+        await self.runner.lock.acquire()
+        pending = None
+        try:
+            with patch('server.web.WebSocketResponse', side_effect=lambda **options:
+                       response_type(**{**options, 'heartbeat': .2})):
+                pending = asyncio.create_task(self.execute('task', [dict(path='task_agent.py', content=task)]))
+                try:
+                    await asyncio.sleep(1.2)
+                    self.assertFalse(pending.done(), 'A live peer must survive authorization and queue waits')
+                finally:
+                    self.runner.lock.release()
+                result = await pending
+                self.assertEqual(result['prediction'], 'queue completed')
+        finally:
+            if pending is not None:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
 
 
 if __name__ == '__main__':
