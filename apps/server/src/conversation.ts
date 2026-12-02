@@ -20,6 +20,7 @@ import {
 import { z } from "zod";
 import { DomainError } from "./domain/errors.js";
 import { assertReportCitations } from "./domain/integrity.js";
+import { isLegacyPlan, isLegacyQuestions } from "./legacy-interactions.js";
 
 interface ConversationRepository extends ResearchRepository {
   withTaskTransaction?<T>(
@@ -28,6 +29,7 @@ interface ConversationRepository extends ResearchRepository {
   ): Promise<T>;
   listMessages?(taskId: string): Promise<ResearchEvent[]>;
   getSetting?<T>(key: string): Promise<T | null>;
+  setSetting?(key: string, value: unknown): Promise<void>;
 }
 
 const idSchema = z.string().uuid();
@@ -58,6 +60,84 @@ export class ConversationService {
     options: { now?: () => Date } = {},
   ) {
     this.now = options.now ?? (() => new Date());
+  }
+
+  /** Upgrade only recognized, unapproved templates; keep all answers and versions. */
+  async refreshLegacyPreparation(taskId: string): Promise<boolean> {
+    return this.serial(taskId, async (repo, task) => {
+      if (
+        !repo.getSetting ||
+        !repo.setSetting ||
+        !["waiting_user", "queued", "interrupted", "waiting_provider"].includes(
+          task.status,
+        ) ||
+        task.reportMarkdown.trim()
+      )
+        return false;
+      const key = `interaction-upgrade:${taskId}`;
+      if (await repo.getSetting(key)) return false;
+      const state = await this.read(repo, task);
+      if (
+        state.mode !== "interactive" ||
+        state.plans.some((plan) => plan.status === "approved") ||
+        state.runs.some((run) => run.status === "running")
+      )
+        return false;
+      const pending = state.questions.find(
+        (question) => question.id === state.pendingQuestionId,
+      );
+      const latestPlan = state.plans.find(
+        (plan) => plan.id === state.latestPlanId,
+      );
+      // A later user edit still belongs to the original template's plan history.
+      // Its content remains available to the new author in userPlanEdits.
+      const legacyPlan =
+        latestPlan?.status === "draft" &&
+        state.plans.some((plan) => isLegacyPlan(plan, task.question));
+      if (pending && !isLegacyQuestions(pending, task.question)) return false;
+      if (!pending && !legacyPlan) return false;
+      const [criteria, consensus] = await Promise.all([
+        repo.listEntities(taskId, "criteria"),
+        repo.listEntities(taskId, "consensus"),
+      ]);
+      if (criteria.length || consensus.length) return false;
+      if (pending)
+        await repo.saveEntity("user_questions", {
+          ...pending,
+          status: "superseded",
+        });
+      if (latestPlan?.status === "draft")
+        await repo.saveEntity("research_plans", {
+          ...latestPlan,
+          status: "superseded",
+        });
+      const upgrade = {
+        version: 1,
+        questionId: pending?.id ?? null,
+        planId: latestPlan?.id ?? null,
+        previousThreadId: task.threadId,
+        upgradedAt: this.now().toISOString(),
+      };
+      await repo.setSetting(key, upgrade);
+      await repo.setSetting(`conversation-execution:${taskId}`, {
+        phase: "research",
+        correction: 0,
+      });
+      // Retain the old checkpoint under its original ID; do not replay retired tools.
+      await repo.updateTask(taskId, {
+        status: "queued",
+        phase: "正在分析研究需求",
+        error: null,
+        threadId: null,
+        turnId: null,
+      });
+      await repo.appendEvent(
+        taskId,
+        "conversation.preparation_refreshed",
+        upgrade,
+      );
+      return true;
+    });
   }
 
   private async serial<T>(
@@ -719,6 +799,15 @@ export class ConversationService {
       const run = await this.requireRun(repo, taskId, runId);
       if (run.status !== "running")
         throw conflict("RUN_ALREADY_FINISHED", "这轮工作已经结束。");
+      const questions = await repo.listEntities<UserQuestions>(
+        taskId,
+        "user_questions",
+      );
+      if (questions.some((question) => question.status === "pending"))
+        throw conflict(
+          "QUESTIONS_ALREADY_PENDING",
+          "请先回答当前问题，再生成研究计划。",
+        );
       const plans = await repo.listEntities<ResearchPlan>(
         taskId,
         "research_plans",

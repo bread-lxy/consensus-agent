@@ -7,7 +7,7 @@ The user authorized merging and pushing the latest compatible implementation, up
 ## Workspace
 
 - Feature worktree: D:/Projects/consensus-agent-rsi, codex/agent-rsi.
-- Latest inspected main: a1e58a3c0ef7609ae72250c8ddb094f9cf1f97a3.
+- Latest inspected main: 2da050444801b6680312f948bca547c7ab042022.
 - Original dirty workspace and other active development workspaces remain untouched.
 - Source, artifacts, container data, dependencies and verification records remain on D:.
 
@@ -17,14 +17,16 @@ Task and Meta programs have persistent shared revisions. Evolution uses PostgreS
 
 ## Verification
 
-- Full release Vitest: 60 files, 590 tests passed, including real PostgreSQL and Docker transport.
+- Full release Vitest: 61 files, 605 tests passed, including real PostgreSQL and Docker transport.
 - Python worker: 8 tests passed, including actual inherited Meta execution and host tool admission.
 - Full typecheck, Biome error check, production and Pages builds passed.
 - RSI browser: 17 checks, four viewport sizes; Pages unavailable-state/local-entry check passed at 390px.
 - Original research UI browser regression: 84 checks passed at seven viewport sizes; no browser errors or unexpected requests.
-- Production backup: D:/AgentData/consensus-agent/backups/consensus-2026-12-02T02-30-28.849Z.dump (4310492 bytes).
-- Preserved-data snapshot: D:/AgentData/consensus-agent/rsi-verification/pre-release-data.json (11 tasks, 680 entities).
+- Production backup: D:/AgentData/consensus-agent/backups/consensus-2026-12-02T03-04-25.094Z.dump (4310627 bytes).
+- Preserved-data snapshot: D:/AgentData/consensus-agent/rsi-verification/pre-switch-data.json (11 tasks, 680 entities; after the latest main deployment).
 - Full regression JSON: D:/AgentData/consensus-agent/rsi-verification/release-tests.json.
+
+The latest main interaction change was already deployed by its owning branch before the RSI service switch. Its historical-template migration is retained; data preservation is checked against the updated pre-switch snapshot.
 
 ## Parallel workspace isolation
 

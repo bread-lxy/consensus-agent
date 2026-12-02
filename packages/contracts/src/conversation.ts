@@ -77,6 +77,7 @@ export const WorkRun = z.object({
 export type WorkRun = z.infer<typeof WorkRun>;
 export const QuestionInput = z.object({
   id: z.string().min(1).max(80),
+  header: z.string().trim().min(1).max(12).optional(),
   prompt: z.string().min(1).max(1500),
   options: z
     .array(

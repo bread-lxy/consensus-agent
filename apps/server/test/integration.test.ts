@@ -928,6 +928,62 @@ describe("durable research collaboration HTTP", () => {
 });
 
 describe("MCP collaboration approval boundary", () => {
+  it("allows a direct plan for complete requirements and still blocks research before approval", async () => {
+    const task = await newTask();
+    const conversation = new ConversationService(repo);
+    await conversation.acceptMessage(task.id, {
+      id: randomUUID(),
+      content: task.question,
+      priority: "immediate",
+    });
+    await conversation.startRun(task.id, "clarification");
+    const client = new Client({
+      name: "direct-plan-integration",
+      version: "1",
+    });
+    try {
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(`/mcp/${task.id}`, address), {
+          requestInit: {
+            headers: {
+              authorization: `Bearer ${taskToken(testSecret, task.id)}`,
+            },
+          },
+        }),
+      );
+      const result = await client.callTool({
+        name: "present_plan",
+        arguments: {
+          title: "需求与库存研究",
+          objective: "核查需求与库存变化",
+          scope: "全球电池市场",
+          steps: [
+            {
+              id: "inventory",
+              title: "比较库存口径",
+              description: "检查上市公司季报库存和出货量",
+            },
+          ],
+          deliverables: ["需求研究报告"],
+          constraints: ["使用公开披露"],
+        },
+      });
+      expect(result.isError).not.toBe(true);
+      expect(await conversation.state(task.id)).toMatchObject({
+        stage: "awaiting_plan",
+        questions: [],
+      });
+      const blocked = await client.callTool({
+        name: "criteria_freeze",
+        arguments: { criteria: defaultCriteria },
+      });
+      expect(blocked.isError).toBe(true);
+      expect((await repo.getBundle(task.id)).criteria).toEqual([]);
+    } finally {
+      await client.close();
+    }
+  });
+
   it("returns persistent questions and plans through MCP while blocking unapproved research", async () => {
     const task = await newTask();
     const conversation = new ConversationService(repo);

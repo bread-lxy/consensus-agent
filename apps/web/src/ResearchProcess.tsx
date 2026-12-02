@@ -19,11 +19,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { AgentActivityNetwork } from "./AgentActivityNetwork";
 import { ApiError, api } from "./api";
-import {
-  ConfirmedResearchContext,
-  PlanEditor,
-  QuestionsDialog,
-} from "./CollaborationControls";
+import { ConfirmedResearchContext, PlanEditor } from "./CollaborationControls";
 import { ErrorNotice, Loading, Markdown, TechnicalFailure } from "./components";
 import {
   elapsedTime,
@@ -41,6 +37,7 @@ import {
   visibleStreamDrafts,
 } from "./model";
 import { autoModel, type ModelSelection } from "./modelTypes";
+import { QuestionsPanel } from "./QuestionsPanel";
 import {
   type ArtifactTarget,
   DeliveryLink,
@@ -439,6 +436,7 @@ export function ResearchProcess({
     if (questionId)
       setDismissed((current) => [...new Set([...current, questionId])]);
     setQuestionId(null);
+    input.current?.focus({ preventScroll: true });
   };
   const runs = conversation?.runs ?? [];
   const entries: Array<
@@ -734,7 +732,7 @@ export function ResearchProcess({
               </span>
             </div>
           )}
-        {pendingQuestion && (
+        {pendingQuestion && questionId !== pendingQuestion.id && (
           <section className="question-prompt">
             <MessageCircle size={19} />
             <div>
@@ -796,6 +794,13 @@ export function ResearchProcess({
         </button>
       )}
       <div className="composer-wrap">
+        {questionId && pendingQuestion?.id === questionId && (
+          <QuestionsPanel
+            key={questionId}
+            question={pendingQuestion}
+            close={closeQuestion}
+          />
+        )}
         {queued.length > 0 && (
           <details className="message-queue">
             <summary>待处理补充 · {queued.length} 条</summary>
@@ -869,7 +874,7 @@ export function ResearchProcess({
           <textarea
             id="research-message"
             ref={input}
-            rows={3}
+            rows={questionId && pendingQuestion?.id === questionId ? 1 : 3}
             value={message}
             onChange={(event) => setMessage(event.target.value)}
             maxLength={12000}
@@ -944,13 +949,6 @@ export function ResearchProcess({
           </span>
         </div>
       </div>
-      {questionId && pendingQuestion?.id === questionId && (
-        <QuestionsDialog
-          key={questionId}
-          question={pendingQuestion}
-          close={closeQuestion}
-        />
-      )}
     </section>
   );
 }

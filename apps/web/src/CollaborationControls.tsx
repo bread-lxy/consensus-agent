@@ -4,9 +4,9 @@ import {
   type UserQuestions,
 } from "@consensus/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, LoaderCircle, Plus, Trash2 } from "lucide-react";
+import { LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { api } from "./api";
-import { ErrorNotice, Modal } from "./components";
+import { ErrorNotice } from "./components";
 import { planContent, useDraftKey, useStoredDraft } from "./conversation";
 import { formatDate, messageOf } from "./model";
 
@@ -76,120 +76,6 @@ export function ConfirmedResearchContext({
         </>
       )}
     </details>
-  );
-}
-
-export function QuestionsDialog({
-  question,
-  close,
-}: {
-  question: UserQuestions;
-  close: () => void;
-}) {
-  const draftKey = useDraftKey();
-  const client = useQueryClient();
-  const [answers, setAnswers] = useStoredDraft<Record<string, string>>(
-    draftKey(question.taskId, `answers:${question.id}`),
-    question.answers,
-  );
-  const [submissionId] = useStoredDraft(
-    draftKey(question.taskId, `submission:${question.id}`),
-    crypto.randomUUID(),
-  );
-  const answer = useMutation({
-    mutationFn: () =>
-      api.answerQuestions(question.taskId, question.id, {
-        submissionId,
-        answers,
-      }),
-    onSuccess: () => {
-      void client.invalidateQueries({
-        queryKey: ["conversation", question.taskId],
-      });
-      void client.invalidateQueries({
-        queryKey: ["research", question.taskId],
-      });
-      close();
-    },
-  });
-  return (
-    <Modal
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-      title={question.title}
-      description={question.reason}
-      wide
-    >
-      <form
-        className="form-stack question-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          answer.mutate();
-        }}
-      >
-        {question.questions.map((item, index) => (
-          <fieldset key={item.id}>
-            <legend>
-              {index + 1}. {item.prompt}
-            </legend>
-            <div className="question-options">
-              {item.options.map((option) => (
-                <button
-                  key={option.label}
-                  type="button"
-                  className={`question-option ${answers[item.id] === option.label ? "selected" : ""}`}
-                  aria-pressed={answers[item.id] === option.label}
-                  onClick={() =>
-                    setAnswers({ ...answers, [item.id]: option.label })
-                  }
-                >
-                  <span>
-                    {option.label}
-                    {answers[item.id] === option.label && <Check size={15} />}
-                  </span>
-                  {option.description && <small>{option.description}</small>}
-                </button>
-              ))}
-            </div>
-            <label className="field">
-              你的回答或补充
-              <textarea
-                rows={2}
-                value={answers[item.id] ?? ""}
-                maxLength={4000}
-                required
-                onChange={(event) =>
-                  setAnswers({ ...answers, [item.id]: event.target.value })
-                }
-                placeholder="可以选择上方选项，也可以直接填写。"
-              />
-            </label>
-          </fieldset>
-        ))}
-        <p className="field-hint">
-          关闭窗口会保留草稿。提交回答后，助手会继续工作。
-        </p>
-        {answer.isError && <ErrorNotice message={messageOf(answer.error)} />}
-        <footer className="form-actions">
-          <button type="button" className="button button-quiet" onClick={close}>
-            稍后回答
-          </button>
-          <button
-            type="submit"
-            className="button button-primary"
-            disabled={
-              answer.isPending ||
-              question.questions.some((item) => !answers[item.id]?.trim())
-            }
-          >
-            {answer.isPending && <LoaderCircle className="spin" size={15} />}
-            提交回答
-          </button>
-        </footer>
-      </form>
-    </Modal>
   );
 }
 

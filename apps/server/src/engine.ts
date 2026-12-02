@@ -1,12 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
-  AskUserInput,
   Assessment,
   ConversationState,
   ModelSelection,
-  PlanContent,
   ResearchTask,
   RuntimeStatus,
   StrategyVersion,
@@ -52,8 +50,6 @@ export interface EngineOptions {
   > & {
     models: BuiltinModel[];
   };
-  /** Test and provider-integration switch; production defaults to immediate cards. */
-  interactiveCardsImmediate?: boolean;
 }
 interface ResearchJob {
   taskId: string;
@@ -89,6 +85,7 @@ interface ConversationExecution {
   correction: number;
   repairPrompt?: string;
   finalStatus?: "completed" | "completed_with_gaps" | "failed";
+  preparation?: { inputHash: string; correctionRequested: boolean };
 }
 interface ModelUsage {
   totalTokens: number;
@@ -123,139 +120,6 @@ function runtimeReason(value: unknown): string | undefined {
   return typeof nested.message === "string" ? nested.message : undefined;
 }
 
-/**
- * The conversation contract requires a durable question entity before the
- * browser can render a question card. A model can occasionally describe its
- * questions in ordinary Markdown without calling ask_user. These defaults
- * keep the interactive state machine usable while preserving the same scope
- * decisions the prompt asks the model to collect.
- */
-function defaultClarificationQuestions(question: string): AskUserInput {
-  return {
-    title: "请确认研究范围",
-    reason: `为了把“${question}”研究成可执行的公开资料任务，请先确认研究用途、覆盖范围和交付形式。每项都可以直接填写补充要求。`,
-    questions: [
-      {
-        id: "purpose",
-        prompt: "本次研究主要用于什么决策？",
-        options: [
-          {
-            label: "技术与产业综合研究（推荐）",
-            description: "同时覆盖技术路线、产业链、代表企业和应用进展。",
-          },
-          {
-            label: "技术路线与论文进展",
-            description: "重点整理论文、专利、技术指标和研究机构。",
-          },
-          {
-            label: "产业格局、公司与市场",
-            description: "重点比较企业、产品、商业化和市场规模。",
-          },
-          {
-            label: "投资或企业战略决策",
-            description: "重点识别驱动因素、风险、机会和可验证判断。",
-          },
-        ],
-      },
-      {
-        id: "scope",
-        prompt: "研究范围希望覆盖哪些对象？",
-        options: [
-          {
-            label: "全球全领域，包括人形、移动操作、工业与服务机器人（推荐）",
-            description: "以全球公开资料为基础，按场景和技术路线组织内容。",
-          },
-          {
-            label: "中国企业与市场",
-            description: "重点覆盖中国企业、政策、市场和产业链。",
-          },
-          {
-            label: "聚焦人形机器人",
-            description: "集中分析人形机器人的技术、企业和落地进展。",
-          },
-          {
-            label: "聚焦具体场景，如家庭、仓储或制造",
-            description: "围绕一个或多个应用场景深入查证。",
-          },
-        ],
-      },
-      {
-        id: "delivery",
-        prompt: "你希望如何接收研究结果？",
-        options: [
-          {
-            label: "有来源的结构化长报告（推荐）",
-            description: "包含证据、共识、分歧、非共识判断和核查结果。",
-          },
-          {
-            label: "简明概览，突出定义、进展与代表企业",
-            description: "适合快速了解行业边界和主要参与者。",
-          },
-          {
-            label: "对比表，突出公司、技术路线与指标",
-            description: "适合横向比较企业和技术方案。",
-          },
-          {
-            label: "汇报提纲或演示文稿结构",
-            description: "适合后续制作内部汇报材料。",
-          },
-        ],
-      },
-    ],
-  };
-}
-
-function defaultResearchPlan(question: string): PlanContent {
-  return {
-    title: "公开资料行业研究计划",
-    objective: `围绕“${question}”建立可追溯的共识画像，并从公开证据中筛选有明确机制、相反证据和失败条件的待验证判断。`,
-    scope:
-      "以用户确认的地区、对象、指标和期间为边界；优先使用监管文件、企业原始披露、论文与技术报告，再使用行业组织资料和独立报道补充。",
-    steps: [
-      {
-        id: "scope",
-        title: "固定研究范围",
-        description: "记录研究目的、对象、地区、期间、指标和信息截止时间。",
-      },
-      {
-        id: "evidence",
-        title: "采集并核查公开证据",
-        description:
-          "保存原始来源、发布时间、发布者、摘录和原文入口，区分初始采样与定向查证。",
-      },
-      {
-        id: "consensus",
-        title: "建立共识与分歧快照",
-        description:
-          "按具体命题统计独立主体的支持、反对和未确定观点，说明样本规则与局限。",
-      },
-      {
-        id: "hypotheses",
-        title: "挖掘待验证判断",
-        description:
-          "从共识之外寻找机制、相反证据、替代解释、失败条件和可观测预测。",
-      },
-      {
-        id: "review",
-        title: "生成报告并进行质量核查",
-        description:
-          "交付报告、证据关系、共识快照和判断清单，并运行 RSI 检查引用、时间口径和可证伪条件。",
-      },
-    ],
-    deliverables: [
-      "研究总览与当前结论",
-      "证据资料与来源关系",
-      "主要观点与分歧",
-      "待验证判断清单",
-      "研究报告与 RSI 核查结果",
-    ],
-    constraints: [
-      "所有重要判断必须关联可打开的公开来源。",
-      "非共识只表示相对于已固定共识存在差异，不表示判断已经成立。",
-      "每条待验证判断必须列出最强相反证据、失败条件和验证日期。",
-    ],
-  };
-}
 const MAX_EVENT_VALUE_LENGTH = 16_384;
 const sensitiveKey =
   /(authorization|bearer|cookie|password|secret|token|api[-_]?key)/i;
@@ -328,7 +192,12 @@ function failureCode(error: unknown): string {
   return "EXECUTION_ERROR";
 }
 function retryableFailure(error: unknown): boolean {
-  if (failureCode(error) === "MODEL_SWITCH_PENDING_OPERATION") return true;
+  if (
+    ["MODEL_SWITCH_PENDING_OPERATION", "INTERACTION_OUTPUT_MISSING"].includes(
+      failureCode(error),
+    )
+  )
+    return true;
   return /timeout|timed out|no progress|abort|interrupt|cancel|connect|socket|transport|network|stream|rate.?limit|capacity|provider/i.test(
     messageOf(error),
   );
@@ -424,6 +293,8 @@ export class ResearchEngine {
       retryDelay: 10,
       retryBackoff: true,
     });
+    for (const task of await this.repo.listTasks())
+      await this.conversation.refreshLegacyPreparation(task.id);
     await this.boss.work<ResearchJob>(
       queueName,
       {
@@ -889,6 +760,14 @@ export class ResearchEngine {
   async enqueue(taskId: string, message?: string) {
     const task = await this.repo.getTask(taskId);
     if (!task) throw new Error("研究任务不存在");
+    if (task.status === "failed" && !this.active.has(taskId)) {
+      const key = `conversation-execution:${taskId}`;
+      const execution = await this.repo.getSetting<ConversationExecution>(key);
+      if (execution?.preparation) {
+        delete execution.preparation;
+        await this.repo.setSetting(key, execution);
+      }
+    }
     if (this.options.modelAccess && !this.active.has(taskId)) {
       try {
         await this.options.modelAccess.bind(task);
@@ -1504,7 +1383,7 @@ export class ResearchEngine {
         active.runId = run.id;
         active.review = false;
         const phases: Record<WorkRunKind, string> = {
-          clarification: "明确研究需求",
+          clarification: "正在分析研究需求",
           planning: "准备研究计划",
           reply: "处理你的补充",
           research: "检索与研究",
@@ -1524,64 +1403,40 @@ export class ResearchEngine {
           planning = nextPlanning;
         }
         const bundle = await this.repo.getBundle(taskId);
-        // Clarification and plan approval are durable interaction states. Create
-        // them before contacting a model so a slow provider cannot leave the
-        // user without the question or plan card.
-        if (
-          (this.options.interactiveCardsImmediate ?? true) &&
-          kind === "clarification"
-        ) {
+        const preparing = kind === "clarification" || kind === "planning";
+        if (preparing) {
+          const inputHash = createHash("sha256")
+            .update(
+              JSON.stringify({
+                question: bundle.task.question,
+                cutoff: bundle.task.asOf,
+                stage: state.stage,
+                messages: state.messages
+                  .filter(
+                    (message) =>
+                      message.role === "user" && message.status !== "withdrawn",
+                  )
+                  .map(({ id, content }) => ({ id, content })),
+                answers: state.questions
+                  .filter((question) => question.status === "answered")
+                  .map(({ id, answers }) => ({ id, answers })),
+                planId: state.latestPlanId,
+              }),
+            )
+            .digest("hex");
+          if (execution.preparation?.inputHash !== inputHash)
+            execution.preparation = { inputHash, correctionRequested: false };
+          await persistExecution();
           await this.conversation.reply(taskId, run.id, {
-            content:
-              "在开始检索前，我需要确认研究用途、覆盖范围和交付形式。这三项会决定证据样本和判断口径，请直接在问题卡中选择或补充。",
+            content: execution.preparation.correctionRequested
+              ? "模型尚未保存有效的问题或计划，正在重新生成。"
+              : kind === "clarification"
+                ? "正在分析研究主题和已有要求。"
+                : "正在根据研究主题和你的回答制定计划。",
             phase: "commentary",
           });
-          await this.conversation.ask(
-            taskId,
-            run.id,
-            defaultClarificationQuestions(bundle.task.question),
-          );
-          await this.conversation.reply(taskId, run.id, {
-            content:
-              "问题卡已经准备好。提交后我会根据你的范围形成一份可编辑的研究计划。",
-            phase: "delivery",
-          });
-          await this.finishConversationRun(
-            taskId,
-            "waiting_user",
-            "请查看对话中的问题卡并提交回答",
-          );
-          await persistExecution();
-          continue;
         }
-        if (
-          (this.options.interactiveCardsImmediate ?? true) &&
-          kind === "planning"
-        ) {
-          await this.conversation.reply(taskId, run.id, {
-            content:
-              "我已读取你的范围选择，正在把研究目标、证据标准、共识采样和非共识判断整理成可编辑计划。",
-            phase: "commentary",
-          });
-          await this.conversation.proposePlan(
-            taskId,
-            run.id,
-            defaultResearchPlan(bundle.task.question),
-          );
-          await this.conversation.reply(taskId, run.id, {
-            content:
-              "研究计划已经生成。请检查研究范围、交付内容和核查要求；确认后我会开始检索公开资料。",
-            phase: "delivery",
-          });
-          await this.finishConversationRun(
-            taskId,
-            "waiting_user",
-            "请查看对话中的研究计划并确认",
-          );
-          await persistExecution();
-          continue;
-        }
-        const prompt =
+        let prompt =
           kind === "research"
             ? (execution.repairPrompt ??
               researchPrompt(
@@ -1590,6 +1445,9 @@ export class ResearchEngine {
                 `Approved research plan and clarified requirements: ${JSON.stringify({ plan: state.plans.find((plan) => plan.id === state.latestPlanId), answers: state.questions.filter((question) => question.status === "answered").map((question) => ({ questions: question.questions, answers: question.answers })) })}`,
               ))
             : conversationPrompt(bundle, state, kind, pending);
+        if (preparing && execution.preparation?.correctionRequested)
+          prompt +=
+            "\nThe previous turn saved no valid question or plan. You must now call ask_user for a genuinely missing decision or present_plan for sufficiently clear requirements. Use the complete requirements above; do not substitute prose or a generic template for the tool call. This is the only corrective attempt.";
         const turn = await this.conversationTurn(taskId, (signal) => {
           const turnOptions = {
             threadId: authorThreadId,
@@ -1602,6 +1460,7 @@ export class ResearchEngine {
             : this.researchTurn(runtime, turnOptions);
         });
         if (active.waitingForUser) {
+          delete execution.preparation;
           const waiting = await this.conversation.state(taskId);
           await this.conversation.reply(taskId, run.id, {
             content:
@@ -1632,35 +1491,31 @@ export class ResearchEngine {
         }
         await this.eventTails.get(taskId);
         await this.repo.updateTask(taskId, { turnId: turn.turnId });
-        let after = await this.conversation.state(taskId);
-        if (!(this.options.interactiveCardsImmediate ?? true)) {
-          // Provider-integration tests and deployments that deliberately use
-          // tool-generated cards still get a durable fallback when a provider
-          // writes prose but omits ask_user or present_plan.
-          if (
-            kind === "clarification" &&
-            after.stage === "clarification" &&
-            !after.questions.some((item) => item.status === "pending")
-          ) {
-            await this.conversation.ask(
-              taskId,
-              run.id,
-              defaultClarificationQuestions(bundle.task.question),
+        const after = await this.conversation.state(taskId);
+        if (
+          preparing &&
+          !["awaiting_answers", "awaiting_plan"].includes(after.stage)
+        ) {
+          if (execution.preparation?.correctionRequested)
+            throw Object.assign(
+              new Error(
+                "模型未能生成有效的问题或研究计划，请重试。已有要求和回答已保留。",
+              ),
+              {
+                code: "INTERACTION_OUTPUT_MISSING",
+              },
             );
-            after = await this.conversation.state(taskId);
-          } else if (
-            kind === "planning" &&
-            after.stage === "planning" &&
-            !after.plans.some((item) => item.status === "draft")
-          ) {
-            await this.conversation.proposePlan(
-              taskId,
-              run.id,
-              defaultResearchPlan(bundle.task.question),
-            );
-            after = await this.conversation.state(taskId);
-          }
+          if (execution.preparation)
+            execution.preparation.correctionRequested = true;
+          await persistExecution();
+          await this.finishConversationRun(
+            taskId,
+            "completed",
+            "正在重新生成问题或计划",
+          );
+          continue;
         }
+        if (preparing) delete execution.preparation;
         if (
           turn.text.trim() &&
           !after.messages.some(

@@ -95,9 +95,6 @@ const options: EngineOptions = {
       },
     ],
   },
-  // These tests exercise provider tool events and interruption races. The
-  // production default remains immediate durable interaction cards.
-  interactiveCardsImmediate: false,
 };
 let engine: ResearchEngine | undefined;
 beforeEach(() => {
@@ -745,6 +742,108 @@ function completed(args: TurnOptions, text = "已完成这轮回复") {
 }
 
 describe("durable collaborative research", () => {
+  it("waits for model analysis before creating topic-specific questions", async () => {
+    const { repo, task, conversation, dispatch } = await interactiveFixture();
+    await repo.updateTask(task.id, { question: "研究中国创新药出海" });
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      expect(args.prompt).toContain("研究中国创新药出海");
+      const state = await conversation.state(task.id);
+      expect(state.questions).toEqual([]);
+      expect(state.plans).toEqual([]);
+      await conversation.ask(task.id, state.activeRunId!, {
+        title: "确认创新药研究重点",
+        reason: "授权交易与自主商业化需要不同的经营数据。",
+        questions: [
+          {
+            id: "focus",
+            header: "研究重点",
+            prompt: "希望重点研究哪种出海方式？",
+            options: [
+              {
+                label: "授权交易",
+                description: "比较首付款、里程碑付款与交易条款。",
+              },
+              {
+                label: "自主商业化",
+                description: "比较审批、销售渠道与海外收入。",
+              },
+            ],
+          },
+        ],
+      });
+      return completed(args, "请确认创新药研究重点。");
+    });
+    await dispatch();
+    expect(mock.run).toHaveBeenCalledTimes(1);
+    expect((await conversation.state(task.id)).questions[0]?.title).toBe(
+      "确认创新药研究重点",
+    );
+    expect(mock.review).not.toHaveBeenCalled();
+  });
+
+  it("lets complete requirements produce a model plan without asking questions", async () => {
+    const { task, conversation, dispatch } = await interactiveFixture();
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      const state = await conversation.state(task.id);
+      await conversation.proposePlan(task.id, state.activeRunId!, planContent);
+      return completed(args, "请确认研究计划。");
+    });
+    await dispatch();
+    const state = await conversation.state(task.id);
+    expect(state.questions).toEqual([]);
+    expect(state.stage).toBe("awaiting_plan");
+    expect(mock.run).toHaveBeenCalledTimes(1);
+    expect(mock.review).not.toHaveBeenCalled();
+    await dispatch();
+    expect(mock.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails after one corrective turn when a model produces no interaction tool output", async () => {
+    const { repo, task, conversation, dispatch } = await interactiveFixture();
+    await dispatch();
+    expect(mock.run).toHaveBeenCalledTimes(2);
+    expect((await repo.getTask(task.id))?.status).toBe("failed");
+    const state = await conversation.state(task.id);
+    expect(state.questions).toEqual([]);
+    expect(state.plans).toEqual([]);
+    expect(state.runs.at(-1)?.failure?.code).toBe("INTERACTION_OUTPUT_MISSING");
+    expect(state.runs.at(-1)?.failure?.retryable).toBe(true);
+    expect(mock.review).not.toHaveBeenCalled();
+  });
+
+  it("preserves the corrective attempt on recovery and resets it only on a user retry", async () => {
+    const {
+      repo,
+      task,
+      conversation,
+      dispatch,
+      engine: running,
+    } = await interactiveFixture();
+    mock.run.mockImplementationOnce(async (args: TurnOptions) =>
+      completed(args),
+    );
+    mock.run.mockRejectedValueOnce(new Error("network connection interrupted"));
+    await dispatch();
+    expect(mock.run).toHaveBeenCalledTimes(2);
+    await repo.updateTask(task.id, { status: "interrupted" });
+    await dispatch();
+    expect(mock.run).toHaveBeenCalledTimes(3);
+    expect(mock.run.mock.calls[2]?.[0].prompt).toContain(
+      "only corrective attempt",
+    );
+    expect((await repo.getTask(task.id))?.status).toBe("failed");
+    await running.enqueue(task.id);
+    mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+      expect(args.prompt).not.toContain("only corrective attempt");
+      const state = await conversation.state(task.id);
+      await conversation.proposePlan(task.id, state.activeRunId!, planContent);
+      return completed(args);
+    });
+    await dispatch();
+    expect((await conversation.state(task.id)).stage).toBe("awaiting_plan");
+    expect(mock.run).toHaveBeenCalledTimes(4);
+  });
+
   it("creates a fresh model thread after an idle conversation changes providers while retaining its prior checkpoint", async () => {
     const { repo, task, conversation, dispatch } =
       await interactiveFixture(true);
