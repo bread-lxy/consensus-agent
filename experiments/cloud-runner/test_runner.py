@@ -11,7 +11,7 @@ from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from isolation import ROOT, launch, reset_workspace, stop
+from isolation import ROOT
 from server import PROTOCOL, RUNNER, UPSTREAM, Runner, create_app
 
 ORIGIN = 'https://research.example.org'

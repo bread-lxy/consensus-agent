@@ -23,7 +23,7 @@ POLICY agent {
     clone { (clone_flags & 0x7e028000) == 0 },
     prlimit64 { new_rlim == 0 },
     prctl { option == 15 || option == 16 },
-    ioctl { cmd == 0x5401 || cmd == 0x5413 || cmd == 0x541b }
+    ioctl { cmd == 0x5401 || cmd == 0x5413 || cmd == 0x541b || cmd == 0x5451 }
   },
   ERRNO(38) { clone3 }
 }
