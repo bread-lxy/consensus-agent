@@ -1,13 +1,11 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import {
-  AgentArtifact,
-  type AgentRevision,
-  type EvolutionRun,
-  type EvolutionUsage,
-  type ImprovementExperience,
+import type {
+  AgentRevision,
+  EvolutionRun,
+  EvolutionUsage,
+  ImprovementExperience,
 } from "@consensus/contracts";
 import { asSchema, generateText, type ModelMessage } from "ai";
 import { z } from "zod";
@@ -21,6 +19,13 @@ import {
   createModel,
   effectiveOutputTokens,
 } from "../runtime/model-factory.js";
+import type { CloudEvolutionRunner } from "./cloud.js";
+import { diagnoseExecution } from "./diagnostics.js";
+import {
+  executeWorker,
+  type WorkerHandler,
+  type WorkerResult,
+} from "./execution.js";
 import { modelConfigurationHash } from "./models.js";
 import type { EvolutionRepository } from "./repository.js";
 
@@ -41,44 +46,6 @@ const toolRequest = z.object({
   name: z.string(),
   arguments: z.record(z.unknown()),
 });
-const usageSchema = z.object({
-  modelRequests: z.number().int().nonnegative(),
-  tokens: z.number().int().nonnegative(),
-  toolCalls: z.number().int().nonnegative(),
-});
-const successSchema = z
-  .object({
-    status: z.literal("ok"),
-    prediction: z.unknown().optional(),
-    artifacts: z.array(AgentArtifact).optional(),
-    rationale: z.string().optional(),
-    upstreamCommit: z.string(),
-    usage: usageSchema.optional(),
-  })
-  .passthrough();
-const resultSchema = z.discriminatedUnion("status", [
-  successSchema,
-  z
-    .object({
-      status: z.literal("error"),
-      error: z
-        .union([
-          z.string(),
-          z.object({ code: z.string().optional(), message: z.string() }),
-        ])
-        .optional(),
-      usage: usageSchema.optional(),
-    })
-    .passthrough(),
-]);
-type WorkerResult = z.infer<typeof successSchema>;
-type Handler = (
-  method: string,
-  params: unknown,
-  id: string,
-  signal: AbortSignal,
-) => Promise<unknown>;
-
 export interface ProposalInput {
   run: EvolutionRun;
   parent: AgentRevision;
@@ -98,11 +65,14 @@ export interface ProposalResult {
 export class EvolutionWorker {
   readonly image: string;
   private availabilityError: string | null = null;
+  private diagnostics?: ReturnType<typeof diagnoseExecution>;
+  private diagnosticsAt = 0;
   constructor(
     private readonly options: {
       store: EvolutionRepository;
       engine: ResearchEngine;
       image?: string;
+      cloud?: CloudEvolutionRunner;
     },
   ) {
     this.image =
@@ -111,6 +81,7 @@ export class EvolutionWorker {
       "consensus-hyperagents:59a68f672dfb";
   }
   async status() {
+    if (this.options.cloud) return this.options.cloud.status();
     try {
       await exec(
         "docker",
@@ -131,191 +102,39 @@ export class EvolutionWorker {
       };
     }
   }
-  private async container(
+  checkRuntime() {
+    if (!this.diagnostics || Date.now() - this.diagnosticsAt > 300000) {
+      this.diagnosticsAt = Date.now();
+      const signal = AbortSignal.timeout(240000);
+      this.diagnostics = diagnoseExecution((input) =>
+        this.container(
+          input,
+          async () => {
+            throw new Error("功能检查禁止调用模型或研究工具");
+          },
+          signal,
+          80000,
+        ),
+      );
+      void this.diagnostics.catch(() => {
+        this.diagnostics = undefined;
+      });
+    }
+    return this.diagnostics;
+  }
+  private container(
     input: Record<string, unknown>,
-    handler: Handler,
+    handler: WorkerHandler,
     signal?: AbortSignal,
     timeoutMs = 600000,
   ): Promise<WorkerResult> {
-    signal?.throwIfAborted();
-    const limits = z
-      .object({
-        modelRequests: z.number().int().positive().max(100000),
-        toolCalls: z.number().int().positive().max(1000000),
-      })
-      .parse(input.limits);
-    if (input.mode !== "meta" && input.mode !== "task")
-      throw new Error("隔离运行模式无效");
-    const counters = { modelRequests: 0, toolCalls: 0 };
-    const seenRequests = new Set<string>();
-    const controller = new AbortController();
-    const name = "consensus-rsi-" + randomUUID();
-    const process = spawn(
-      "docker",
-      [
-        "run",
-        "--rm",
-        "-i",
-        "--name",
-        name,
-        "--network",
-        "none",
-        "--read-only",
-        "--cap-drop",
-        "ALL",
-        "--security-opt",
-        "no-new-privileges",
-        "--pids-limit",
-        "128",
-        "--memory",
-        "1g",
-        "--cpus",
-        "2",
-        "--user",
-        "65532:65532",
-        "--tmpfs",
-        "/candidate:rw,nosuid,nodev,size=16m,uid=65532,gid=65532",
-        "--tmpfs",
-        "/output:rw,nosuid,nodev,size=32m,uid=65532,gid=65532",
-        "--tmpfs",
-        "/tmp:rw,nosuid,nodev,size=64m,uid=65532,gid=65532",
-        this.image,
-      ],
-      { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
-    );
-    let stderr = "",
-      bytes = 0,
-      closed = false,
-      succeeded = false;
-    let result: z.infer<typeof resultSchema> | undefined;
-    let cleanup: Promise<unknown> | undefined;
-    const stopped = new Promise<void>((resolve, reject) => {
-      process.once("error", reject);
-      process.once("close", (code) => {
-        closed = true;
-        if (code === 0) resolve();
-        else reject(new Error("隔离演化运行失败：" + stderr.slice(-4000)));
-      });
-    });
-    void stopped.catch(() => undefined);
-    const kill = () => {
-      if (cleanup) return cleanup;
-      cleanup = exec("docker", ["rm", "-f", name], {
-        windowsHide: true,
-        timeout: 15000,
-      }).catch(() => undefined);
-      if (!closed) process.kill();
-      return cleanup;
-    };
-    const abort = () =>
-      controller.abort(signal?.reason ?? new Error("隔离执行已取消"));
-    const onAbort = () => {
-      void kill();
-    };
-    controller.signal.addEventListener("abort", onAbort, { once: true });
-    signal?.addEventListener("abort", abort, { once: true });
-    if (signal?.aborted) abort();
-    const timer = setTimeout(
-      () => controller.abort(new Error("隔离执行达到时间上限")),
+    return executeWorker(
+      { image: this.image, cloud: this.options.cloud },
+      input,
+      handler,
+      signal,
       timeoutMs,
     );
-    timer.unref();
-    process.stderr.on("data", (chunk) => {
-      stderr = (stderr + String(chunk)).slice(-8000);
-    });
-    process.stdout.on("data", (chunk) => {
-      bytes += chunk.length;
-      if (bytes > 32 * 1024 * 1024)
-        controller.abort(new Error("隔离运行器输出超过限制"));
-    });
-    // Handle transport failures even while a model request is outstanding.
-    process.stdin.on("error", (error) => controller.abort(error));
-    const lines = createInterface({
-      input: process.stdout,
-      crlfDelay: Infinity,
-    });
-    const output = lines[Symbol.asyncIterator]();
-    const write = async (packet: unknown) => {
-      controller.signal.throwIfAborted();
-      if (process.stdin.destroyed || process.stdin.writableEnded)
-        throw new Error("隔离运行器连接已关闭");
-      await new Promise<void>((resolve, reject) => {
-        process.stdin.write(JSON.stringify(packet) + "\n", (error) =>
-          error ? reject(error) : resolve(),
-        );
-      });
-    };
-    try {
-      await write(input);
-      for await (const line of output) {
-        controller.signal.throwIfAborted();
-        if (Buffer.byteLength(line) > 4 * 1024 * 1024)
-          throw new Error("隔离运行器输出超过限制");
-        const packet = JSON.parse(line) as {
-          jsonrpc?: string;
-          id?: string | number;
-          method?: string;
-          params?: unknown;
-        };
-        if (packet.jsonrpc !== "2.0") throw new Error("隔离运行器协议无效");
-        if (result) throw new Error("隔离运行器在结束结果后继续发送请求");
-        if (packet.method === "worker.result") {
-          result = resultSchema.parse(packet.params);
-          continue;
-        }
-        if (
-          packet.id === undefined ||
-          !["model.complete", "research.tool", "tool.admit"].includes(
-            packet.method ?? "",
-          )
-        )
-          throw new Error("隔离运行器请求了未授权操作");
-        const id = String(packet.id);
-        if (seenRequests.has(id)) throw new Error("隔离运行器重复使用请求编号");
-        seenRequests.add(id);
-        if (packet.method === "model.complete") {
-          if (++counters.modelRequests > limits.modelRequests)
-            throw new Error("隔离运行器达到宿主模型请求上限");
-        } else {
-          if (
-            (input.mode === "task" && packet.method !== "research.tool") ||
-            (input.mode === "meta" && packet.method !== "tool.admit")
-          )
-            throw new Error("当前 Agent 无权请求此类工具");
-          if (++counters.toolCalls > limits.toolCalls)
-            throw new Error("隔离运行器达到宿主工具调用上限");
-        }
-        const response = await handler(
-          packet.method!,
-          packet.params,
-          id,
-          controller.signal,
-        );
-        await write({ jsonrpc: "2.0", id: packet.id, result: response });
-      }
-      await stopped;
-      controller.signal.throwIfAborted();
-      if (!result) throw new Error("隔离运行器没有返回结果");
-      if (result.status === "error") {
-        const detail =
-          typeof result.error === "string"
-            ? result.error
-            : result.error?.message;
-        throw new Error(detail ?? "隔离运行器执行失败");
-      }
-      succeeded = true;
-      return result;
-    } catch (error) {
-      controller.signal.throwIfAborted();
-      throw error;
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", abort);
-      if (!succeeded) controller.abort(new Error("隔离执行已结束"));
-      if (!succeeded || !closed) await kill();
-      controller.signal.removeEventListener("abort", onAbort);
-      lines.close();
-    }
   }
 
   async propose(input: ProposalInput): Promise<ProposalResult> {

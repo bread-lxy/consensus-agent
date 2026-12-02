@@ -7,6 +7,7 @@ import { Repository } from "./db/repository.js";
 import { users } from "./db/schema.js";
 import { ChartService } from "./domain/chart.js";
 import { ResearchEngine } from "./engine.js";
+import { CloudEvolutionRunner, EvolutionSigner } from "./evolution/cloud.js";
 import { EvolutionRepository } from "./evolution/repository.js";
 import { EvolutionService } from "./evolution/service.js";
 import { EvolutionWorker } from "./evolution/worker.js";
@@ -81,7 +82,15 @@ const titles = new TitleService(
 );
 const strategies = new StrategyService(repo, engine, options);
 const evolutionStore = new EvolutionRepository(repo);
-const evolutionWorker = new EvolutionWorker({ store: evolutionStore, engine });
+const evolutionSigner = new EvolutionSigner(config.MCP_SECRET);
+const cloudRunner = config.EVOLUTION_RUNNER_URL
+  ? new CloudEvolutionRunner(config.EVOLUTION_RUNNER_URL, evolutionSigner)
+  : undefined;
+const evolutionWorker = new EvolutionWorker({
+  store: evolutionStore,
+  engine,
+  cloud: cloudRunner,
+});
 engine.attachEvolution(evolutionStore, evolutionWorker);
 const evolution = new EvolutionService({
   repo,
@@ -98,6 +107,7 @@ engine.onTaskFinished = async (taskId) => {
 const charts = new ChartService(repo, { dataDir: config.DATA_DIR });
 const app = await createApp({
   evolution,
+  evolutionPublicKey: cloudRunner ? evolutionSigner.publicKey : undefined,
   charts,
   repo,
   origin: config.WEB_ORIGIN,

@@ -168,6 +168,7 @@ export function Evolution() {
       await client.invalidateQueries({ queryKey });
     },
   });
+  const diagnostics = useMutation({ mutationFn: evolutionApi.diagnostics });
   const requestAction = (next: Action) => {
     action.reset();
     if (next.kind === "pause" || next.kind === "resume") action.mutate(next);
@@ -194,6 +195,17 @@ export function Evolution() {
           </p>
         </div>
         <div className="evolution-actions">
+          <button
+            type="button"
+            className="button button-quiet"
+            disabled={!data?.available || diagnostics.isPending}
+            onClick={() => diagnostics.mutate()}
+          >
+            {diagnostics.isPending && (
+              <LoaderCircle size={16} className="spin" />
+            )}
+            {diagnostics.isPending ? "正在检查云端执行…" : "检查云端执行"}
+          </button>
           <button
             type="button"
             className="button button-quiet"
@@ -227,6 +239,22 @@ export function Evolution() {
       {action.isError && !confirmation && (
         <ErrorNotice message={messageOf(action.error)} />
       )}
+      {diagnostics.isError && (
+        <ErrorNotice
+          message={messageOf(diagnostics.error)}
+          retry={() => diagnostics.mutate()}
+        />
+      )}
+      {diagnostics.data && (
+        <section className="evolution-service-message" role="status">
+          <h2>云端功能检查通过</h2>
+          <p>
+            研究执行、候选修改、后代继承均已通过。模型调用 0 次，当前 Agent
+            版本保持不变。
+          </p>
+          <p>检查时间：{formatDate(diagnostics.data.checkedAt, true)}</p>
+        </section>
+      )}
       {data && (
         <>
           <section className="evolution-current" aria-label="当前 Agent 版本">
@@ -246,9 +274,15 @@ export function Evolution() {
           </section>
           {!data.available && (
             <section className="evolution-service-message" role="status">
-              <h2>自进化实验暂不可用</h2>
+              <h2>
+                {data.executionState === "starting"
+                  ? "正在启动云端自进化服务"
+                  : "自进化实验暂不可用"}
+              </h2>
               <p>
-                当前工作区暂时无法执行演化计划。你仍可查看已有实验和版本记录。
+                {data.executionState === "starting"
+                  ? "首次连接可能需要约一分钟，页面会自动更新。"
+                  : "当前工作区暂时无法执行演化计划。你仍可查看已有实验和版本记录。"}
               </p>
             </section>
           )}

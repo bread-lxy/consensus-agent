@@ -37,6 +37,14 @@ export function registerEvolutionRoutes(
       EvolutionStartInput.parse(request.body),
     );
   });
+  app.post(
+    "/api/evolution/diagnostics",
+    { config: { rateLimit: { max: 2, timeWindow: "5 minutes" } } },
+    async (request) => {
+      await account(request);
+      return requireService().checkRuntime();
+    },
+  );
   app.get("/api/evolution/runs/:id", async (request) => {
     const owner = await account(request);
     return requireService().get(owner.id, params.parse(request.params).id);
