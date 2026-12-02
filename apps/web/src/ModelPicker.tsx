@@ -46,7 +46,13 @@ function ModelOptionRow({ option }: { option: ModelOption }) {
           {option.providerName} · {option.modelId}
         </small>
         <span className="model-picker-option-meta">
-          <em>{option.source === "custom" ? "账户模型" : "平台模型"}</em>
+          <em>
+            {option.providerId.startsWith("codex:")
+              ? "Codex CLI"
+              : option.source === "custom"
+                ? "账户模型"
+                : "平台模型"}
+          </em>
           {Object.entries(option.capabilities)
             .filter(([, enabled]) => enabled)
             .slice(0, 3)
@@ -92,7 +98,11 @@ export function ModelPicker({
     enabled: open,
   });
   const options = models.data?.models ?? [];
-  const builtins = options.filter((item) => item.source === "builtin");
+  const codex = options.filter((item) => item.providerId.startsWith("codex:"));
+  const builtins = options.filter(
+    (item) =>
+      item.source === "builtin" && !item.providerId.startsWith("codex:"),
+  );
   const custom = options.filter((item) => item.source === "custom");
   const activeBinding =
     binding && modelKey(value) === modelKey(binding.selectedBy)
@@ -192,6 +202,16 @@ export function ModelPicker({
                   <Check size={16} aria-hidden="true" />
                 </Dropdown.ItemIndicator>
               </Dropdown.RadioItem>
+              {codex.length > 0 && (
+                <ModelPickerGroup title="当前账号 · Codex CLI">
+                  {codex.map((option) => (
+                    <ModelOptionRow
+                      key={modelKey(optionSelection(option))}
+                      option={option}
+                    />
+                  ))}
+                </ModelPickerGroup>
+              )}
               {builtins.length > 0 && (
                 <ModelPickerGroup title="平台模型">
                   {builtins.map((option) => (
@@ -267,7 +287,7 @@ function ModelPickerGroup({
   children: React.ReactNode;
 }) {
   return (
-    <Dropdown.Group className="model-picker-group">
+    <Dropdown.Group className="model-picker-group" aria-label={title}>
       <Dropdown.Label className="model-picker-group-label">
         {title}
       </Dropdown.Label>

@@ -24,6 +24,7 @@ import {
   EvidenceView,
   HypothesesView,
   RevisionsView,
+  retrospectiveReviewDescription,
 } from "./ResearchViews";
 
 export type ArtifactTarget =
@@ -103,6 +104,7 @@ function Overview({
       right.revision - left.revision ||
       Date.parse(right.createdAt) - Date.parse(left.createdAt),
   )[0];
+  const retrospective = latestAssessment?.provenance?.mode === "retrospective";
   const latestDelivery = [...(conversation?.deliveries ?? [])].sort(
     (left, right) => right.version - left.version,
   )[0];
@@ -304,7 +306,7 @@ function Overview({
         <article className="overview-card">
           <header>
             <div className="overview-card-icon">
-              {latestAssessment?.passed ? (
+              {latestAssessment?.passed && !retrospective ? (
                 <CircleCheck size={17} />
               ) : (
                 <AlertCircle size={17} />
@@ -325,22 +327,31 @@ function Overview({
           {latestAssessment ? (
             <>
               <strong
-                className={`overview-status ${latestAssessment.passed ? "is-good" : "is-warning"}`}
+                className={`overview-status ${latestAssessment.passed && !retrospective ? "is-good" : "is-warning"}`}
               >
                 {latestAssessment.dimensions.reduce(
                   (sum, dimension) => sum + dimension.score,
                   0,
                 )}{" "}
                 / {latestAssessment.dimensions.length * 4 || 24} 分 ·{" "}
-                {assessmentLabel(latestAssessment.passed)}
+                {retrospective
+                  ? "独立诊断"
+                  : assessmentLabel(latestAssessment.passed)}
               </strong>
               <p className="overview-muted">
-                {latestAssessment.kind === "independent"
-                  ? "独立核查"
-                  : "规则核查"}{" "}
+                {retrospective
+                  ? "独立诊断"
+                  : latestAssessment.kind === "independent"
+                    ? "独立核查"
+                    : "规则核查"}{" "}
                 · {latestAssessment.findings.length} 条检查记录 · 版本{" "}
                 {latestAssessment.rubricVersion}
               </p>
+              {retrospective && (
+                <p className="overview-muted">
+                  {retrospectiveReviewDescription}
+                </p>
+              )}
               <div className="overview-breakdown">
                 {latestAssessment.dimensions.slice(0, 3).map((dimension) => (
                   <span key={dimension.key}>

@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "./api";
@@ -33,9 +39,11 @@ function mount(
   disabled = false,
   auto?: AutoModelStatus,
   binding?: TaskModelBinding,
+  extraModels: ModelOption[] = [],
 ) {
   const fetchModels = vi.spyOn(api, "models").mockResolvedValue({
     models: [
+      ...extraModels,
       available,
       {
         ...available,
@@ -79,6 +87,53 @@ async function openMenu() {
 }
 
 describe("ModelPicker", () => {
+  it("lists local Codex separately from platform and account API models", async () => {
+    const codex: ModelOption = {
+      ...available,
+      providerId: "codex:current-computer",
+      providerName: "当前电脑 · Codex CLI",
+      modelId: "gpt-6-sol",
+      displayName: "gpt-6-sol",
+      source: "builtin",
+    };
+    const platform: ModelOption = {
+      ...available,
+      providerId: "platform",
+      providerName: "平台模型",
+      modelId: "platform-model",
+      displayName: "平台研究模型",
+      source: "builtin",
+    };
+    const { onChange } = mount(false, undefined, undefined, [codex, platform]);
+    await openMenu();
+    const codexGroup = await screen.findByRole("group", {
+      name: "当前账号 · Codex CLI",
+    });
+    const option = within(codexGroup).getByRole("menuitemradio", {
+      name: /gpt-6-sol/,
+    });
+    expect(within(option).getByText("Codex CLI")).toBeInTheDocument();
+    expect(within(option).queryByText("平台模型")).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("group", { name: "平台模型" })).getAllByRole(
+        "menuitemradio",
+      ),
+    ).toHaveLength(1);
+    expect(
+      within(screen.getByRole("group", { name: "账户模型" })).getByRole(
+        "menuitemradio",
+        { name: /研究模型 团队模型/ },
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(option);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({
+      mode: "explicit",
+      providerId: codex.providerId,
+      modelId: codex.modelId,
+      source: "builtin",
+    });
+  });
+
   it("renders outside the clipping panel and selects only verified models", async () => {
     const { onChange } = mount();
     const menu = await openMenu();

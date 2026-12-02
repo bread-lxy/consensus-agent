@@ -25,8 +25,9 @@ export async function streamResearchEvents(
   id: string,
   callbacks: StreamCallbacks,
   signal: AbortSignal,
+  initialCursor = "",
 ): Promise<void> {
-  let cursor = "";
+  let cursor = /^\d+$/.test(initialCursor) ? initialCursor : "";
   let failures = 0;
   while (!signal.aborted) {
     try {

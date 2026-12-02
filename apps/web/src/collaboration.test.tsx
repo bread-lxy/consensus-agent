@@ -26,10 +26,11 @@ import { PlanEditor } from "./CollaborationControls";
 import { Markdown, TechnicalFailure } from "./components";
 import { selectEndpoint } from "./connection";
 import { draftKey, useStoredDraft } from "./conversation";
+import { emptyStream, eventsWithOperations, reduceStream } from "./model";
 import { QuestionsPanel } from "./QuestionsPanel";
 import { ResearchArtifacts } from "./ResearchArtifacts";
 import { ResearchProcess } from "./ResearchProcess";
-import { source } from "./test/fixtures";
+import { event, source } from "./test/fixtures";
 
 const time = "2026-11-28T00:00:00.000Z";
 const task: ResearchTask = {
@@ -316,6 +317,134 @@ describe("collaborative research controls", () => {
     await userEvent.click(screen.getByRole("button", { name: /已完成工作/ }));
     expect(screen.getByText(commentary.content)).toBeVisible();
   });
+  it("retains an expanded operation in place when it completes and text keeps streaming", () => {
+    const run = {
+      id: "77777777-7777-4777-8777-777777777777",
+      taskId: task.id,
+      kind: "research" as const,
+      status: "running" as const,
+      messageIds: [],
+      startedAt: time,
+      endedAt: null,
+      updatedAt: time,
+      activity: "正在读取并保存公开资料",
+      summary: "",
+    };
+    const started = {
+      ...event("1", "tool", {
+        runId: run.id,
+        operationId: "fetch-1",
+        name: "mcpToolCall",
+        tool: "source_fetch",
+        status: "running",
+      }),
+      timestamp: time,
+    };
+    let stream = reduceStream(emptyStream(), started);
+    const props = {
+      ...processProps,
+      conversation: { ...state, runs: [run], activeRunId: run.id },
+    };
+    const view = mount(
+      <ResearchProcess
+        {...props}
+        stream={{
+          ...processProps.stream,
+          events: eventsWithOperations(stream),
+        }}
+      />,
+    );
+    const row = view.container.querySelector<HTMLDetailsElement>(
+      ".timeline-operation",
+    )!;
+    row.open = true;
+    expect(row).toHaveAttribute("open");
+    stream = reduceStream(stream, {
+      ...event("2", "tool", { ...started.data, status: "completed" }),
+      timestamp: "2026-11-28T00:01:00.000Z",
+    });
+    for (let index = 3; index < 405; index++)
+      stream = reduceStream(
+        stream,
+        event(String(index), "agent.delta", { itemId: "answer", text: "内容" }),
+      );
+    view.rerender(
+      <ResearchProcess
+        {...props}
+        stream={{
+          ...processProps.stream,
+          events: eventsWithOperations(stream),
+        }}
+      />,
+    );
+    expect(view.container.querySelector(".timeline-operation")).toBe(row);
+    expect(row).toHaveAttribute("open");
+    expect(row.querySelector(".operation-running")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "查看全部执行记录（1 项）" }),
+    ).toBeVisible();
+    expect(view.container.querySelector(".work-current")).toHaveTextContent(
+      "已完成，等待助手继续回复",
+    );
+    expect(view.container.querySelector(".work-current-operation")).toBeNull();
+  });
+
+  it.each(["completed", "interrupted"] as const)(
+    "does not keep unfinished operations spinning after a run is %s",
+    async (status) => {
+      const run = {
+        id: "77777777-7777-4777-8777-777777777777",
+        taskId: task.id,
+        kind: "research" as const,
+        status,
+        messageIds: [],
+        startedAt: time,
+        endedAt: time,
+        updatedAt: time,
+        activity: "读取资料",
+        summary: "这轮工作已结束",
+      };
+      const view = mount(
+        <ResearchProcess
+          {...processProps}
+          task={{
+            ...task,
+            status: status === "completed" ? "completed" : "interrupted",
+          }}
+          conversation={{ ...state, runs: [run] }}
+          stream={{
+            ...processProps.stream,
+            events: [
+              {
+                ...event("1", "tool", {
+                  runId: run.id,
+                  operationId: "missing-finish",
+                  tool: "source_fetch",
+                  status: "running",
+                }),
+                timestamp: time,
+              },
+            ],
+          }}
+        />,
+      );
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: status === "completed" ? /已完成工作/ : /工作已中断/,
+        }),
+      );
+      expect(view.container.querySelector(".operation-running")).toBeNull();
+      expect(
+        view.container.querySelector(".timeline-operation .spin"),
+      ).toBeNull();
+      expect(
+        view.container.querySelector(".timeline-operation"),
+      ).toHaveTextContent(
+        status === "completed" ? "操作结束记录缺失" : "已中断",
+      );
+    },
+  );
+
   it("shows technical failure details while preserving the continue action", async () => {
     const retry = vi.fn();
     const detail =

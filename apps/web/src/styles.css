@@ -4761,22 +4761,33 @@ button {
   background: var(--canvas);
 }
 
+/* Keep the panel tree mounted while mobile CSS takes over its sizing. */
 .shell-mobile {
   display: flex;
-  flex-direction: column;
+  /* biome-ignore lint/complexity/noImportantStyles: Override the panel library horizontal inline layout on narrow screens. */
+  flex-direction: column !important;
   height: 100%;
   min-height: 0;
 }
 
-.shell-mobile > .shell-navigation {
-  height: auto;
-  flex-shrink: 0;
+.shell-mobile > [data-shell-panel="navigation"] {
+  /* biome-ignore lint/complexity/noImportantStyles: Mobile navigation height follows its content instead of the library panel percentage. */
+  flex: 0 0 auto !important;
 }
 
-.shell-mobile > .shell-content {
-  flex: 1;
-  min-height: 0;
+.shell-mobile > [data-shell-panel="main"] {
+  /* biome-ignore lint/complexity/noImportantStyles: The remaining mobile height belongs to the research panel. */
+  flex: 1 1 0 !important;
+}
+
+.shell-mobile .shell-navigation {
   height: auto;
+  width: 100%;
+}
+
+.shell-mobile .shell-content {
+  min-height: 0;
+  width: 100%;
 }
 
 .shell-navigation .sidebar {
