@@ -1,4 +1,5 @@
 import type { ModelSelection, ResearchTask } from "@consensus/contracts";
+import type { CodexConnectorBroker } from "./codex-connector/broker.js";
 import type { Repository } from "./db/repository.js";
 import { ModelAccessError } from "./model-errors.js";
 import type { BuiltinModel, ModelRegistry } from "./model-registry.js";
@@ -29,6 +30,7 @@ export class ModelAccess {
     private readonly registry: ModelRegistry,
     readonly trial: TrialProvider,
     private readonly server?: ServerProvider,
+    private readonly codex?: CodexConnectorBroker,
   ) {}
 
   async preferences(ownerId: string) {
@@ -132,6 +134,18 @@ export class ModelAccess {
         );
       return;
     }
+    if (
+      selection.source === "builtin" &&
+      selection.providerId.startsWith("codex:")
+    ) {
+      if (!this.codex) throw new ModelAccessError("Codex 连接尚未配置。");
+      await this.codex.assertSelectable(
+        ownerId,
+        selection.providerId,
+        selection.modelId,
+      );
+      return;
+    }
     if (selection.source === "custom")
       return this.registry.assertSelectable(ownerId, selection);
     if (selection.providerId === "platform-trial") {
@@ -228,9 +242,11 @@ export class ModelAccess {
         source:
           selection.source === "custom"
             ? "custom"
-            : selection.providerId === "platform-trial"
-              ? "trial"
-              : "server",
+            : selection.providerId.startsWith("codex:")
+              ? "codex"
+              : selection.providerId === "platform-trial"
+                ? "trial"
+                : "server",
       };
     }
     if (selected.source === "trial")
@@ -251,6 +267,10 @@ export class ModelAccess {
 
   async connection(task: ResearchTask): Promise<ProviderRuntimeOptions> {
     const binding = await this.bind(task);
+    if (binding.source === "codex")
+      throw new ModelAccessError(
+        "该任务使用 Codex 连接，必须由已配对的本机执行器运行。",
+      );
     if (binding.source === "custom") {
       const ownerId = task.ownerId!;
       const provider = await this.registry.getProvider(

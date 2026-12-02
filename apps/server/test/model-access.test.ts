@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import type { CodexConnectorBroker } from "../src/codex-connector/broker.js";
 import type { Repository } from "../src/db/repository.js";
 import { ModelAccess } from "../src/model-access.js";
 import type { ModelRegistry } from "../src/model-registry.js";
@@ -120,5 +121,73 @@ describe("account model selection", () => {
     expect(
       await access.connection((await repo.getTask(task.id))!),
     ).toMatchObject({ providerId: "own", apiKey: "fixture-only" });
+  });
+});
+
+describe("account Codex model selection", () => {
+  it("binds the paired account runtime without touching API credentials or trial quota", async () => {
+    const { repo, registry, trial } = fixture();
+    const ownerId = randomUUID();
+    const providerId = "codex:" + randomUUID();
+    const codex = { assertSelectable: vi.fn(async () => undefined) };
+    const access = new ModelAccess(
+      repo as unknown as Repository,
+      registry,
+      trial as unknown as TrialProvider,
+      undefined,
+      codex as unknown as CodexConnectorBroker,
+    );
+    const selection = {
+      mode: "explicit" as const,
+      source: "builtin" as const,
+      providerId,
+      modelId: "gpt-6-sol",
+    };
+    const task = await repo.createTask(
+      { question: "Codex binding test", language: "zh" },
+      { ownerId, modelSelection: selection },
+    );
+    await access.assertSelectable(ownerId, selection, task.id);
+    expect(await access.bind(task)).toMatchObject({
+      source: "codex",
+      providerId,
+      modelId: "gpt-6-sol",
+    });
+    expect(codex.assertSelectable).toHaveBeenCalledWith(
+      ownerId,
+      providerId,
+      "gpt-6-sol",
+    );
+    await expect(
+      access.connection((await repo.getTask(task.id))!),
+    ).rejects.toThrow("Codex");
+    expect(registry.apiKey).not.toHaveBeenCalled();
+    expect(trial.connection).not.toHaveBeenCalled();
+    expect(trial.budget.admit).not.toHaveBeenCalled();
+  });
+  it("rejects an offline connector without substituting a different model", async () => {
+    const { repo, registry, trial } = fixture();
+    const codex = {
+      assertSelectable: vi.fn(async () => {
+        throw new Error("connector offline");
+      }),
+    };
+    const access = new ModelAccess(
+      repo as unknown as Repository,
+      registry,
+      trial as unknown as TrialProvider,
+      undefined,
+      codex as unknown as CodexConnectorBroker,
+    );
+    await expect(
+      access.assertSelectable(randomUUID(), {
+        mode: "explicit",
+        source: "builtin",
+        providerId: "codex:" + randomUUID(),
+        modelId: "gpt-6-sol",
+      }),
+    ).rejects.toThrow("connector offline");
+    expect(registry.apiKey).not.toHaveBeenCalled();
+    expect(trial.connection).not.toHaveBeenCalled();
   });
 });

@@ -124,7 +124,10 @@ afterEach(async () => {
   await engine?.stop();
   engine = undefined;
 });
-async function readyFixture(reviewScore = 4) {
+async function readyFixture(
+  reviewScore = 4,
+  extraOptions: Partial<EngineOptions> = {},
+) {
   const prepared = await prepareResearch();
   const { repo, task } = prepared;
   repo.strategies.set("baseline", {
@@ -145,7 +148,10 @@ async function readyFixture(reviewScore = 4) {
     text: "",
     output: fixtureReview(await repo.getBundle(task.id), reviewScore),
   }));
-  engine = new ResearchEngine(repo as unknown as Repository, options);
+  engine = new ResearchEngine(repo as unknown as Repository, {
+    ...options,
+    ...extraOptions,
+  });
   await engine.start();
   // Startup recovers the fixture task. Assertions below count scheduling during the tested action.
   mock.queue.send.mockClear();
@@ -1752,4 +1758,165 @@ describe("evolution search prerequisites", () => {
     );
     expect(connection).toHaveBeenCalledWith(ownerId);
   });
+});
+
+describe("Codex connector research execution", () => {
+  it.each([
+    { legacyProviderOverwrite: false, retryStartup: false },
+    { legacyProviderOverwrite: true, retryStartup: false },
+    { legacyProviderOverwrite: false, retryStartup: true },
+  ])(
+    "switches the original task through acceptMessage without resuming an API thread: %j",
+    async ({ legacyProviderOverwrite, retryStartup }) => {
+      const providerId = "codex:" + randomUUID(),
+        ownerId = randomUUID();
+      const selection = {
+        mode: "explicit" as const,
+        source: "builtin" as const,
+        providerId,
+        modelId: "gpt-6-sol",
+      };
+      const startThread = vi.fn(async () => ({
+        threadId: "codex-author-thread",
+        model: "gpt-6-sol",
+        modelProvider: providerId,
+      }));
+      const resumeThread = vi.fn();
+      const remote = {
+        start: mock.start,
+        stop: mock.stop,
+        runTurn: mock.run,
+        review: mock.review,
+        startThread,
+        resumeThread,
+      };
+      const createRuntime = vi.fn(async () => remote);
+      const assertSelectable = vi.fn(async () => undefined);
+      const binding = {
+        providerId,
+        modelId: "gpt-6-sol",
+        displayName: "Codex",
+        source: "codex" as const,
+        selectedBy: selection,
+        boundAt: new Date().toISOString(),
+      };
+      // Match ModelAccess.bind(): selecting the next execution provider updates
+      // the task before native startup, which may fail and later be retried.
+      const bind = vi.fn(async () => {
+        await f.repo.updateTask(f.task.id, {
+          modelBinding: binding,
+          model: binding.modelId,
+          modelProvider: binding.providerId,
+        });
+        return binding;
+      });
+      const connection = vi.fn();
+      const f = await readyFixture(4, {
+        codexConnector: {
+          createRuntime,
+          assertSelectable,
+        } as unknown as NonNullable<EngineOptions["codexConnector"]>,
+        modelAccess: {
+          bind,
+          connection,
+          trial: { budget: { release: vi.fn(async () => undefined) } },
+        } as unknown as NonNullable<EngineOptions["modelAccess"]>,
+        publicOrigin: "https://research.example.test",
+      });
+      await f.repo.updateTask(f.task.id, {
+        ownerId,
+        threadId: "old-api-thread",
+        model: "previous-api-model",
+        modelProvider: "previous-api",
+        modelBinding: {
+          ...binding,
+          providerId: "previous-api",
+          modelId: "previous-api-model",
+          source: "server",
+          selectedBy: { mode: "auto" },
+        },
+      });
+      const conversation = new ConversationService(f.repo);
+      await conversation.acceptMessage(f.task.id, {
+        id: randomUUID(),
+        content: "使用 gpt-6-sol 完成原来的研究并保存核查结果。",
+        priority: "immediate",
+        model: selection,
+      });
+      expect(await f.repo.getTask(f.task.id)).toMatchObject({
+        modelProvider: "previous-api",
+        model: "previous-api-model",
+        modelSelection: selection,
+      });
+      await f.repo.saveEntity("research_plans", {
+        ...planContent,
+        id: randomUUID(),
+        taskId: f.task.id,
+        runId: null,
+        version: 1,
+        status: "approved",
+        createdAt: new Date().toISOString(),
+        approvedAt: new Date().toISOString(),
+        editedBy: "agent",
+      });
+      if (legacyProviderOverwrite)
+        await f.repo.updateTask(f.task.id, { modelProvider: providerId });
+      if (retryStartup) {
+        mock.start.mockRejectedValueOnce(
+          new Error("Connector disconnected during startup"),
+        );
+        await f.dispatch();
+        expect(await f.repo.getTask(f.task.id)).toMatchObject({
+          threadId: "old-api-thread",
+          modelProvider: providerId,
+        });
+        expect(
+          await f.repo.getSetting(
+            `runtime-thread-provider:${f.task.id}:old-api-thread`,
+          ),
+        ).toBe("previous-api");
+        expect(resumeThread).not.toHaveBeenCalled();
+      }
+      await f.dispatch();
+      expect(connection).not.toHaveBeenCalled();
+      expect(createRuntime).toHaveBeenCalledWith(
+        ownerId,
+        providerId,
+        expect.objectContaining({
+          taskId: f.task.id,
+          model: "gpt-6-sol",
+          mcp: expect.objectContaining({
+            url: "https://research.example.test/mcp/" + f.task.id,
+            roleTokens: expect.objectContaining({
+              reviewer: expect.any(String),
+            }),
+          }),
+        }),
+        expect.any(Function),
+      );
+      expect(startThread).toHaveBeenCalledTimes(1);
+      expect(resumeThread).not.toHaveBeenCalled();
+      expect(mock.review).toHaveBeenCalled();
+      const saved = (await f.repo.getTask(f.task.id))!;
+      expect(saved.id).toBe(f.task.id);
+      expect(saved.status).toBe("completed");
+      expect(saved.modelProvider).toBe(providerId);
+      expect(saved.threadId).toBe("codex-author-thread");
+      expect(
+        await f.repo.getSetting(
+          `runtime-thread-provider:${f.task.id}:codex-author-thread`,
+        ),
+      ).toBe(providerId);
+      expect(
+        (await f.repo.getBundle(f.task.id)).assessments.some(
+          (a) => a.kind === "independent",
+        ),
+      ).toBe(true);
+      expect(
+        (await conversation.state(f.task.id)).deliveries.some(
+          (delivery) => delivery.kind === "report",
+        ),
+      ).toBe(true);
+    },
+  );
 });

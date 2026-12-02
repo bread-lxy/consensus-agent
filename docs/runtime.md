@@ -1,4 +1,4 @@
-# 模型 API 运行时
+# 模型执行连接
 
 生产研究运行时使用 Vercel AI SDK，将 OpenAI-compatible Chat Completions 和 Anthropic Messages 适配为统一的模型会话接口。服务端负责流式回合、工具调用、中断、超时和用量事件；研究工具通过任务令牌连接本服务的 Streamable HTTP MCP 端点。
 
@@ -19,9 +19,17 @@
 
 服务端也可以通过 `MODEL_API_KEY`、`MODEL_BASE_URL`、`MODEL_PROTOCOL` 和 `BUILTIN_MODELS` 提供默认模型目录。没有默认 API Key 时，用户仍然可以使用自己账户中已经验证的 provider。
 
-## 旧协议代码
+## 当前账号 Codex CLI
 
-仓库保留 `runtime/codex.ts` 和生成的协议类型，用于历史测试和数据迁移参考。生产入口 `engine.ts`、标题服务和策略评估只创建 `AiSdkRuntime`，Docker 镜像不包含 Codex 可执行文件，也不读取 `CODEX_EXECUTABLE`、`CODEX_HOME` 或本机登录状态。
+模型设置提供账户专属的 Codex 连接器。云端仍保存原研究任务、证据、计划、报告版本和评估记录，并执行研究队列与预算管理。本机通过出站 WSS 连接接收该账户的模型执行请求，调用官方 Codex App Server；官方 ChatGPT 登录记录留在原位置，不转换成 API Key，也不复制到云端。
+
+管理员构建应用后，本机执行 `pnpm codex:connect pair --server https://YOUR_API_ORIGIN --code-stdin`，通过标准输入提供网页生成的一次性连接码。连接码十分钟后失效，使用后立即失效。连接器专用凭证保存在 D 盘配置文件，云端只保存其摘要。执行 `pnpm codex:connect run --config D:/AgentData/consensus-agent/codex-connector/config.json` 后，网页登录同一账户即可在模型列表选择该设备实际可用的模型。电脑和连接程序必须在线；连接关闭或授权撤销时显示具体原因，研究记录保留，不自动改用其他模型。
+
+连接器只接受明确的运行时方法和同一任务的线程，云端不能指定本机程序或任意文件路径。MCP 仅连接已配对的 HTTPS 来源和当前任务，独立核查使用单独的只读角色令牌。部署在 Render 时公开来源使用 `RENDER_EXTERNAL_URL`；其他托管环境设置 `CODEX_CONNECTOR_PUBLIC_ORIGIN`，值必须是精确 HTTPS origin。
+
+原生搜索的开始、完成、查询与时间记录由执行事件写入数据库。`native_search_record` 只能登记真实完成事件，并检查采样计划与共识冻结的先后顺序。协议未返回完整结果集合时，记录明确标注该限制；来源正文仍须通过 `source_fetch` 获取。作者线程和独立评审线程沿用原引擎的报告保存与评估接口。
+
+这条连接运行现有研究 Agent。独立沙箱中的候选代码与对照评测继续使用其部署要求，不会因为连接了 Codex 就视为可执行。
 
 ## 工具安全
 

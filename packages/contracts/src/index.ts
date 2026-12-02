@@ -52,7 +52,7 @@ export const ResearchTask = z.object({
       providerId: z.string(),
       modelId: z.string(),
       displayName: z.string(),
-      source: z.enum(["custom", "trial", "server"]),
+      source: z.enum(["custom", "trial", "server", "codex"]),
       selectedBy: ModelSelection,
       boundAt: z.string().datetime(),
     })
@@ -258,6 +258,7 @@ export type EntityKind =
   | "sampling_plans"
   | "propositions"
   | "search_records"
+  | "native_searches"
   | "source_links"
   | "research_work"
   | "report_outlines"

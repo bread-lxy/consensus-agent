@@ -1,8 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { api } from "./api";
+import { api, type CodexConnectorSummary } from "./api";
 import { ModelSettings } from "./ModelSettings";
 import type { AutoModelStatus, ModelProviderSummary } from "./modelTypes";
 
@@ -36,7 +42,9 @@ function mount(
     source: "none",
     message: "平台体验尚未配置，请添加账户模型。",
   },
+  connectors: CodexConnectorSummary[] = [],
 ) {
+  vi.spyOn(api, "codexConnectors").mockResolvedValue({ connectors });
   vi.spyOn(api, "modelProviders").mockResolvedValue({ providers });
   vi.spyOn(api, "models").mockResolvedValue({
     models: [],
@@ -52,7 +60,7 @@ function mount(
       <ModelSettings open onOpenChange={vi.fn()} />
     </QueryClientProvider>,
   );
-  return { invalidate };
+  return { invalidate, client };
 }
 
 describe("ModelSettings", () => {
@@ -231,5 +239,106 @@ describe("ModelSettings", () => {
     await userEvent.click(screen.getByRole("button", { name: "测试并保存" }));
     await waitFor(() => expect(update).toHaveBeenCalledOnce());
     expect(update.mock.calls[0]?.[1].profile).toEqual({});
+  });
+});
+
+describe("Codex account connections", () => {
+  const connector: CodexConnectorSummary = {
+    id: "desktop-connection",
+    name: "我的研究电脑",
+    online: true,
+    authenticated: true,
+    models: [{ id: "gpt-6-sol", displayName: "gpt-6-sol" }],
+    statusMessage: "Codex 已连接",
+  };
+
+  it("creates a temporary pairing code without collecting ChatGPT credentials", async () => {
+    const create = vi.spyOn(api, "createCodexPairing").mockResolvedValue({
+      code: "one-time-pairing-code-for-test",
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    });
+    const user = userEvent.setup();
+    const copy = vi.spyOn(navigator.clipboard, "writeText");
+    mount();
+    await user.click(await screen.findByRole("button", { name: "生成连接码" }));
+    expect(create).toHaveBeenCalledOnce();
+    const code = await screen.findByRole("textbox", { name: "一次性连接码" });
+    expect(code).toHaveValue("one-time-pairing-code-for-test");
+    expect(code).toHaveAttribute("readonly");
+    await user.click(screen.getByRole("button", { name: "复制连接码" }));
+    expect(copy).toHaveBeenCalledWith("one-time-pairing-code-for-test");
+    expect(
+      screen.queryByPlaceholderText("填写服务商提供的 API Key"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/ChatGPT 登录凭证留在本机/)).toBeInTheDocument();
+  });
+
+  it("shows the account's actual models and refreshes the picker when the connector goes offline", async () => {
+    const { client, invalidate } = mount([], undefined, [connector]);
+    expect(await screen.findByText("我的研究电脑")).toBeInTheDocument();
+    expect(screen.getByText("gpt-6-sol")).toBeInTheDocument();
+    expect(screen.getByText("已连接")).toBeInTheDocument();
+    invalidate.mockClear();
+    client.setQueryData(["codex-connectors"], {
+      connectors: [
+        { ...connector, online: false, lastSeenAt: "2026-12-02T04:00:00Z" },
+      ],
+    });
+    await screen.findByText("离线");
+    expect(
+      screen.queryByLabelText("我的研究电脑 可用模型"),
+    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["models"] }),
+    );
+  });
+
+  it("requires confirmation naming the exact computer before revoking", async () => {
+    const revoke = vi
+      .spyOn(api, "revokeCodexConnector")
+      .mockResolvedValue({ revoked: true });
+    mount([], undefined, [connector]);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "撤销 我的研究电脑 的连接" }),
+    );
+    const confirmation = screen.getByRole("group", {
+      name: "确认撤销 我的研究电脑",
+    });
+    expect(revoke).not.toHaveBeenCalled();
+    expect(
+      within(confirmation).getByText(/该电脑将不能继续执行/),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      within(confirmation).getByRole("button", { name: "取消" }),
+    );
+    expect(revoke).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "撤销 我的研究电脑 的连接" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "确认撤销" }));
+    await waitFor(() =>
+      expect(revoke).toHaveBeenCalledWith(
+        "desktop-connection",
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("marks expired codes and requires generating a fresh code", async () => {
+    vi.spyOn(api, "createCodexPairing").mockResolvedValue({
+      code: "expired-code",
+      expiresAt: new Date(Date.now() - 1000).toISOString(),
+    });
+    mount();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "生成连接码" }),
+    );
+    expect(
+      await screen.findByText("连接码已过期，请重新生成。"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制连接码" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "重新生成连接码" }),
+    ).toBeEnabled();
   });
 });
