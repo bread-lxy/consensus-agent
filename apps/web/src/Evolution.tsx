@@ -20,7 +20,6 @@ import { type FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAccount } from "./account";
 import { Empty, ErrorNotice, Loading, Modal } from "./components";
-import { isPagesDeployment } from "./connection";
 import {
   ArtifactChanges,
   Evaluation,
@@ -251,21 +250,6 @@ export function Evolution() {
               <p>
                 当前工作区暂时无法执行演化计划。你仍可查看已有实验和版本记录。
               </p>
-              {isPagesDeployment() && (
-                <>
-                  <p>
-                    如果你已在这台电脑上使用本机工作区，可以在那里创建计划。两个工作区的账户和研究记录分别保存。
-                  </p>
-                  <a
-                    className="text-button"
-                    href="http://127.0.0.1:4311/evolution"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    打开本机工作区
-                  </a>
-                </>
-              )}
             </section>
           )}
           <Tabs.Root

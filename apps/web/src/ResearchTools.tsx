@@ -234,7 +234,7 @@ function SettingsForm({ initial }: { initial: ResearchToolSettings }) {
                 启用 Docling 文件解析
               </label>
               <p className="research-field-hint">
-                用于复杂 PDF、表格与扫描件。需要本机研究服务已安装解析组件。
+                提取复杂 PDF、表格与扫描件中的文字和结构。
               </p>
             </div>
           </div>

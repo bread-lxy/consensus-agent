@@ -18,7 +18,13 @@ Agent 使用现有模型进行推理，不包含模型训练。模型负责选�
 
 ## 快速开始
 
-运行环境需要 Node.js 24、pnpm 11.25、PostgreSQL 17 和 Docker。复制 `.env.example` 为 `.env`，至少设置：
+打开[云端工作区](https://bread-lxy.github.io/consensus-agent/)，注册或登录账户，在「模型设置」与「研究工具」中配置已有服务，然后创建研究。电脑与手机使用同一个入口，任务、证据和配置按账户保存在云端。
+
+部署者使用 Render Web Service 和 Neon PostgreSQL，GitHub Pages 提供网页入口。配置步骤见[云端部署说明](docs/cloud-deployment.md)和[Pages 说明](docs/github-pages.md)。当前 Render 部署的 RSI 实验执行尚未接通，状态与使用说明见[RSI 使用与验证](docs/rsi-usage.md)。
+
+## 开发环境
+
+开发环境需要 Node.js 24、pnpm 11.25 和 PostgreSQL 17。容器集成测试另外需要 Docker，可通过仓库 CI 执行。复制 `.env.example` 为 `.env`，至少设置：
 
 ```dotenv
 DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/consensus_agent
@@ -36,14 +42,14 @@ pnpm dev
 
 服务端默认监听 `http://127.0.0.1:4311`，网页默认监听 `http://127.0.0.1:4310`。首次打开网页时创建工作区账号，再在“模型设置”中填写模型提供商和 API Key。密钥只在服务端加密保存，不会返回浏览器。
 
-生产环境使用 Docker Compose：
+在自行管理的云服务器部署时，可以使用 Docker Compose：
 
 ```powershell
 Copy-Item .env.example .env
 docker compose --env-file .env -f docker-compose.prod.yml up -d --build
 ```
 
-云主机和 HTTPS 配置见[部署说明](docs/cloud-deployment.md)。GitHub Pages 构建见[Pages 说明](docs/github-pages.md)。
+开发服务由开发者手动启动和停止。项目已移除 Windows 登录自启、后台守护和自动启动 Docker 的功能；保留 `pnpm ops uninstall-startup` 用于清理旧安装。
 
 ## 研究任务
 
@@ -57,7 +63,7 @@ docker compose --env-file .env -f docker-compose.prod.yml up -d --build
 
 ## Agent RSI
 
-侧栏「RSI 自进化」管理候选版本、实际修改、经验、实验用量和审核操作。当前实现固定模型权重，支持 Task 与 Meta 程序共同演化；新任务在人工启用后使用对应代码版本。运行需要可用的 Docker 镜像、账户模型和搜索服务。普通研究继续使用已有运行方式。
+侧栏「RSI 自进化」管理候选版本、实际修改、经验、实验用量和审核操作。当前实现固定模型权重，支持 Task 与 Meta 程序共同演化；新任务在人工启用后使用对应代码版本。实验运行需要部署者提供隔离执行服务，并使用账户模型和搜索服务。当前 Render 部署尚未接入云端执行器，普通研究继续使用已有运行方式。
 
 [使用与验证](docs/rsi-usage.md) · [实现与验收](docs/rsi-implementation.md) · [研究依据](docs/rsi-research.md) · [官方复现记录](docs/rsi-reproduction.md)。软件验证已通过，真实行业多代能力实验尚未完成，当前没有质量提升或 SOTA 成绩。
 

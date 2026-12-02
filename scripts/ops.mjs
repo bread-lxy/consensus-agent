@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { mkdir, rename, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
 import { manageService } from "./service.mjs";
@@ -22,6 +22,18 @@ const { positionals, values } = parseArgs({
 });
 const command = positionals[0];
 const dataDir = resolve(values["data-dir"]);
+if (
+  [
+    "start",
+    "status",
+    "install-startup",
+    "uninstall-startup",
+    "supervise",
+  ].includes(command)
+) {
+  await manageService(command, { dataDir });
+  process.exit(0);
+}
 const envPath = process.env.CONSENSUS_ENV_FILE ?? join(dataDir, ".env");
 if (existsSync(envPath)) process.loadEnvFile(envPath);
 const databaseUrl = new URL(
@@ -62,17 +74,7 @@ function run(args, { input, output } = {}) {
     });
   });
 }
-if (
-  [
-    "start",
-    "status",
-    "install-startup",
-    "uninstall-startup",
-    "supervise",
-  ].includes(command)
-) {
-  await manageService(command, { dataDir, envPath });
-} else if (command === "backup") {
+if (command === "backup") {
   const directory = join(dataDir, "backups");
   await mkdir(directory, { recursive: true });
   const file = join(
@@ -150,5 +152,5 @@ if (
   console.log(JSON.stringify({ api: await response.json(), dataDir }));
 } else
   throw new Error(
-    "Commands: start | status | install-startup | uninstall-startup | doctor | backup | restore --file PATH --database NEW_DATABASE",
+    "Local maintenance commands: status | uninstall-startup | doctor | backup | restore --file PATH --database NEW_DATABASE",
   );

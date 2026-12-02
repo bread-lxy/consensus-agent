@@ -40,7 +40,7 @@ export function normalizeEndpoint(value: string): string {
     url.protocol !== "https:" &&
     !(url.protocol === "http:" && isLoopbackOrigin(url.origin))
   ) {
-    throw new Error("远程服务需要 HTTPS；本机服务可以使用 HTTP。");
+    throw new Error("研究服务的公网地址需要使用 HTTPS。");
   }
   return url.origin;
 }
