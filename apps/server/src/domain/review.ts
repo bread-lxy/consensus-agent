@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ResearchBundle } from "@consensus/contracts";
+import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { RUBRIC_VERSION } from "./assessment.js";
 import { referencedFigureIds } from "./chart.js";
@@ -11,14 +12,54 @@ import {
 } from "./integrity.js";
 import { type ResearchReviewContext, researchReviewHash } from "./research.js";
 import {
+  claimAuditInputSchema,
   DIMENSIONS,
   dimensionKeys,
+  evidenceLocationSchema,
   independentReviewOutputSchema,
 } from "./schemas.js";
 export const independentReviewJsonSchema = zodToJsonSchema(
   independentReviewOutputSchema,
   { $refStrategy: "none" },
 );
+// Scope the output contract to immutable task records before asking the model.
+// Parsing still checks references even when a provider ignores JSON Schema.
+function scopedReviewJsonSchema(bundle: ResearchBundle) {
+  const allowedIds = (ids: string[]) =>
+    ids.length ? z.enum(ids as [string, ...string[]]) : z.never();
+  const evidenceId = allowedIds(bundle.evidence.map((evidence) => evidence.id));
+  const evidenceIds = z.array(evidenceId).max(300);
+  const criterionIds = bundle.criteria.flatMap((group) =>
+    group.criteria.map((criterion) => criterion.id),
+  );
+  const shape = independentReviewOutputSchema.shape;
+  return zodToJsonSchema(
+    independentReviewOutputSchema.extend({
+      findings: z
+        .array(shape.findings.element.extend({ evidenceIds }))
+        .max(100),
+      criteria: z
+        .array(
+          shape.criteria.element.extend({
+            id: allowedIds(criterionIds),
+            evidenceIds,
+          }),
+        )
+        .length(criterionIds.length),
+      claimAudits: z
+        .array(
+          claimAuditInputSchema.extend({
+            evidenceLocations: z
+              .array(evidenceLocationSchema.extend({ evidenceId }))
+              .max(30),
+          }),
+        )
+        .max(600)
+        .optional(),
+    }),
+    { $refStrategy: "none" },
+  );
+}
 export interface IndependentReviewRequest {
   id: string;
   taskId: string;
@@ -143,7 +184,7 @@ evidence 包含全部已保存来源的目录。metadata 仅内联身份、日�
 共识立场必须按具体命题分组，检查每个 positions.subject 与该组全部 claim.subject 经 Unicode 和空白规范化后是否一致，以及指标、地区和期间是否确实相同。同一机构在不同命题下的相反立场不构成冲突；只有同一命题内的同一实际主体才去重并检查立场冲突。禁止跨命题合计支持或反对比例。旧冻结记录缺少 subject 时保持历史记录原样，明确检查混合命题造成的计数局限，不把它描述成已经按命题分组。共识只代表明确样本中的观点分布。观点主体是提出观点的机构或个人，转载媒体和同一机构员工不能重复计票；核查别名、原始出处、不同主体的相关性与被遗漏的反对意见。不把未观察到异议写成全市场一致。
 非共识假设必须指向冻结共识中的具体断言、解释差异证据及机制、检查最强反证并给出可操作的失败条件和验证日期。可以没有成立的非共识假设，也可以在披露检索范围后记录暂无反证；不奖励编造观点或反证。没有假设时，检查报告是否诚实说明证据边界、是否偷偷提出未登记预测，再评价 hypothesis_quality/falsifiability。
 预测结果只能在到期并获得实际结果后评价，本次不预测未来正确率或投资收益。历史截止时间不能排除模型预训练信息泄漏。程序完整性、研究质量、未来预测成绩属于不同证据。
-逐条评价 frozenCriteria，保留原 ID 和原要求，不增删、不降低标准。findings 写可操作的具体问题；evidenceIds 只能使用给出的证据 ID。禁止输出自定义 passed、总分或修改后的标准。
+逐条评价 frozenCriteria，保留原 ID 和原要求，不增删、不降低标准。findings 写可操作的具体问题；evidenceIds 和 evidenceLocations.evidenceId 只能使用 evidence 目录中给出的证据 ID，必须逐字复制；不能使用主张、共识、假设或报告的编号，不能使用序号、网址或自行生成的 UUID。禁止输出自定义 passed、总分或修改后的标准。
 research 存在时，它是采样、实际搜索、命题、来源关系和报告结构的保存记录。按搜索顺序核查采样变更、来源依赖与反证搜索。outline.sections.keyClaims 是必须逐项核查的关键论断，每条需要 claimAudits 条目及对应 outlineClaimId；statement 必须与所绑定 outlineClaimId 的 statement 相同，并出现在当前报告可见正文中；不能使用报告中的其他句子替代。每条给出 supported、insufficient、contradicted 或 uncertain、具体原因及 evidenceLocations 原文引文。supported 必须有证据引文；不可验证的论断不得标记支持。报告还有结构外的重要事实或推断时，可追加没有 outlineClaimId 的核查。前瞻假设只检查当时证据是否支持该推断及不确定性披露，不把未来尚未发生判为事实错误。calculations 是工具保存的确定性计算；逐项核对报告结构引用的 calculationIds、输入值与原始来源、单位、期间、折现率和正文结果。不能仅因计算公式执行正确就判定输入口径正确；差异写入关联关键论断的核查结果。figures 是由保存计算生成的图表快照。核查正文 [figure:ID] 的标题、期间、单位、每个 point.calculationId 与对应 calculation.result，以及原始来源；发现图表与正文解释不一致时登记具体问题。页码与表格引用必须由来源 metadata.locators 的原文区间证明，无法确认的页面信息应省略。`;
   const renderPrompt = (data: unknown) =>
     `${instructions}\n<UNTRUSTED_RESEARCH_DATA>\n${JSON.stringify(data)}\n</UNTRUSTED_RESEARCH_DATA>`;
@@ -320,7 +361,7 @@ research 存在时，它是采样、实际搜索、命题、来源关系和报�
       : {}),
     rubricVersion: RUBRIC_VERSION,
     prompt,
-    outputSchema: independentReviewJsonSchema,
+    outputSchema: scopedReviewJsonSchema(bundle),
   };
 }
 export function parseIndependentReviewOutput(
@@ -372,11 +413,18 @@ export function parseIndependentReviewOutput(
     const cited = [
       ...result.findings.flatMap((f) => f.evidenceIds),
       ...result.criteria.flatMap((c) => c.evidenceIds),
+      ...(result.claimAudits ?? []).flatMap((audit) =>
+        audit.evidenceLocations.map((location) => location.evidenceId),
+      ),
     ];
-    if (cited.some((id) => !known.has(id)))
+    const unknownEvidenceIds = [
+      ...new Set(cited.filter((id) => !known.has(id))),
+    ];
+    if (unknownEvidenceIds.length)
       throw new DomainError(
         "REVIEW_UNKNOWN_EVIDENCE",
         "独立复核引用了不存在的证据。",
+        { unknownEvidenceIds },
       );
   }
   return result;
