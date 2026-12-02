@@ -22,8 +22,13 @@ jobs:
       - name: Build the pinned cloud runner
         run: docker build -f experiments/cloud-runner/Dockerfile -t consensus-cloud-runner .
       - name: Verify the deployed isolation policy
-        run: >-
-          docker run --rm --memory 512m --cpus 1
-          --security-opt seccomp=unconfined --security-opt apparmor=unconfined
-          --entrypoint python consensus-cloud-runner
-          -c 'import asyncio; from isolation import self_test; print(asyncio.run(self_test()))'
+        run: |
+          docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            --entrypoint /usr/bin/setpriv consensus-cloud-runner \
+            --reuid=65532 --regid=65532 --clear-groups \
+            /usr/bin/unshare --user --map-root-user --net --pid --ipc --uts --fork \
+            /usr/local/bin/python -c 'import os; os.chroot("/sandbox"); print("namespace chroot passed")'
+          docker run --rm --memory 512m --cpus 1 \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            --entrypoint python consensus-cloud-runner \
+            -c 'import asyncio; from isolation import self_test; print(asyncio.run(self_test()))'
