@@ -10,6 +10,8 @@
 
 验证：本次专用 PostgreSQL 容器上全套506项测试通过，随后补充旧模式兼容检查并通过64项后端回归。最终面板通过23项网页回归、全仓类型检查及生产/Pages构建。真实Chrome检查1440×1000、1100×800、390×844、320×640及1440×600，逐一查看截图；验证选择、切换、关闭、刷新恢复及实际提交请求。较小窗口允许研究区滚动，选项区独立滚动，自由填写和提交保持可见。截图与检查记录位于 apps/web/output/playwright/interactions（不提交模拟任务图片）。这组测试不代表模型研究质量。发布及真实模型准备阶段另行核查。
 
+功能提交2da0504的GitHub checks通过507项测试，模型集成及Pages发布通过。本机和Render健康接口、Pages版本清单均核实对应提交，本机数据库与队列就绪。启动项改用本次检出；备份保存到D:/AgentData/consensus-agent/backups/consensus-2026-12-02T02-58-17.787Z.dump。本机2个旧模板任务已升级，14项历史回答/批准计划的内容哈希不变；本机未配置模型，升级任务保持等待模型服务。线上账户的免费模型已实际生成创新药授权交易计划并停在批准前。后续提示明确解释“至今”的年份，准备状态文案统一为分析主题与已有要求。
+
 Source: D:/Projects/consensus-agent. Private repository: https://github.com/bread-lxy/consensus-agent.
 
 The complete web/API research agent uses official Codex 0.172.0 with the existing account, scoped MCP tools, public sources, PostgreSQL/Drizzle/pg-boss, frozen criteria and consensus, falsifiable hypotheses, independent review, revisions, strategy evaluation and report exports. No model training.

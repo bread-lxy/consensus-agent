@@ -143,7 +143,7 @@ function WorkActivity({
   const confirmationReceived =
     run.status === "waiting_user" && !waitingForInput;
   const activeFallback: Record<WorkRun["kind"], string> = {
-    clarification: "正在整理需要你确认的研究范围问题",
+    clarification: "正在分析研究主题和已有要求",
     planning: "正在形成可确认的研究计划",
     research: "正在检索公开资料并整理证据",
     review: "正在核查报告、引用和待验证判断",
