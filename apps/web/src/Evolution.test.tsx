@@ -73,6 +73,28 @@ async function acknowledgeDialog(name: string) {
 }
 
 describe("Evolution account workspace", () => {
+  it("keeps cloud execution failures in the workspace without local deployment links", async () => {
+    const start = vi.spyOn(evolutionApi, "start");
+    mount(
+      evolutionFixture({
+        available: false,
+        message: "请启动 Docker 并构建 HyperAgents 镜像。",
+      }),
+    );
+    await screen.findByRole("heading", { name: "自进化实验暂不可用" });
+    expect(screen.getByRole("button", { name: "创建演化计划" })).toBeDisabled();
+    expect(screen.getByRole("tab", { name: "版本与改动" })).toBeEnabled();
+    expect(document.body).not.toHaveTextContent(
+      /Docker|HyperAgents|本机工作区/,
+    );
+    expect(
+      Array.from(document.querySelectorAll("a[href]")).some((link) =>
+        /127\.0\.0\.1|localhost/.test(link.getAttribute("href") ?? ""),
+      ),
+    ).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("creates a bounded plan only after explicit budget acknowledgement", async () => {
     const start = vi.spyOn(evolutionApi, "start").mockResolvedValue(testRun);
     mount(evolutionFixture({ runs: [] }));
