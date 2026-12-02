@@ -6,11 +6,12 @@ import {
   randomUUID,
   sign,
 } from "node:crypto";
-import { createWebSocketStream, WebSocket } from "ws";
+import { PassThrough } from "node:stream";
+import { WebSocket } from "ws";
 import { z } from "zod";
 import type { ExecutionSession } from "./execution.js";
 
-export const evolutionProtocol = "consensus-evolution/1";
+export const evolutionProtocol = "consensus-evolution/2";
 export const hyperagentsCommit = "59a68f672dfb92c74aeb7e61535d776fb36e172d";
 const healthSchema = z.object({
   status: z.literal("ready"),
@@ -151,16 +152,46 @@ export class CloudEvolutionRunner {
       handshakeTimeout: 90000,
       followRedirects: false,
     });
-    const stream = createWebSocketStream(socket);
+    const stream = new PassThrough();
     stream.on("error", () => undefined);
+    stream.on("drain", () => socket.resume());
+    let completed = false;
     const abort = () => socket.terminate();
     signal.addEventListener("abort", abort, { once: true });
     const completion = new Promise<void>((resolve, reject) => {
+      socket.on("message", (data, binary) => {
+        try {
+          if (completed)
+            throw new Error("Cloud runner sent output after completion");
+          if (binary) {
+            // The trusted runner always forwards candidate output as binary.
+            // A candidate cannot forge a text-frame completion acknowledgement.
+            if (!stream.write(data)) socket.pause();
+            return;
+          }
+          z.object({
+            type: z.literal("completed"),
+            protocol: z.literal(evolutionProtocol),
+          })
+            .strict()
+            .parse(JSON.parse(data.toString()));
+          completed = true;
+          stream.end();
+          resolve();
+          socket.close(1000);
+        } catch (error) {
+          reject(error);
+          stream.destroy(
+            error instanceof Error ? error : new Error(String(error)),
+          );
+          socket.terminate();
+        }
+      });
       socket.once("error", reject);
       socket.once("close", (code) => {
         signal.removeEventListener("abort", abort);
-        if (code === 1000) resolve();
-        else
+        stream.end();
+        if (!completed)
           reject(
             new Error("云端执行连接已中断，实验进度已保存", {
               cause: new Error(

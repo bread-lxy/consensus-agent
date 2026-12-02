@@ -33,6 +33,16 @@ const result = {
 let server: Server | undefined;
 let sockets: WebSocketServer | undefined;
 
+function output(socket: WebSocket, packet: unknown) {
+  socket.send(Buffer.from(JSON.stringify(packet) + "\n"));
+}
+
+function complete(socket: WebSocket) {
+  socket.send(
+    JSON.stringify({ type: "completed", protocol: evolutionProtocol }),
+  );
+}
+
 async function fixture(
   onConnection: (socket: WebSocket) => void,
   health: unknown = healthy,
@@ -117,16 +127,15 @@ describe("authenticated cloud evolution transport", () => {
         const packet = JSON.parse(data.toString());
         received.push(packet);
         if (packet.ticket)
-          socket.send(
-            JSON.stringify({
-              jsonrpc: "2.0",
-              id: 1,
-              method: "model.complete",
-              params: { messages: [] },
-            }) + "\n",
-          );
+          output(socket, {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "model.complete",
+            params: { messages: [] },
+          });
         else {
-          socket.send(JSON.stringify(result) + "\n");
+          output(socket, result);
+          complete(socket);
           socket.close(1000);
         }
       }),
@@ -172,13 +181,11 @@ describe("authenticated cloud evolution transport", () => {
   it("rejects unapproved host operations before invoking any handler", async () => {
     const { cloud } = await fixture((socket) =>
       socket.once("message", () =>
-        socket.send(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "credentials.read",
-          }) + "\n",
-        ),
+        output(socket, {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "credentials.read",
+        }),
       ),
     );
     const handler = vi.fn();
@@ -215,7 +222,7 @@ describe("authenticated cloud evolution transport", () => {
   it("rejects an interrupted socket even if it emitted a success packet", async () => {
     const { cloud } = await fixture((socket) =>
       socket.once("message", () => {
-        socket.send(JSON.stringify(result) + "\n");
+        output(socket, result);
         socket.close(1011);
       }),
     );
@@ -233,19 +240,17 @@ describe("authenticated cloud evolution transport", () => {
   it("preserves a structured candidate failure for subsequent diagnosis", async () => {
     const { cloud } = await fixture((socket) =>
       socket.once("message", () => {
-        socket.send(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            method: "worker.result",
-            params: {
-              status: "error",
-              error: {
-                code: "WorkerError",
-                message: "Candidate must retain both programs",
-              },
+        output(socket, {
+          jsonrpc: "2.0",
+          method: "worker.result",
+          params: {
+            status: "error",
+            error: {
+              code: "WorkerError",
+              message: "Candidate must retain both programs",
             },
-          }) + "\n",
-        );
+          },
+        });
         socket.close(1011);
       }),
     );
@@ -258,5 +263,60 @@ describe("authenticated cloud evolution transport", () => {
         5000,
       ),
     ).rejects.toThrow("Candidate must retain both programs");
+  });
+
+  it("requires runner completion even after a normal socket close", async () => {
+    const { cloud } = await fixture((socket) =>
+      socket.once("message", () => {
+        output(socket, result);
+        socket.close(1000);
+      }),
+    );
+    await expect(
+      executeWorker(
+        { image: "unused", cloud },
+        input,
+        vi.fn(),
+        undefined,
+        5000,
+      ),
+    ).rejects.toThrow("连接已中断");
+  });
+
+  it("finishes after trusted completion without waiting for a proxy to close", async () => {
+    const { cloud } = await fixture((socket) =>
+      socket.once("message", () => {
+        output(socket, result);
+        complete(socket);
+        socket.terminate();
+      }),
+    );
+    expect(
+      await executeWorker(
+        { image: "unused", cloud },
+        input,
+        vi.fn(),
+        undefined,
+        5000,
+      ),
+    ).toMatchObject({ prediction: "fixture" });
+  });
+
+  it("does not treat candidate output as a trusted completion frame", async () => {
+    const { cloud } = await fixture((socket) =>
+      socket.once("message", () => {
+        output(socket, { type: "completed", protocol: evolutionProtocol });
+        socket.close(1000);
+      }),
+    );
+    await expect(
+      executeWorker(
+        { image: "unused", cloud },
+        input,
+        vi.fn(),
+        undefined,
+        5000,
+      ),
+    ).rejects.toThrow("协议无效");
   });
 });

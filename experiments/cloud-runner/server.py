@@ -22,7 +22,7 @@ from cryptography.exceptions import InvalidSignature
 from isolation import MAX_LINE, MAX_OUTPUT, check_workspace_size, launch, reset_workspace, self_test, stop
 
 UPSTREAM = '59a68f672dfb92c74aeb7e61535d776fb36e172d'
-PROTOCOL = 'consensus-evolution/1'
+PROTOCOL = 'consensus-evolution/2'
 log = logging.getLogger('cloud-runner')
 
 
@@ -167,7 +167,9 @@ class Runner:
                 total += len(line)
                 if len(line) > MAX_LINE or total > MAX_OUTPUT:
                     raise ValueError('Worker output exceeded its limit')
-                await socket.send_str(line.decode())
+                # Binary frames carry untrusted candidate output. Only this
+                # process can send the text-frame completion acknowledgement.
+                await socket.send_bytes(line)
             await process.wait()
             if process.returncode != 0:
                 raise RuntimeError('Isolated worker exited unsuccessfully: ' + errors.decode(errors='replace')[-2000:])
@@ -203,6 +205,7 @@ class Runner:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             reset_workspace()
+        await socket.send_json({'type': 'completed', 'protocol': PROTOCOL})
         await socket.close(code=1000)
 
     async def startup(self, _app):
