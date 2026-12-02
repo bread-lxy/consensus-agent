@@ -105,6 +105,7 @@ async def self_test():
         path = ROOT / 'dev' / name
         if not path.exists():
             os.mknod(path, stat.S_IFCHR | 0o666, os.makedev(1, minor))
+        os.chmod(path, 0o666)
     reset_workspace()
     process = await launch(15, '/usr/local/bin/python', '-B', '-c', SELF_TEST)
     try:
