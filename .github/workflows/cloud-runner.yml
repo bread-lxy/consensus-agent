@@ -37,6 +37,11 @@ jobs:
             --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
             --entrypoint python consensus-cloud-runner \
             -c 'import asyncio; from isolation import self_test; print(asyncio.run(self_test()))'
+      - name: Verify authenticated execution and descendant inheritance
+        run: |
+          docker run --rm --memory 512m --cpus 1 \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            --entrypoint python consensus-cloud-runner -m unittest -v test_runner
       - name: Publish the verified deployment image
         if: github.event_name != 'pull_request'
         env:
