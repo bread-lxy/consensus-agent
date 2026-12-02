@@ -1,4 +1,5 @@
 export * from "./conversation.js";
+export * from "./evolution.js";
 export * from "./models.js";
 
 import { z } from "zod";
@@ -61,6 +62,7 @@ export const ResearchTask = z.object({
   threadId: z.string().nullable(),
   turnId: z.string().nullable(),
   strategyVersion: z.string(),
+  agentRevisionId: z.string().uuid().optional(),
   revision: z.number().int().nonnegative(),
   reportMarkdown: z.string(),
   error: z.string().nullable(),

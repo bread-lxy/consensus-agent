@@ -36,6 +36,20 @@
       "when": 1796148000000,
       "tag": "0004_figure_images",
       "breakpoints": false
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796227200000,
+      "tag": "0005_agent_evolution",
+      "breakpoints": false
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796227201000,
+      "tag": "0006_evolution_clocks",
+      "breakpoints": false
     }
   ]
 }

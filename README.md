@@ -12,7 +12,8 @@ Agent 使用现有模型进行推理，不包含模型训练。模型负责选�
 - 生成非共识假设，记录偏离的共识、证据、作用机制、最强反证、失败条件和验证日期。
 - 程序完整性检查与独立复核会话。复核只能读取已保存证据，不能修改研究记录。
 - 研究计划、用户追问、任务恢复、交付物快照和历史版本。
-- RSI 评估：对证据覆盖、引用正确性、共识边界、假设可证伪性和报告完整性进行评分，并通过固定任务集评估候选研究策略。
+- 研究质量评估：对证据覆盖、引用正确性、共识边界、假设可证伪性和报告完整性进行评分，并通过固定任务集评估候选研究策略。
+- Agent RSI：持久保存研究与改进器代码，在隔离容器内生成后代，进行固定预算对照，并由用户审核正式启用。
 - 账号隔离、模型提供商配置、REST API、SSE 事件流和 Markdown、JSON、CSV、PDF 导出。
 
 ## 快速开始
@@ -54,6 +55,12 @@ docker compose --env-file .env -f docker-compose.prod.yml up -d --build
 
 完整操作步骤见[使用说明](docs/usage.md)，研究评估规则见[评估说明](docs/evaluation.md)。
 
+## Agent RSI
+
+侧栏「RSI 自进化」管理候选版本、实际修改、经验、实验用量和审核操作。当前实现固定模型权重，支持 Task 与 Meta 程序共同演化；新任务在人工启用后使用对应代码版本。运行需要可用的 Docker 镜像、账户模型和搜索服务。普通研究继续使用已有运行方式。
+
+[使用与验证](docs/rsi-usage.md) · [实现与验收](docs/rsi-implementation.md) · [研究依据](docs/rsi-research.md) · [官方复现记录](docs/rsi-reproduction.md)。软件验证已通过，真实行业多代能力实验尚未完成，当前没有质量提升或 SOTA 成绩。
+
 ## API
 
 网页登录后，可以调用 `POST /api/auth/token` 获取当前账号的访问令牌。后续请求使用 `Authorization: Bearer <token>`。
@@ -70,6 +77,11 @@ docker compose --env-file .env -f docker-compose.prod.yml up -d --build
 | `GET /api/research/:id/export?format=pdf`    | 导出报告                           |
 | `POST /api/strategies/propose`               | 生成候选研究策略                   |
 | `POST /api/strategies/:id/evaluate`          | 执行固定任务集评估                 |
+| `GET /api/evolution`                         | 当前账户的演化版本、实验与经验     |
+| `POST /api/evolution/runs`                   | 创建固定预算演化实验               |
+| `POST /api/evolution/revisions/:id/approve`  | 审核具体内容指纹的候选版本         |
+| `POST /api/evolution/revisions/:id/activate` | 启用已审核版本                     |
+| `POST /api/evolution/rollback`               | 恢复历史版本                       |
 | `GET /api/evaluations/:id`                   | 查看评估进度和结果                 |
 | `POST /api/strategies/:id/activate`          | 启用通过评估的策略                 |
 
@@ -86,7 +98,9 @@ apps/server/src/strategies.ts  候选策略和固定任务集评估
 apps/server/src/app.ts         认证、REST、SSE 和导出接口
 apps/web/                      React 研究工作区
 packages/contracts/            前后端共享数据结构
-evals/                         RSI 任务定义和评估规范
+apps/server/src/evolution/    Agent 版本、经验、实验、隔离执行及发布控制
+experiments/hyperagents/       官方基座、执行器与复现工具
+evals/                         研究任务定义和评估规范
 ```
 
 ## 检查与维护

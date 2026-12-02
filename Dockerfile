@@ -13,6 +13,7 @@ COPY apps ./apps
 COPY packages ./packages
 COPY scripts ./scripts
 COPY evals ./evals
+COPY experiments/hyperagents ./experiments/hyperagents
 COPY hackathon/report-demo ./hackathon/report-demo
 RUN pnpm install --frozen-lockfile
 RUN pnpm build

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
@@ -15,11 +15,15 @@ import { type Job, PgBoss } from "pg-boss";
 import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
 import { ResearchService } from "./domain/index.js";
+import { modelConfigurationHash } from "./evolution/models.js";
+import type { EvolutionRepository } from "./evolution/repository.js";
+import type { EvolutionWorker } from "./evolution/worker.js";
 import type { ModelAccess } from "./model-access.js";
 import { modelAccessError } from "./model-errors.js";
 import type { BuiltinModel, ModelRegistry } from "./model-registry.js";
 import { conversationPrompt, researchPrompt } from "./prompts.js";
 import { RepositoryCheckpointStore } from "./runtime/checkpoints.js";
+import type { ResearchLoop } from "./runtime/external.js";
 import {
   AiSdkRuntime,
   type ProviderRuntimeOptions,
@@ -200,6 +204,59 @@ function retryableFailure(error: unknown): boolean {
 }
 
 export class ResearchEngine {
+  private evolution?: { store: EvolutionRepository; worker: EvolutionWorker };
+  attachEvolution(store: EvolutionRepository, worker: EvolutionWorker) {
+    this.evolution = { store, worker };
+  }
+  private async evolutionRun(taskId: string) {
+    if (!this.evolution) return null;
+    const mapping = await this.repo.getSetting<{
+      ownerId: string;
+      runId: string;
+    }>("evolution-task:" + taskId);
+    if (!mapping) return null;
+    const run = await this.evolution.store.getRun(
+      mapping.ownerId,
+      mapping.runId,
+    );
+    if (!run) throw new Error("演化实验不存在");
+    return run;
+  }
+  private async admitEvolution(
+    taskId: string,
+    kind: "model" | "tool",
+    operationId: string,
+  ) {
+    const run = await this.evolutionRun(taskId);
+    if (!run) return;
+    if (!["running", "queued"].includes(run.status))
+      throw new Error("演化实验已暂停或终止");
+    if (run.usage.elapsedMs >= run.budget.maxWallTimeMinutes * 60000)
+      throw new Error("演化实验已达到累计执行时间上限");
+    await this.evolution!.store.consumeUsage(
+      run.ownerId,
+      run.id,
+      taskId + ":" + kind + ":" + operationId,
+      kind === "model" ? { modelRequests: 1 } : { toolCalls: 1 },
+    );
+  }
+  async pauseEvolutionTask(taskId: string) {
+    this.active
+      .get(taskId)
+      ?.controller.abort(new Error("Evolution experiment paused"));
+    const jobs = await this.boss.findJobs<ResearchJob>(queueName, {
+      key: taskId,
+    });
+    const pending = jobs
+      .filter((job) => ["created", "retry", "active"].includes(job.state))
+      .map((job) => job.id);
+    if (pending.length) await this.boss.cancel(queueName, pending);
+    await this.repo.updateTask(taskId, {
+      status: "interrupted",
+      phase: "演化实验已暂停，进度保留",
+    });
+  }
+
   private readonly boss: PgBoss;
   private readonly domain: ResearchService;
   private readonly conversation: ConversationService;
@@ -400,6 +457,22 @@ export class ResearchEngine {
       ...((await this.options.modelAccess?.trialBuiltin(ownerId)) ?? []),
     ];
   }
+  async assertEvolutionReady(ownerId: string): Promise<void> {
+    if (!this.options.toolSettings)
+      throw Object.assign(new Error("演化研究需要账户搜索配置服务"), {
+        statusCode: 503,
+      });
+    const tools = await this.options.toolSettings.connection(ownerId);
+    if (
+      !(["tavily", "exa"] as const).some(
+        (name) => tools.providers[name].enabled && tools.providers[name].apiKey,
+      )
+    )
+      throw Object.assign(
+        new Error("演化研究需要先为当前账户配置 Tavily 或 Exa 搜索 API"),
+        { statusCode: 422 },
+      );
+  }
   /** RSI uses one explicit configured connection for both arms of its fixed comparison. */
   async strategyModel(ownerId: string): Promise<{
     selection: ModelSelection;
@@ -499,6 +572,7 @@ export class ResearchEngine {
     model?: string,
     provider?: Omit<ProviderRuntimeOptions, "model" | "mcp" | "onEvent">,
     delegationConcurrency = 3,
+    researchLoop?: ResearchLoop,
   ) {
     const selected = provider ?? this.options.defaultProvider;
     if (!selected?.apiKey) throw new Error("尚未配置可用的模型 API Key");
@@ -511,6 +585,17 @@ export class ResearchEngine {
       ...selected,
       model: selectedModel,
       delegationConcurrency,
+      researchLoop,
+      ...(taskId
+        ? {
+            beforeRequest: async () => {
+              await this.admitEvolution(taskId, "model", randomUUID());
+              await selected.beforeRequest?.();
+            },
+            beforeTool: async (_name: string, operationId: string) =>
+              this.admitEvolution(taskId, "tool", operationId),
+          }
+        : {}),
       ...(taskId
         ? { checkpoints: new RepositoryCheckpointStore(this.repo, taskId) }
         : {}),
@@ -548,11 +633,36 @@ export class ResearchEngine {
         : 3;
     if (this.options.modelAccess) {
       const connection = await this.options.modelAccess.connection(task);
+      const experiment = await this.evolutionRun(taskId);
+      if (
+        experiment &&
+        modelConfigurationHash(connection) !==
+          experiment.models.research.configurationHash
+      )
+        throw new Error("实验绑定的模型配置已变化，必须暂停核查");
+      const mapping = await this.repo.getSetting<{ revisionId: string }>(
+        "evolution-task:" + taskId,
+      );
+      const revisionId = task.agentRevisionId ?? mapping?.revisionId;
+      let researchLoop: ResearchLoop | undefined;
+      if (revisionId) {
+        if (!task.ownerId || !this.evolution)
+          throw new Error("Agent 版本执行器未配置");
+        const revision = await this.evolution.store.getRevision(
+          task.ownerId,
+          revisionId,
+        );
+        if (!revision) throw new Error("研究绑定的 Agent 版本不存在");
+        const status = await this.evolution.worker.status();
+        if (!status.available) throw new Error(status.message);
+        researchLoop = this.evolution.worker.researchLoop(revision);
+      }
       return this.runtime(
         taskId,
         connection.model,
         connection,
         delegationConcurrency,
+        researchLoop,
       );
     }
     const selection = task.modelSelection;
@@ -726,9 +836,24 @@ export class ResearchEngine {
       nextPass: run.nextPass,
     };
     const previous = this.budgetTails.get(taskId) ?? Promise.resolve();
-    const next = previous.then(() =>
-      this.repo.setSetting("execution-usage:" + taskId, snapshot),
-    );
+    const next = previous.then(async () => {
+      await this.repo.setSetting("execution-usage:" + taskId, snapshot);
+      const experiment = await this.evolutionRun(taskId);
+      if (experiment) {
+        await this.evolution!.store.recordElapsed(
+          experiment.ownerId,
+          experiment.id,
+          "research:" + taskId,
+          snapshot.elapsedMs!,
+        );
+        const current = await this.evolution!.store.getRun(
+          experiment.ownerId,
+          experiment.id,
+        );
+        if (current && !["queued", "running"].includes(current.status))
+          run.controller.abort(new Error("演化实验已暂停或达到资源上限"));
+      }
+    });
     this.budgetTails.set(
       taskId,
       next.catch((error) => {
@@ -739,7 +864,30 @@ export class ResearchEngine {
     );
     return next;
   }
-  private accountUsage(taskId: string, event: RuntimeEvent) {
+  private async accountUsage(taskId: string, event: RuntimeEvent) {
+    if (event.method === "model/usage") {
+      const experiment = await this.evolutionRun(taskId);
+      if (experiment) {
+        const amount = record(event.params).tokens;
+        if (
+          typeof amount !== "number" ||
+          !Number.isSafeInteger(amount) ||
+          amount < 0
+        ) {
+          experiment.status = "paused";
+          experiment.pauseReason = "模型未提供可核验的 token 用量";
+          await this.evolution!.store.saveRun(experiment);
+          throw new Error(experiment.pauseReason);
+        }
+        await this.evolution!.store.recordUsage(
+          experiment.ownerId,
+          experiment.id,
+          taskId + ":tokens:" + String(record(event.params).requestId),
+          { tokens: amount },
+        );
+      }
+      return;
+    }
     const run = this.active.get(taskId);
     if (!run?.budget) return;
     const params = record(event.params);
@@ -1540,6 +1688,9 @@ export class ResearchEngine {
 
   private async execute(job: Job<ResearchJob>) {
     const { taskId, message } = job.data;
+    const experiment = await this.evolutionRun(taskId);
+    if (experiment && !["queued", "running"].includes(experiment.status))
+      return;
     const task = await this.repo.getTask(taskId);
     if (!task || task.status === "cancelled") return;
     const controller = new AbortController();
@@ -1636,6 +1787,14 @@ export class ResearchEngine {
       waitingForUser: false,
       wakeRequested: false,
     });
+    const evolutionHeartbeat = experiment
+      ? setInterval(() => {
+          void this.persistBudget(taskId).catch((error) =>
+            controller.abort(error),
+          );
+        }, 5000)
+      : undefined;
+    evolutionHeartbeat?.unref();
     let cleanupError: unknown;
     let activeAtCleanup: ActiveResearch | undefined;
     try {
@@ -1931,6 +2090,7 @@ export class ResearchEngine {
       }
     } finally {
       clearTimeout(durationTimer);
+      clearInterval(evolutionHeartbeat);
       job.signal.removeEventListener("abort", abort);
       const active = this.active.get(taskId);
       activeAtCleanup = active;

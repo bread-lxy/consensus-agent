@@ -6,6 +6,7 @@ import {
   GitBranch,
   Plug,
   Settings,
+  Sprout,
   Wrench,
 } from "lucide-react";
 import { useState } from "react";
@@ -24,6 +25,7 @@ import { api } from "./api";
 import { ConnectionPage } from "./ConnectionPage";
 import { ErrorNotice, Loading } from "./components";
 import { getEndpoint, hasFixedEndpoint, isPagesDeployment } from "./connection";
+import { Evolution } from "./Evolution";
 import { ShellLayout } from "./layout";
 import { ModelSettings } from "./ModelSettings";
 import { messageOf } from "./model";
@@ -152,6 +154,10 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
                 <Wrench size={16} />
                 研究工具
               </NavLink>
+              <NavLink to="/evolution">
+                <Sprout size={16} />
+                RSI 自进化
+              </NavLink>
               <NavLink to="/strategies">
                 <GitBranch size={16} />
                 研究方法与评估
@@ -221,6 +227,7 @@ function Workspace({ onConnection }: { onConnection?: () => void }) {
             <Route path="/research" element={<ResearchList />} />
             <Route path="/research/:id" element={<ResearchDetail />} />
             <Route path="/strategies" element={<Strategies />} />
+            <Route path="/evolution" element={<Evolution />} />
             <Route path="/tools" element={<ResearchTools />} />
             <Route path="*" element={<Navigate to="/research" replace />} />
           </Routes>

@@ -630,3 +630,64 @@ describe("durable official Agent runtime", () => {
     });
   });
 });
+
+describe("versioned research execution", () => {
+  it("executes the bound research program with durable tools while keeping review on the fixed runtime", async () => {
+    const { store } = checkpointStore();
+    const beforeTool = vi.fn(async () => undefined);
+    const researchLoop = vi.fn(
+      async (
+        context: import("../src/runtime/external.js").ResearchLoopContext,
+      ) => {
+        const tool = context.tools.research_state!;
+        const call = {
+          toolCallId: "inherited-call",
+          messages: context.messages,
+          abortSignal: context.signal,
+          context: undefined,
+        };
+        await tool.execute!({}, call);
+        await tool.execute!({}, call);
+        const messages = [
+          {
+            role: "assistant" as const,
+            content: "Versioned research completed",
+          },
+        ];
+        await context.checkpoint([...context.messages, ...messages]);
+        return {
+          fullStream: new ReadableStream({
+            start(controller) {
+              controller.enqueue({
+                type: "text-delta",
+                text: "Versioned research completed",
+              });
+              controller.close();
+            },
+          }),
+          text: Promise.resolve("Versioned research completed"),
+          finishReason: Promise.resolve("stop"),
+          responseMessages: Promise.resolve(messages),
+        };
+      },
+    );
+    model(() => response('{"reviewed":true}'));
+    const instance = runtime({ checkpoints: store, beforeTool, researchLoop });
+    const thread = await instance.startThread();
+    const result = await instance.runTurn({
+      threadId: thread.threadId,
+      prompt: "Execute the approved research version",
+    });
+    expect(result.text).toBe("Versioned research completed");
+    expect(researchLoop).toHaveBeenCalledTimes(1);
+    expect(beforeTool).toHaveBeenCalledTimes(1);
+    expect(fixture.calls).toHaveLength(1);
+    await instance.review({ prompt: "Independently review saved evidence" });
+    expect(researchLoop).toHaveBeenCalledTimes(1);
+    expect(fixture.requests).toHaveLength(1);
+    expect(fixture.requests[0]?.tools.map((t) => t.function.name)).toEqual([
+      "evidence_list",
+    ]);
+    await instance.stop();
+  });
+});

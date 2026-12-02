@@ -105,7 +105,7 @@ beforeEach(() => {
 function setup() {
   const repo = new MemoryRepository();
   const baseline: StrategyVersion = {
-    id: "baseline",
+    id: "baseline-v1",
     name: "当前测试策略",
     instructions: "用于软件测试的固定当前研究指令。",
     status: "active",
@@ -120,7 +120,7 @@ function setup() {
     name: "候选测试策略",
     instructions: "用于软件测试的固定候选研究指令。",
     status: "candidate",
-    parentId: "baseline",
+    parentId: "baseline-v1",
     evaluation: null,
   };
   repo.strategies.set(baseline.id, baseline);
@@ -166,7 +166,7 @@ function priorRun(repo: MemoryRepository): StrategyEvaluationRun {
   return {
     id: randomUUID(),
     candidateStrategyId: "old-candidate",
-    baselineStrategyId: "baseline",
+    baselineStrategyId: "baseline-v1",
     tasksetVersion: evaluationTaskset.version,
     evaluatorVersion: EVALUATOR_VERSION,
     generationModel: "fixture-generator",
@@ -177,7 +177,7 @@ function priorRun(repo: MemoryRepository): StrategyEvaluationRun {
     pairs: [],
     candidateInstructionsHash: sha256("old fixture"),
     baselineInstructionsHash: sha256(
-      repo.strategies.get("baseline")!.instructions,
+      repo.strategies.get("baseline-v1")!.instructions,
     ),
     tasksetHash: tasksetHash(),
     optimizerSawHoldout: false,
@@ -270,7 +270,7 @@ describe("candidate proposal isolation", () => {
     );
     expect(result.strategy.status).toBe("candidate");
     expect(result.strategy.evaluation).toBeNull();
-    expect(repo.strategies.get("baseline")!.status).toBe("active");
+    expect(repo.strategies.get("baseline-v1")!.status).toBe("active");
     expect(mock.thread.mock.calls[0]?.[0]).toMatchObject({ review: true });
   });
   it("keeps proposals untested when there are no development observations", async () => {
@@ -318,7 +318,7 @@ describe("evaluation job preparation", () => {
       stranger = randomUUID();
     expect(
       (await service.list(stranger)).map((strategy) => strategy.id),
-    ).toEqual(["baseline"]);
+    ).toEqual(["baseline-v1"]);
     await expect(service.evaluate("candidate", stranger)).rejects.toMatchObject(
       { statusCode: 404 },
     );
@@ -458,7 +458,7 @@ describe("evaluation job preparation", () => {
     await expect(
       service.activate("candidate", randomUUID(), ownerId),
     ).rejects.toMatchObject({ statusCode: 404 });
-    expect(repo.strategies.get("baseline")!.status).toBe("active");
+    expect(repo.strategies.get("baseline-v1")!.status).toBe("active");
     expect(repo.strategies.get("candidate")!.status).toBe("candidate");
   });
 });
