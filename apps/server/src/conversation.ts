@@ -278,7 +278,7 @@ export class ConversationService {
     input: ConversationMessageInput,
   ): Promise<{ message: ConversationMessage; changed: boolean }> {
     const value = ConversationMessageInput.parse(input);
-    return this.serial(taskId, async (repo) => {
+    return this.serial(taskId, async (repo, task) => {
       const existing = (
         await repo.listEntities<ConversationMessage>(
           taskId,
@@ -324,9 +324,18 @@ export class ConversationService {
       if (value.model) {
         await repo.updateTask(taskId, {
           modelSelection: value.model,
-          model: value.model.mode === "explicit" ? value.model.modelId : null,
-          modelProvider:
-            value.model.mode === "explicit" ? value.model.providerId : null,
+          // A new selection is a request; the existing thread still belongs to
+          // its previous provider until the engine starts the replacement.
+          ...(!task.threadId
+            ? {
+                model:
+                  value.model.mode === "explicit" ? value.model.modelId : null,
+                modelProvider:
+                  value.model.mode === "explicit"
+                    ? value.model.providerId
+                    : null,
+              }
+            : {}),
         });
       }
       await this.schedule(repo, taskId);

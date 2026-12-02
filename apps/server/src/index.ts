@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { eq } from "drizzle-orm";
 import { createApp } from "./app.js";
+import { CodexConnectorBroker } from "./codex-connector/broker.js";
 import { builtinModels, config, projectRoot } from "./config.js";
 import { Repository } from "./db/repository.js";
 import { users } from "./db/schema.js";
@@ -64,16 +65,21 @@ const trial = new TrialProvider(repo, modelRegistry, {
   maxConcurrent: config.TRIAL_MAX_CONCURRENT_RESEARCH,
   requestsPerMinute: config.TRIAL_REQUESTS_PER_MINUTE,
 });
+const codexConnector = new CodexConnectorBroker(repo);
 const modelAccess = new ModelAccess(
   repo,
   modelRegistry,
   trial,
   options.defaultProvider,
+  codexConnector,
 );
 const engine = new ResearchEngine(repo, {
   ...options,
   modelRegistry,
   modelAccess,
+  codexConnector,
+  publicOrigin:
+    config.CODEX_CONNECTOR_PUBLIC_ORIGIN ?? config.RENDER_EXTERNAL_URL,
 });
 const titles = new TitleService(
   repo,
@@ -106,6 +112,7 @@ engine.onTaskFinished = async (taskId) => {
 };
 const charts = new ChartService(repo, { dataDir: config.DATA_DIR });
 const app = await createApp({
+  codexConnector,
   evolution,
   evolutionPublicKey: cloudRunner ? evolutionSigner.publicKey : undefined,
   charts,
@@ -167,6 +174,7 @@ async function shutdown() {
   await evolution.stop();
   await titles.stop();
   await engine.stop();
+  await codexConnector.close();
   await app.close();
   await repo.close();
 }

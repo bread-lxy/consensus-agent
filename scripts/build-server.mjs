@@ -31,7 +31,10 @@ await build({
   absWorkingDir: dirname(
     fileURLToPath(new URL("../package.json", import.meta.url)),
   ),
-  entryPoints: ["apps/server/src/index.ts"],
+  entryPoints: {
+    index: "apps/server/src/index.ts",
+    "codex-connector": "apps/server/src/codex-connector/cli.ts",
+  },
   outdir: "apps/server/dist",
   bundle: true,
   platform: "node",

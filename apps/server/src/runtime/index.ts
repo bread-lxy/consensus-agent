@@ -17,3 +17,15 @@ export {
   ProviderRuntime,
 } from "./provider.js";
 export { RpcError, StdioRpcClient } from "./rpc.js";
+
+/** Execution lifecycle shared by direct API and account-scoped Codex connectors. */
+export type ResearchRuntime = Pick<
+  import("./provider.js").AiSdkRuntime,
+  | "start"
+  | "stop"
+  | "status"
+  | "startThread"
+  | "resumeThread"
+  | "runTurn"
+  | "review"
+>;

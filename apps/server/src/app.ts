@@ -17,6 +17,8 @@ import staticFiles from "@fastify/static";
 import Fastify from "fastify";
 import { ZodError, z } from "zod";
 import { Auth, Username } from "./auth.js";
+import type { CodexConnectorBroker } from "./codex-connector/broker.js";
+import { registerCodexConnectorRoutes } from "./codex-connector/routes.js";
 import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
 import type { ChartService } from "./domain/chart.js";
@@ -29,6 +31,7 @@ import { exportMarkdown } from "./report-markdown.js";
 import { type ToolSettings, ToolSettingsInput } from "./tool-settings.js";
 
 export interface ApplicationServices {
+  codexConnector?: CodexConnectorBroker;
   evolution?: EvolutionService;
   evolutionPublicKey?: { protocol: string; key: string };
   repo: Repository;
@@ -114,6 +117,12 @@ export async function createApp(services: ApplicationServices) {
     return user;
   };
   registerEvolutionRoutes(app, services.evolution, currentAccount);
+  if (services.codexConnector)
+    await registerCodexConnectorRoutes(
+      app,
+      services.codexConnector,
+      currentAccount,
+    );
   const ownedTask = async (
     request: Parameters<typeof auth.user>[0],
     id: string,

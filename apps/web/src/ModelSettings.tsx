@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
+  Copy,
   LoaderCircle,
+  Monitor,
   Pencil,
   Plus,
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api } from "./api";
+import { api, type CodexConnectorPairing } from "./api";
 import { ErrorNotice, Loading, Modal } from "./components";
 import { ModelConnectionForm, ProfileSummary } from "./ModelConnectionForm";
 import { formatDate, messageOf } from "./model";
@@ -99,9 +101,10 @@ export function ModelSettings({
       wide
       onOpenChange={onOpenChange}
       title="模型设置"
-      description="API Key 由研究服务加密保存。Auto 优先使用账户默认模型，否则使用平台免费体验。"
+      description="连接当前电脑的 Codex，或添加模型 API。研究任务中可选择所需模型。"
     >
       <div className="model-settings">
+        <CodexConnectorSettings active={open} />
         <section className="model-auto-summary" aria-label="Auto 模型设置">
           <div className="model-settings-row-title">
             <strong>Auto</strong>
@@ -262,6 +265,231 @@ export function ModelSettings({
         )}
       </div>
     </Modal>
+  );
+}
+
+function CodexConnectorSettings({ active }: { active: boolean }) {
+  const client = useQueryClient();
+  const [pairing, setPairing] = useState<CodexConnectorPairing>();
+  const [expired, setExpired] = useState(false);
+  const [revokeId, setRevokeId] = useState<string>();
+  const connectors = useQuery({
+    queryKey: ["codex-connectors"],
+    queryFn: api.codexConnectors,
+    enabled: active,
+    refetchInterval: active ? 5_000 : false,
+  });
+  const list = connectors.data?.connectors ?? [];
+  const stateKey = list
+    .map(
+      ({ id, online, authenticated, models }) =>
+        `${id}:${online}:${authenticated}:${models.map((model) => model.id).join(",")}`,
+    )
+    .join(";");
+  const lastState = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!active || lastState.current === stateKey) return;
+    lastState.current = stateKey;
+    // The normal model picker consumes this same account's live connector models.
+    void client.invalidateQueries({ queryKey: ["models"] });
+    void client.invalidateQueries({ queryKey: ["runtime"] });
+  }, [active, client, stateKey]);
+  useEffect(() => {
+    if (!pairing) return;
+    setExpired(false);
+    const timer = window.setTimeout(
+      () => setExpired(true),
+      Math.max(0, Date.parse(pairing.expiresAt) - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [pairing]);
+  const createPairing = useMutation({
+    mutationFn: api.createCodexPairing,
+    onSuccess: setPairing,
+    onError: (reason) => toast.error(messageOf(reason)),
+  });
+  const revoke = useMutation({
+    mutationFn: api.revokeCodexConnector,
+    onSuccess: () => {
+      setRevokeId(undefined);
+      for (const key of ["codex-connectors", "models", "runtime"])
+        void client.invalidateQueries({ queryKey: [key] });
+      toast.success("已撤销电脑连接");
+    },
+    onError: (reason) => toast.error(messageOf(reason)),
+  });
+  const copyCode = async () => {
+    if (!pairing || expired) return;
+    try {
+      await navigator.clipboard.writeText(pairing.code);
+      toast.success("连接码已复制");
+    } catch {
+      toast.error("无法自动复制，请选中连接码手动复制。");
+    }
+  };
+  return (
+    <section
+      className="codex-connector-settings"
+      aria-labelledby="codex-connector-title"
+    >
+      <div className="codex-connector-heading">
+        <div>
+          <h3 id="codex-connector-title">
+            <Monitor size={18} aria-hidden="true" />
+            当前电脑 · Codex CLI
+          </h3>
+          <p>
+            使用本机 Codex 已登录的 ChatGPT
+            账号执行研究，报告和核查结果保存到网页中的原任务。
+          </p>
+        </div>
+        <button
+          type="button"
+          className="button button-small"
+          onClick={() => createPairing.mutate()}
+          disabled={createPairing.isPending}
+        >
+          {createPairing.isPending && (
+            <LoaderCircle size={15} className="spin" />
+          )}
+          {pairing ? "重新生成连接码" : "生成连接码"}
+        </button>
+      </div>
+      <p className="codex-connector-note">
+        执行期间，电脑和研究连接程序需要保持在线。ChatGPT 登录凭证留在本机。
+      </p>
+      {pairing && (
+        <fieldset className="codex-pairing" aria-label="电脑连接码">
+          <div className="field">
+            <label htmlFor="codex-pairing-code">一次性连接码</label>
+            <div className="codex-pairing-code">
+              <input
+                id="codex-pairing-code"
+                type="text"
+                readOnly
+                value={pairing.code}
+                spellCheck={false}
+                autoComplete="off"
+                onFocus={(event) => event.currentTarget.select()}
+              />
+              <button
+                type="button"
+                className="button button-small"
+                onClick={() => void copyCode()}
+                disabled={expired}
+                aria-label="复制连接码"
+              >
+                <Copy size={15} />
+                复制
+              </button>
+            </div>
+          </div>
+          <p role="status">
+            {expired
+              ? "连接码已过期，请重新生成。"
+              : `有效期至 ${formatDate(pairing.expiresAt, true)}`}
+          </p>
+          {!expired && (
+            <p>
+              在这台电脑的研究连接程序中输入连接码。连接成功后，在研究对话的模型菜单中选择
+              Codex CLI 下的模型。
+            </p>
+          )}
+        </fieldset>
+      )}
+      {connectors.isPending ? (
+        <p className="codex-connector-note" role="status">
+          <LoaderCircle size={14} className="spin" />
+          正在检查电脑连接…
+        </p>
+      ) : connectors.isError ? (
+        <ErrorNotice
+          message={messageOf(connectors.error)}
+          retry={() => void connectors.refetch()}
+        />
+      ) : list.length === 0 ? (
+        <p className="codex-connector-empty">
+          尚未连接电脑。生成连接码后，可关联这台电脑的 Codex 账号。
+        </p>
+      ) : (
+        <ul className="codex-connector-list">
+          {list.map((connector) => {
+            const ready = connector.online && connector.authenticated;
+            return (
+              <li key={connector.id}>
+                <div className="codex-connector-row">
+                  <div className="codex-connector-identity">
+                    <strong>{connector.name}</strong>
+                    <span
+                      className={`codex-connector-status${ready ? " is-ready" : ""}`}
+                    >
+                      {ready && <CheckCircle2 size={14} aria-hidden="true" />}
+                      {ready
+                        ? "已连接"
+                        : connector.online
+                          ? "Codex 未就绪"
+                          : "离线"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => setRevokeId(connector.id)}
+                    disabled={revoke.isPending}
+                    aria-label={`撤销 ${connector.name} 的连接`}
+                  >
+                    撤销连接
+                  </button>
+                </div>
+                {connector.statusMessage && <p>{connector.statusMessage}</p>}
+                {ready && connector.models.length > 0 && (
+                  <ul
+                    className="codex-connector-models"
+                    aria-label={`${connector.name} 可用模型`}
+                  >
+                    {connector.models.map((model) => (
+                      <li key={model.id}>{model.displayName || model.id}</li>
+                    ))}
+                  </ul>
+                )}
+                {!connector.online && connector.lastSeenAt && (
+                  <p>最近连接：{formatDate(connector.lastSeenAt, true)}</p>
+                )}
+                {revokeId === connector.id && (
+                  <fieldset
+                    className="codex-connector-confirm"
+                    aria-label={`确认撤销 ${connector.name}`}
+                  >
+                    <p>
+                      撤销与“{connector.name}
+                      ”的连接？该电脑将不能继续执行你的研究任务。
+                    </p>
+                    <div>
+                      <button
+                        type="button"
+                        className="button button-small"
+                        onClick={() => setRevokeId(undefined)}
+                        disabled={revoke.isPending}
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        className="button button-small"
+                        onClick={() => revoke.mutate(connector.id)}
+                        disabled={revoke.isPending}
+                      >
+                        {revoke.isPending ? "正在撤销…" : "确认撤销"}
+                      </button>
+                    </div>
+                  </fieldset>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 

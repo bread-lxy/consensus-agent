@@ -577,6 +577,133 @@ describe("collaborative research controls", () => {
     );
   });
 
+  it.each([
+    "failed",
+    "cancelled",
+    "interrupted",
+    "waiting_provider",
+    "completed",
+    "completed_with_gaps",
+  ] as const)(
+    "lets an inactive %s task recover despite a historically received message",
+    (status) => {
+      mount(
+        <ResearchProcess
+          {...processProps}
+          task={{ ...task, status }}
+          conversation={{ ...state, messages: [message("received")] }}
+        />,
+      );
+      expect(screen.getByRole("button", { name: "对话模型" })).toBeEnabled();
+      expect(
+        screen.queryByText("已收到，助手正在准备下一步。"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("已收到，准备处理")).not.toBeInTheDocument();
+      expect(screen.getByText("待继续处理")).toBeInTheDocument();
+    },
+  );
+
+  it("selects Codex and sends a recovery message to the original failed task", async () => {
+    vi.spyOn(api, "models").mockResolvedValue({
+      models: [
+        {
+          providerId: "codex:desktop",
+          providerName: "当前电脑 · Codex CLI",
+          modelId: "gpt-6-sol",
+          displayName: "gpt-6-sol",
+          source: "builtin",
+          status: "available",
+          selectable: true,
+          capabilities: {
+            streaming: true,
+            toolCalling: true,
+            longContext: true,
+            vision: false,
+            reasoning: true,
+          },
+          verifiedAt: time,
+        },
+      ],
+    });
+    const send = vi
+      .spyOn(api, "sendMessage")
+      .mockImplementation(() => new Promise(() => undefined));
+    mount(
+      <ResearchProcess
+        {...processProps}
+        task={{ ...task, status: "failed" }}
+        conversation={{ ...state, messages: [message("received")] }}
+      />,
+    );
+    const picker = screen.getByRole("button", { name: "对话模型" });
+    picker.focus();
+    fireEvent.keyDown(picker, { key: "ArrowDown" });
+    await userEvent.click(
+      await screen.findByRole("menuitemradio", { name: /gpt-6-sol 当前电脑/ }),
+    );
+    await userEvent.type(
+      screen.getByLabelText("补充研究问题"),
+      "使用当前 Codex 继续原研究",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    expect(send).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({
+        message: "使用当前 Codex 继续原研究",
+        model: {
+          mode: "explicit",
+          source: "builtin",
+          providerId: "codex:desktop",
+          modelId: "gpt-6-sol",
+        },
+      }),
+    );
+    expect(screen.getByRole("button", { name: "对话模型" })).toBeDisabled();
+  });
+
+  it.each(["queued", "running"] as const)(
+    "keeps model changes disabled while the task is %s, even after a message was handled",
+    (status) => {
+      mount(
+        <ResearchProcess
+          {...processProps}
+          task={{ ...task, status }}
+          conversation={{ ...state, messages: [message("handled")] }}
+        />,
+      );
+      expect(screen.getByRole("button", { name: "对话模型" })).toBeDisabled();
+    },
+  );
+
+  it("keeps an active run protected during a transient terminal task snapshot", () => {
+    const runId = "77777777-7777-4777-8777-777777777777";
+    mount(
+      <ResearchProcess
+        {...processProps}
+        task={{ ...task, status: "failed" }}
+        conversation={{
+          ...state,
+          activeRunId: runId,
+          runs: [
+            {
+              id: runId,
+              taskId: task.id,
+              kind: "research",
+              status: "running",
+              messageIds: [],
+              startedAt: time,
+              endedAt: null,
+              updatedAt: time,
+              activity: "继续研究",
+              summary: "",
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "对话模型" })).toBeDisabled();
+  });
+
   it("withdraws or promotes queued messages through their persisted identity", async () => {
     const queued = message();
     const update = vi

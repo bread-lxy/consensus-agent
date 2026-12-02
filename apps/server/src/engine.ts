@@ -12,6 +12,7 @@ import type {
   WorkRunKind,
 } from "@consensus/contracts";
 import { type Job, PgBoss } from "pg-boss";
+import type { CodexConnectorBroker } from "./codex-connector/broker.js";
 import { ConversationService } from "./conversation.js";
 import type { Repository } from "./db/repository.js";
 import { ResearchService } from "./domain/index.js";
@@ -27,8 +28,10 @@ import type { ResearchLoop } from "./runtime/external.js";
 import {
   AiSdkRuntime,
   type ProviderRuntimeOptions,
+  type ResearchRuntime,
   type RuntimeEvent,
 } from "./runtime/index.js";
+import { observeNativeSearch } from "./runtime/native-search.js";
 import type { ToolSettings } from "./tool-settings.js";
 import { taskToken } from "./tools.js";
 
@@ -37,6 +40,8 @@ export interface EngineOptions {
   dataDir: string;
   /** Legacy test fixture field; production never reads or requires it. */
   executable?: string;
+  codexConnector?: CodexConnectorBroker;
+  publicOrigin?: string;
   origin: string;
   secret: string;
   model?: string;
@@ -57,7 +62,7 @@ interface ResearchJob {
 }
 interface ActiveResearch {
   controller: AbortController;
-  runtime: AiSdkRuntime;
+  runtime: ResearchRuntime;
   jobId: string;
   budget?: { maxToolCalls: number; maxTokens: number; maxRevisions: number };
   toolCalls: number;
@@ -402,6 +407,21 @@ export class ResearchEngine {
   }
   async runtimeStatus(ownerId?: string): Promise<RuntimeStatus> {
     try {
+      if (ownerId && this.options.codexConnector) {
+        const available = (
+          await this.options.codexConnector.models(ownerId)
+        ).find((model) => model.hasApiKey);
+        if (available)
+          return {
+            connected: true,
+            modelReady: true,
+            ready: true,
+            authenticated: true,
+            model: available.id,
+            version: "codex-connector",
+            message: "Codex 已连接，可选择当前账号模型",
+          };
+      }
       if (this.options.modelAccess && ownerId) {
         const auto = await this.options.modelAccess.auto(ownerId);
         return {
@@ -465,6 +485,9 @@ export class ResearchEngine {
     return [
       ...(this.options.defaultProvider?.models ?? []),
       ...((await this.options.modelAccess?.trialBuiltin(ownerId)) ?? []),
+      ...(ownerId
+        ? ((await this.options.codexConnector?.models(ownerId)) ?? [])
+        : []),
     ];
   }
   async assertEvolutionReady(ownerId: string): Promise<void> {
@@ -636,6 +659,54 @@ export class ResearchEngine {
     task: ResearchTask,
     model?: string,
   ) {
+    const selection = task.modelSelection;
+    if (
+      selection?.mode === "explicit" &&
+      selection.source === "builtin" &&
+      selection.providerId.startsWith("codex:")
+    ) {
+      if (
+        !task.ownerId ||
+        !this.options.codexConnector ||
+        !this.options.modelAccess
+      )
+        throw new Error("Codex 连接尚未配置");
+      if (task.agentRevisionId)
+        throw new Error(
+          "此任务绑定了独立沙箱 Agent 版本，不能自动切换到 Codex 执行器",
+        );
+      await this.options.codexConnector.assertSelectable(
+        task.ownerId,
+        selection.providerId,
+        selection.modelId,
+      );
+      const binding = await this.options.modelAccess.bind(task);
+      return this.options.codexConnector.createRuntime(
+        task.ownerId,
+        binding.providerId,
+        {
+          taskId,
+          model: binding.modelId,
+          mcp: {
+            url:
+              (this.options.publicOrigin ?? this.options.origin) +
+              "/mcp/" +
+              taskId,
+            bearerToken: taskToken(this.options.secret, taskId),
+            roleTokens: {
+              reviewer: taskToken(this.options.secret, taskId, "reviewer"),
+              investigator: taskToken(
+                this.options.secret,
+                taskId,
+                "investigator",
+              ),
+              writer: taskToken(this.options.secret, taskId, "writer"),
+            },
+          },
+        },
+        (event: RuntimeEvent) => this.accountUsage(taskId, event),
+      );
+    }
     const delegationConcurrency =
       task.ownerId && this.options.toolSettings
         ? (await this.options.toolSettings.get(task.ownerId)).limits
@@ -675,7 +746,6 @@ export class ResearchEngine {
         researchLoop,
       );
     }
-    const selection = task.modelSelection;
     if (
       selection?.mode === "explicit" &&
       selection.source === "custom" &&
@@ -875,6 +945,7 @@ export class ResearchEngine {
     return next;
   }
   private async accountUsage(taskId: string, event: RuntimeEvent) {
+    await observeNativeSearch(this.repo, taskId, event);
     if (event.method === "model/usage") {
       const experiment = await this.evolutionRun(taskId);
       if (experiment) {
@@ -1279,8 +1350,8 @@ export class ResearchEngine {
   }
 
   private async researchTurn(
-    runtime: AiSdkRuntime,
-    options: Parameters<AiSdkRuntime["runTurn"]>[0],
+    runtime: ResearchRuntime,
+    options: Parameters<ResearchRuntime["runTurn"]>[0],
   ) {
     for (let segment = 0; ; segment++) {
       options.signal?.throwIfAborted();
@@ -1299,7 +1370,7 @@ export class ResearchEngine {
   }
   private async executeConversation(
     taskId: string,
-    runtime: AiSdkRuntime,
+    runtime: ResearchRuntime,
     authorThreadId: string,
     strategy: StrategyVersion,
     model: string | null,
@@ -1360,10 +1431,19 @@ export class ResearchEngine {
         authorThreadId = nextThread.threadId;
         model = nextThread.model ?? nextStatus.model;
         activeModelSelection = requestedModel;
+        const threadProvider =
+          nextThread.modelProvider ??
+          (await this.repo.getTask(taskId))?.modelBinding?.providerId ??
+          null;
+        if (threadProvider)
+          await this.repo.setSetting(
+            `runtime-thread-provider:${taskId}:${nextThread.threadId}`,
+            threadProvider,
+          );
         await this.repo.updateTask(taskId, {
           threadId: nextThread.threadId,
           model: model,
-          modelProvider: nextThread.modelProvider ?? null,
+          modelProvider: threadProvider,
         });
       }
       const awaiting = ["awaiting_answers", "awaiting_plan"].includes(
@@ -1736,10 +1816,23 @@ export class ResearchEngine {
     const requestedModel =
       evaluation?.model ??
       (task.modelSelection?.mode === "explicit"
-        ? (task.model ?? undefined)
+        ? task.modelSelection.modelId
         : undefined);
-    let runtime: AiSdkRuntime;
+    let runtime: ResearchRuntime;
+    let previousThreadProvider: string | null = null;
     try {
+      if (task.threadId) {
+        const key = `runtime-thread-provider:${taskId}:${task.threadId}`;
+        previousThreadProvider =
+          (await this.repo.getSetting<string>(key)) ??
+          task.modelBinding?.providerId ??
+          task.modelProvider ??
+          null;
+        // Preserve the old thread's identity before bind() records the new
+        // selection. A failed startup must remain safe to retry.
+        if (previousThreadProvider)
+          await this.repo.setSetting(key, previousThreadProvider);
+      }
       runtime = await this.taskRuntime(taskId, task, requestedModel);
     } catch (error) {
       const access = modelAccessError(error);
@@ -1866,8 +1959,28 @@ export class ResearchEngine {
           instructions: strategy.instructions,
           planning: interactive && conversation.stage !== "research",
         };
-        let thread: Awaited<ReturnType<AiSdkRuntime["startThread"]>>;
-        if (task.threadId) {
+        let thread: Awaited<ReturnType<ResearchRuntime["startThread"]>>;
+        const selectedProvider =
+          task.modelSelection?.mode === "explicit"
+            ? task.modelSelection.providerId
+            : ((await this.repo.getTask(taskId))?.modelBinding?.providerId ??
+              this.options.defaultProvider?.providerId);
+        const connectorChanged =
+          task.threadId &&
+          selectedProvider &&
+          selectedProvider !== previousThreadProvider &&
+          (selectedProvider.startsWith("codex:") ||
+            previousThreadProvider?.startsWith("codex:"));
+        if (connectorChanged) {
+          await this.assertModelSwitchAllowed(taskId, task.threadId!);
+          thread = await runtime.startThread(threadOptions);
+          await this.repo.appendEvent(taskId, "runtime.model_switched", {
+            previousThreadId: task.threadId,
+            threadId: thread.threadId,
+            reason:
+              "execution provider changed; research records and prior thread retained",
+          });
+        } else if (task.threadId) {
           try {
             thread = await runtime.resumeThread(task.threadId, {
               ...threadOptions,
@@ -1901,10 +2014,16 @@ export class ResearchEngine {
           thread = await runtime.startThread({
             ...threadOptions,
           });
+        const threadProvider = thread.modelProvider ?? selectedProvider ?? null;
+        if (threadProvider)
+          await this.repo.setSetting(
+            `runtime-thread-provider:${taskId}:${thread.threadId}`,
+            threadProvider,
+          );
         await this.repo.updateTask(taskId, {
           threadId: thread.threadId,
           model: thread.model ?? status.model,
-          modelProvider: thread.modelProvider ?? null,
+          modelProvider: threadProvider,
         });
         if (interactive) {
           await this.executeConversation(
