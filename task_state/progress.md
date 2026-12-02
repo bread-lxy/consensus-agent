@@ -188,6 +188,15 @@ RSI页面根据功能可用状态显示说明，不再直接展示后端部署�
 软件验证：合并最新主分支后的完整 CI 为698项通过、4项显式跳过；新增的候选错误诊断另通过17项相关检查。云端镜像8项实际 Linux 检查通过，覆盖签名篡改与重放、官方 Meta 工具、研究工具、两代代码继承、断开后清理和并发工作目录隔离。官方文件哈希改为分块读取，保留原有 UTF-8 与换行归一化；5项 Python 单元检查通过。所有测试均使用固定程序或模拟模型响应，没有进行真实研究实验或自动启用候选。
 
 网页新增「检查云端执行」，模型调用为零，不写入业务实验或改变当前版本；服务休眠时显示启动状态。部署结构见 docs/cloud-rsi.md，使用说明见 docs/rsi-usage.md。免费服务共享平台实例时数，真实演化继续消耗账户已有模型与检索额度。
+
+## 2026-12-02 独立复核返回格式兼容修复
+
+原 Demo 已保存第 2 版报告；独立复核请求被 Codex 的严格 JSON Schema 校验拒绝。可选 claimAudits 没有列入 required，且 zod-to-json-schema 的 OpenAI 目标将正数限制输出为 draft-04 布尔 exclusiveMinimum。
+
+使用转换库的 OpenAI 目标生成完整必填字段与 nullable 可选值，数值字段通过库内 draft-07 解析器生成数字边界。复核输入只将原有可选字段的 null 转为 undefined；必要证据编号、评分、数组和冻结标准继续执行原校验。未知证据仍被拒绝。
+
+验证：3 项新增兼容回归在修复前失败；修复后 72 项直接相关测试通过。使用当前官方 Codex 账号对真实任务的输出 schema 执行独立软件格式测试，接口接受并返回有效 JSON；代码最终生成的 schema 与该接口实测版本完全相同。测试内容仅保存在 D 盘私有 recovery 文件夹，没有写入真实研究成果。
+
 ## 2026-12-02 Codex connector production acceptance (in progress)
 
 PR #4 merged to main as ed154df42d0992285f22e393a46fee02b3bc71f0. GitHub checks, model-integration, container build and Pages deployment passed; Render deployed the same commit. Full PostgreSQL verification passed 670 tests with 4 explicitly skipped checks before the final recovery UI regression (32 targeted tests passed). Actual official gpt-6-sol probes confirmed streaming, task-scoped MCP, isolated review, native web search and no recharging historical resumed tokens.
