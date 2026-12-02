@@ -160,7 +160,14 @@ export class CloudEvolutionRunner {
       socket.once("close", (code) => {
         signal.removeEventListener("abort", abort);
         if (code === 1000) resolve();
-        else reject(new Error("云端执行连接已中断，实验进度已保存"));
+        else
+          reject(
+            new Error("云端执行连接已中断，实验进度已保存", {
+              cause: new Error(
+                `Cloud execution socket closed with code ${code}`,
+              ),
+            }),
+          );
       });
     });
     void completion.catch(() => undefined);

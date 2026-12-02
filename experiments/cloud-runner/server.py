@@ -98,6 +98,7 @@ class Runner:
             socket = web.WebSocketResponse(max_msg_size=MAX_LINE, heartbeat=20, compress=False)
             await socket.prepare(request)
             self.sockets.add(socket)
+            phase = 'authorization'
             try:
                 async with asyncio.timeout(100):
                     initial = await socket.receive(timeout=5)
@@ -114,11 +115,16 @@ class Runner:
                     worker_input = json.loads(request_text)
                     if worker_input.get('mode') not in ('task', 'meta'):
                         raise ValueError('Invalid execution mode')
+                phase = 'queue'
                 async with asyncio.timeout(seconds):
                     async with self.lock:
                         if not socket.closed:
+                            phase = 'execution'
+                            log.info('Starting isolated %s execution', worker_input['mode'])
                             await self.run(socket, request_text, math.ceil(seconds))
-            except (TimeoutError, ValueError, KeyError, TypeError, InvalidSignature):
+                            log.info('Completed isolated %s execution', worker_input['mode'])
+            except (TimeoutError, ValueError, KeyError, TypeError, InvalidSignature) as error:
+                log.warning('Cloud execution rejected during %s (%s): %s', phase, type(error).__name__, str(error)[:200])
                 await socket.close(code=1008, message=b'Execution request rejected')
             except asyncio.CancelledError:
                 raise
