@@ -1,18 +1,33 @@
 import { ResearchEvent } from "@consensus/contracts";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { useAccount } from "./account";
 import type { Session } from "./api";
 import { streamResearchEvents } from "./events";
-import { emptyStream, reduceStream } from "./model";
+import {
+  emptyStream,
+  eventsWithOperations,
+  reduceStream,
+  type StreamState,
+} from "./model";
 
 export function useResearchEvents(id: string) {
   const queryClient = useQueryClient();
-  const [stream, setStream] = useState(emptyStream);
+  const accountId = useAccount()?.id ?? "anonymous";
+  const queryKey = ["research-stream", accountId, id];
+  const { data: stream } = useQuery({
+    queryKey,
+    queryFn: async () => emptyStream(),
+    initialData: emptyStream,
+    enabled: false,
+    gcTime: 30 * 60 * 1000,
+  });
   const [connection, setConnection] = useState<
     "connecting" | "connected" | "reconnecting"
   >("connecting");
   useEffect(() => {
-    setStream(emptyStream());
+    const key = ["research-stream", accountId, id];
+    const saved = queryClient.getQueryData<StreamState>(key);
     setConnection("connecting");
     const controller = new AbortController();
     let refresh: ReturnType<typeof setTimeout> | undefined;
@@ -40,10 +55,13 @@ export function useResearchEvents(id: string) {
           });
         },
         message: (data) => {
+          if (controller.signal.aborted) return;
           try {
             const parsed = ResearchEvent.safeParse(JSON.parse(data));
             if (!parsed.success || parsed.data.taskId !== id) return;
-            setStream((current) => reduceStream(current, parsed.data));
+            queryClient.setQueryData<StreamState>(key, (current) =>
+              reduceStream(current ?? emptyStream(), parsed.data),
+            );
             invalidate();
             if (
               parsed.data.type === "message.user" ||
@@ -59,11 +77,16 @@ export function useResearchEvents(id: string) {
         },
       },
       controller.signal,
+      saved?.cursor,
     );
     return () => {
       controller.abort();
       if (refresh) clearTimeout(refresh);
     };
-  }, [id, queryClient]);
-  return { ...stream, connection };
+  }, [id, accountId, queryClient]);
+  return {
+    events: eventsWithOperations(stream),
+    drafts: stream.drafts,
+    connection,
+  };
 }

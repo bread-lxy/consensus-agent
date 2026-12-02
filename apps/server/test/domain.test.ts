@@ -22,10 +22,12 @@ import {
   reviewer,
 } from "./domain-fixtures.js";
 
-async function setup() {
+async function setup(freeze = true) {
   const repo = new MemoryRepository(),
     task = makeTask(repo),
     service = new ResearchService(repo, { now: () => NOW });
+  if (freeze)
+    await service.freezeCriteria(task.id, { criteria: defaultCriteria });
   const evidence = makeEvidence(task.id);
   await repo.saveEntity("evidence", evidence);
   return { repo, task, service, evidence };
@@ -132,7 +134,7 @@ describe("financial units", () => {
 });
 describe("frozen criteria and consensus", () => {
   it("prevents replacing criteria after seeing results", async () => {
-    const { service, task } = await setup();
+    const { service, task } = await setup(false);
     await service.freezeCriteria(task.id, { criteria: defaultCriteria });
     await expect(
       service.freezeCriteria(task.id, { criteria: defaultCriteria }),
@@ -147,8 +149,10 @@ describe("frozen criteria and consensus", () => {
     ).rejects.toMatchObject({ code: "NO_REQUIRED_CRITERIA" });
   });
   it("rejects criteria frozen after claims", async () => {
-    const { service, task, evidence } = await setup();
+    const { service, task, evidence, repo } = await setup();
     await service.addClaim(task.id, claimInput(evidence.id));
+    // Reconstruct a legacy record persisted by releases without admission guards.
+    repo.entities.get("criteria")?.clear();
     await expect(
       service.freezeCriteria(task.id, { criteria: defaultCriteria }),
     ).rejects.toMatchObject({ code: "LATE_CRITERIA_FREEZE" });
@@ -327,7 +331,7 @@ describe("testable hypotheses and report citations", () => {
     ).toBe(true);
   });
   it("reports concrete defects without fabricating an independent score", async () => {
-    const { service, task, repo } = await setup();
+    const { service, task, repo } = await setup(false);
     const result = await service.assess(task.id);
     expect(result.passed).toBe(false);
     expect(result.dimensions).toHaveLength(6);

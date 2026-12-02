@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { Repository } from "./db/repository.js";
 
 export const ExecutionLimits = z.object({
-  maxTokens: z.number().int().min(1000).max(10000000).default(500000),
+  maxTokens: z.number().int().min(1000).max(50000000).default(500000),
   maxToolCalls: z.number().int().min(1).max(2000).default(150),
   maxDurationMs: z.number().int().min(60000).max(86400000).default(3600000),
   subagentConcurrency: z.number().int().min(1).max(3).default(3),

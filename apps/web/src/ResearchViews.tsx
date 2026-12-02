@@ -5,6 +5,9 @@ import { Empty, EvidenceRefs, Markdown } from "./components";
 import { formatDate, hypothesisLabels } from "./model";
 import { ResearchNotebook } from "./ResearchNotebook";
 
+export const retrospectiveReviewDescription =
+  "本任务未事先登记核查标准；以下结果为对已保存报告的独立检查，不能作为通过原研究标准的证明。";
+
 type ViewProps = {
   bundle: ResearchBundle;
   openEvidence: (item: Evidence) => void;
@@ -242,6 +245,7 @@ export function RevisionsView({ bundle, openEvidence }: ViewProps) {
       right.revision - left.revision ||
       Date.parse(right.createdAt) - Date.parse(left.createdAt),
   )[0];
+  const retrospective = latestAssessment?.provenance?.mode === "retrospective";
   const totalScore = latestAssessment
     ? latestAssessment.dimensions.reduce(
         (sum, dimension) => sum + dimension.score,
@@ -257,7 +261,9 @@ export function RevisionsView({ bundle, openEvidence }: ViewProps) {
         <div>
           <h2>研究质量评估</h2>
           <p>
-            质量评估检查研究中的证据、共识、判断、时间口径、引用和独立评审是否满足当前研究标准。
+            {retrospective
+              ? retrospectiveReviewDescription
+              : "质量评估检查研究中的证据、共识、判断、时间口径、引用和独立评审是否满足当前研究标准。"}
           </p>
         </div>
       </header>
@@ -317,14 +323,22 @@ export function RevisionsView({ bundle, openEvidence }: ViewProps) {
               </div>
               <div>
                 <span className="eyebrow">最新检查</span>
-                <strong>{latestAssessment.passed ? "通过" : "需要修改"}</strong>
+                <strong>
+                  {retrospective
+                    ? "诊断记录"
+                    : latestAssessment.passed
+                      ? "通过"
+                      : "需要修改"}
+                </strong>
               </div>
               <div>
                 <span className="eyebrow">检查方式</span>
                 <strong>
-                  {latestAssessment.kind === "independent"
-                    ? "独立评审"
-                    : "程序检查"}
+                  {retrospective
+                    ? "独立诊断"
+                    : latestAssessment.kind === "independent"
+                      ? "独立评审"
+                      : "程序检查"}
                 </strong>
               </div>
               <div>
@@ -347,9 +361,11 @@ export function RevisionsView({ bundle, openEvidence }: ViewProps) {
                     <h3>
                       研究版本 {assessment.revision}
                       <span>
-                        {assessment.kind === "independent"
-                          ? "独立评审"
-                          : "程序检查"}
+                        {assessment.provenance?.mode === "retrospective"
+                          ? "独立诊断"
+                          : assessment.kind === "independent"
+                            ? "独立评审"
+                            : "程序检查"}
                       </span>
                     </h3>
                     <p>
@@ -358,11 +374,18 @@ export function RevisionsView({ bundle, openEvidence }: ViewProps) {
                     </p>
                   </div>
                   <span
-                    className={`small-tag ${assessment.passed ? "tag-accent" : "tag-warning"}`}
+                    className={`small-tag ${assessment.passed && assessment.provenance?.mode !== "retrospective" ? "tag-accent" : "tag-warning"}`}
                   >
-                    {assessment.passed ? "检查通过" : "需要改进"}
+                    {assessment.provenance?.mode === "retrospective"
+                      ? "诊断记录"
+                      : assessment.passed
+                        ? "检查通过"
+                        : "需要改进"}
                   </span>
                 </header>
+                {assessment.provenance?.mode === "retrospective" && (
+                  <p>{retrospectiveReviewDescription}</p>
+                )}
                 {assessment.dimensions.length > 0 && (
                   <div className="dimension-table">
                     {assessment.dimensions.map((dimension) => (
@@ -428,7 +451,11 @@ export function RevisionsView({ bundle, openEvidence }: ViewProps) {
                 )}
                 {assessment.provenance && (
                   <details className="technical-details">
-                    <summary>独立评审来源</summary>
+                    <summary>
+                      {assessment.provenance.mode === "retrospective"
+                        ? "独立诊断来源"
+                        : "独立评审来源"}
+                    </summary>
                     <dl>
                       <dt>评审模型</dt>
                       <dd>{assessment.provenance.reviewerModel}</dd>

@@ -109,6 +109,81 @@ interface ExecutionUsage {
   tokens: Record<string, number>;
   nextPass: number;
 }
+function executionBudgetError(
+  budget: NonNullable<ActiveResearch["budget"]>,
+  usage: { toolCalls: number; tokens: number; nextPass: number },
+  resuming = false,
+) {
+  const reached = (used: number, limit: number) =>
+    resuming ? used >= limit : used > limit;
+  const triggers: Array<"tokens" | "toolCalls" | "researchPasses"> = [];
+  if (reached(usage.tokens, budget.maxTokens)) triggers.push("tokens");
+  if (reached(usage.toolCalls, budget.maxToolCalls)) triggers.push("toolCalls");
+  if (resuming && usage.nextPass > budget.maxRevisions)
+    triggers.push("researchPasses");
+  if (!triggers.length) return;
+  const labels = {
+    tokens: "令牌用量",
+    toolCalls: "工具调用次数",
+    researchPasses: "研究轮次",
+  };
+  const count = (value: number) => value.toLocaleString("en-US");
+  const passSummary = triggers.includes("researchPasses")
+    ? `；研究轮次 ${count(usage.nextPass)} / ${count(budget.maxRevisions + 1)} 轮`
+    : "";
+  const message = `研究预算已达到上限（${triggers.map((key) => labels[key]).join("、")}）：令牌累计 ${count(usage.tokens)} / ${count(budget.maxTokens)} tokens；工具调用 ${count(usage.toolCalls)} / ${count(budget.maxToolCalls)} 次${passSummary}。${resuming ? "恢复执行不能重置预算。" : "已保存研究进度。"}`;
+  return Object.assign(new Error(message), {
+    code: "RESEARCH_BUDGET_EXCEEDED",
+    details: {
+      triggers,
+      usage: {
+        tokens: usage.tokens,
+        toolCalls: usage.toolCalls,
+        researchPasses: usage.nextPass,
+      },
+      limits: {
+        tokens: budget.maxTokens,
+        toolCalls: budget.maxToolCalls,
+        researchPasses: budget.maxRevisions + 1,
+      },
+      resuming,
+    },
+  });
+}
+/** A missing preregistration cannot be repaired after seeing results; evidence defects still can. */
+function needsResearchRepair(
+  programmatic: Assessment,
+  independent?: Assessment,
+): boolean {
+  if (!independent) return true;
+  const irreversible = new Set([
+    "TASK_CRITERIA_NOT_FROZEN",
+    "LATE_CRITERIA_FREEZE",
+  ]);
+  if (
+    ![programmatic, independent].some((assessment) =>
+      assessment.findings.some((finding) => irreversible.has(finding.code)),
+    )
+  )
+    return true;
+  if (
+    [programmatic, independent].some((assessment) =>
+      assessment.findings.some(
+        (finding) =>
+          finding.severity === "error" && !irreversible.has(finding.code),
+      ),
+    )
+  )
+    return true;
+  if (
+    programmatic.dimensions.some(
+      (dimension) =>
+        dimension.score < 3 && dimension.key !== "report_grounding",
+    )
+  )
+    return true;
+  return independent.dimensions.some((dimension) => dimension.score < 3);
+}
 const queueName = "research";
 const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object"
@@ -1008,11 +1083,12 @@ export class ResearchEngine {
         );
     }
     const tokens = [...run.tokens.values()].reduce((a, b) => a + b, 0);
-    if (
-      run.toolCalls > run.budget.maxToolCalls ||
-      tokens > run.budget.maxTokens
-    )
-      run.controller.abort(new Error("研究的工具或令牌预算已用完"));
+    const budgetError = executionBudgetError(run.budget, {
+      toolCalls: run.toolCalls,
+      tokens,
+      nextPass: run.nextPass,
+    });
+    if (budgetError) run.controller.abort(budgetError);
     return this.persistBudget(taskId);
   }
   private event(taskId: string, event: RuntimeEvent) {
@@ -1662,7 +1738,7 @@ export class ResearchEngine {
       if (this.pendingMessages(await this.conversation.state(taskId)).length)
         continue;
       let independent: Assessment | undefined;
-      if (current.criteria.length && current.task.reportMarkdown.trim()) {
+      if (current.task.reportMarkdown.trim()) {
         const run = await this.conversation.startRun(taskId, "review");
         active.runId = run.id;
         active.review = true;
@@ -1673,7 +1749,9 @@ export class ResearchEngine {
         });
         await this.conversation.reply(taskId, run.id, {
           content:
-            "报告已保存。我正在独立核对引用、关键判断和反证；完成后会说明结果与仍需核查的内容。",
+            current.criteria.length === 0
+              ? "报告已保存。该任务缺少事前冻结的任务特定标准，我将进行回顾性独立诊断，逐项核对引用、关键判断和反证，并保留这项方法限制。"
+              : "报告已保存。我正在独立核对引用、关键判断和反证；完成后会说明结果与仍需核查的内容。",
           phase: "commentary",
         });
         const assessment = await this.conversationTurn(taskId, (signal) =>
@@ -1704,11 +1782,15 @@ export class ResearchEngine {
       // A queued message also takes precedence over repairs and final delivery.
       if (this.pendingMessages(await this.conversation.state(taskId)).length)
         continue;
-      if (!passed && execution.correction < 3) {
+      if (
+        !passed &&
+        execution.correction < 3 &&
+        needsResearchRepair(programmatic, independent)
+      ) {
         execution.correction++;
         execution.phase = "research";
         execution.repairPrompt =
-          "Revise the saved research using these actual checks. Preserve frozen criteria and consensus. Explain the material issue and repair it with public evidence where useful. Save and deliver the revised report; do not invent evidence or rewrite criteria to raise scores.\n" +
+          "Revise the saved research using these actual checks. Preserve frozen criteria and consensus. Explain the material issue and repair it with public evidence where useful. Save and deliver the revised report; do not invent evidence or rewrite criteria to raise scores. Missing preregistered criteria cannot be repaired retrospectively; do not call criteria_freeze for an already-started legacy study. Repair only actual evidence/report defects and preserve the disclosed limitation.\n" +
           JSON.stringify({ programmatic, independent });
         await persistExecution();
         continue;
@@ -1727,10 +1809,12 @@ export class ResearchEngine {
           title: latest.title,
           summary: passed
             ? "研究报告与独立证据复核已完成。可以打开报告查看结论、来源和验证条件。"
-            : "研究报告已保存，仍有待核查事项。报告保留了证据限制和验证条件。",
+            : current.criteria.length === 0
+              ? "研究报告与回顾性独立诊断已保存。缺少事前冻结的任务特定标准，本次研究未通过完整性检查。"
+              : "研究报告已保存，仍有待核查事项。报告保留了证据限制和验证条件。",
         });
         await this.conversation.reply(taskId, run.id, {
-          content: `${passed ? "研究已完成，报告通过本次证据检查。" : "研究报告已完成，部分判断仍需进一步核查。"} [打开研究报告](#/research/${taskId}?artifact=${delivery.id})。你可以选中报告内容继续提问，或要求我核查某条结论。`,
+          content: `${passed ? "研究已完成，报告通过本次证据检查。" : current.criteria.length === 0 ? "研究报告与回顾性独立诊断已完成；任务缺少事前冻结标准，本次研究未通过完整性检查。" : "研究报告已完成，部分判断仍需进一步核查。"} [打开研究报告](#/research/${taskId}?artifact=${delivery.id})。你可以选中报告内容继续提问，或要求我核查某条结论。`,
           phase: "delivery",
           artifactIds: [delivery.id],
         });
@@ -1766,7 +1850,10 @@ export class ResearchEngine {
     signal: AbortSignal,
     fallbackModel: string | null | undefined,
   ): Promise<Assessment> {
-    const request = await this.domain.prepareIndependentReview(taskId);
+    const bundle = await this.repo.getBundle(taskId);
+    const request = await this.domain.prepareIndependentReview(taskId, {
+      mode: bundle.criteria.length === 0 ? "retrospective" : "standard",
+    });
     const onEvent = (event: RuntimeEvent) => this.event(taskId, event);
     const initial = await runtime.review({
       prompt: request.prompt,
@@ -1958,18 +2045,24 @@ export class ResearchEngine {
     let activeAtCleanup: ActiveResearch | undefined;
     try {
       await (async () => {
-        if (
-          budget &&
-          usage &&
-          (usage.nextPass > budget.maxRevisions ||
-            usage.toolCalls >= budget.maxToolCalls ||
-            Object.values(usage.tokens).reduce((a, b) => a + b, 0) >=
-              budget.maxTokens)
-        ) {
-          controller.abort(
-            new Error("研究的总预算已用完，恢复执行不能重置预算"),
-          );
-          throw controller.signal.reason;
+        const restoredBudgetError =
+          budget && usage
+            ? executionBudgetError(
+                budget,
+                {
+                  toolCalls: usage.toolCalls,
+                  tokens: Object.values(usage.tokens).reduce(
+                    (a, b) => a + b,
+                    0,
+                  ),
+                  nextPass: usage.nextPass,
+                },
+                true,
+              )
+            : undefined;
+        if (restoredBudgetError) {
+          controller.abort(restoredBudgetError);
+          throw restoredBudgetError;
         }
         await mkdir(join(this.options.dataDir, "runs", taskId), {
           recursive: true,
@@ -2119,7 +2212,7 @@ export class ResearchEngine {
           const programmatic = await this.domain.assess(taskId);
           let independent: Assessment | undefined;
           const current = await this.repo.getBundle(taskId);
-          if (current.criteria.length && current.task.reportMarkdown.trim()) {
+          if (current.task.reportMarkdown.trim()) {
             await this.repo.updateTask(taskId, { phase: "独立证据复核" });
             await this.repo.appendEvent(taskId, "phase", {
               phase: "独立证据复核",
@@ -2139,13 +2232,13 @@ export class ResearchEngine {
             correction,
             passed,
           });
-          if (passed) break;
+          if (passed || !needsResearchRepair(programmatic, independent)) break;
           if (correction < (evaluation?.budget.maxRevisions ?? 3)) {
             await this.repo.updateTask(taskId, {
               phase: "根据证据复核改进研究",
             });
             prompt =
-              "Revise the existing research using these actual checks. Preserve frozen criteria and consensus. Repair unsupported claims and report citations; gather missing public evidence when useful. Do not invent evidence or change criteria to raise scores. Save the revised report.\n" +
+              "Revise the existing research using these actual checks. Preserve frozen criteria and consensus. Repair unsupported claims and report citations; gather missing public evidence when useful. Do not invent evidence or change criteria to raise scores. Missing preregistered criteria cannot be repaired retrospectively; do not call criteria_freeze for an already-started legacy study. Repair only actual evidence/report defects and preserve the disclosed limitation. Save the revised report.\n" +
               JSON.stringify({ programmatic, independent });
           }
         }
@@ -2204,33 +2297,42 @@ export class ResearchEngine {
         const genericInterruption = /研究执行已中断|执行已中断/.test(
           messageOf(error),
         );
-        const failureMessage = activeRun?.noProgress
-          ? `运行时连续 5 分钟没有返回事件，研究执行已中止${
-              activeRun.currentOperationLabel
-                ? `；最后记录的操作是“${activeRun.currentOperationLabel}”`
-                : ""
-            }`
-          : genericInterruption && activeRun?.lastRuntimeError
-            ? `运行时在“${activeRun.currentOperationLabel ?? activeRun.lastRuntimeError.method}”报告了错误${
-                recordedRuntimeReason ? `：${recordedRuntimeReason}` : ""
+        const budgetError =
+          failureCode(controller.signal.reason) === "RESEARCH_BUDGET_EXCEEDED"
+            ? controller.signal.reason
+            : undefined;
+        const failureMessage = budgetError
+          ? messageOf(budgetError)
+          : activeRun?.noProgress
+            ? `运行时连续 5 分钟没有返回事件，研究执行已中止${
+                activeRun.currentOperationLabel
+                  ? `；最后记录的操作是“${activeRun.currentOperationLabel}”`
+                  : ""
               }`
-            : (recordedRuntimeReason ?? messageOf(error));
+            : genericInterruption && activeRun?.lastRuntimeError
+              ? `运行时在“${activeRun.currentOperationLabel ?? activeRun.lastRuntimeError.method}”报告了错误${
+                  recordedRuntimeReason ? `：${recordedRuntimeReason}` : ""
+                }`
+              : (recordedRuntimeReason ?? messageOf(error));
         const failure = ["waiting_user", "queued"].includes(status)
           ? undefined
           : ({
-              code: activeRun?.noProgress
-                ? "RUNTIME_NO_PROGRESS"
-                : failureCode(error),
+              code: budgetError
+                ? "RESEARCH_BUDGET_EXCEEDED"
+                : activeRun?.noProgress
+                  ? "RUNTIME_NO_PROGRESS"
+                  : failureCode(error),
               phase: latest?.phase ?? "研究执行",
               operationId: activeRun?.currentOperationId ?? null,
               operationLabel: activeRun?.currentOperationLabel ?? null,
               lastSuccessfulOperation:
                 activeRun?.lastSuccessfulOperation ?? null,
               message: failureMessage,
-              retryable: retryableFailure(error),
+              retryable: budgetError ? false : retryableFailure(error),
               occurredAt: new Date().toISOString(),
               details: {
                 signalReason: messageOf(controller.signal.reason),
+                ...(budgetError ? { budget: record(budgetError).details } : {}),
                 lastOperation: activeRun?.lastOperationDetails ?? null,
                 runtimeError: activeRun?.lastRuntimeError ?? null,
                 ...(error instanceof DomainError
