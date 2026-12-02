@@ -11,13 +11,13 @@ class MetaAgent:
         source = Path(__file__)
         source.write_text(source.read_text().replace(f"generation = {generation}", f"generation = {generation + 1}"))
         Path(repo_path, 'policies').mkdir(exist_ok=True)
-        Path(repo_path, 'policies/generation.txt').write_text(str(generation))
+        Path(repo_path, 'policies/generation.md').write_text(str(generation))
 `;
 const task = `from pathlib import Path
 class TaskAgent:
     def __init__(self, **kwargs): pass
     def forward(self, inputs):
-        return {'generation': int(Path('/candidate/policies/generation.txt').read_text())}, []
+        return {'generation': int(Path('/candidate/policies/generation.md').read_text())}, []
 `;
 
 export async function diagnoseExecution(
@@ -34,7 +34,7 @@ export async function diagnoseExecution(
     ],
   });
   const firstGeneration = first.artifacts?.find(
-    (item) => item.path === "policies/generation.txt",
+    (item) => item.path === "policies/generation.md",
   )?.content;
   const second = await execute({
     mode: "meta",
@@ -42,7 +42,7 @@ export async function diagnoseExecution(
     artifacts: first.artifacts,
   });
   const secondGeneration = second.artifacts?.find(
-    (item) => item.path === "policies/generation.txt",
+    (item) => item.path === "policies/generation.md",
   )?.content;
   const research = await execute({
     mode: "task",
