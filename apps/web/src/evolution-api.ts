@@ -1,5 +1,6 @@
 import {
   AgentRevision,
+  EvolutionDiagnostics,
   type EvolutionOverview,
   EvolutionRun,
   type EvolutionStartInput,
@@ -19,6 +20,8 @@ async function runAction(id: string, action: string) {
   return EvolutionRun.parse(result.run);
 }
 export const evolutionApi = {
+  diagnostics: async () =>
+    EvolutionDiagnostics.parse(await post(`${base}/diagnostics`)),
   overview: () => request<EvolutionOverview>(base),
   start: async (input: EvolutionStartInput) =>
     EvolutionRun.parse(

@@ -23,6 +23,7 @@ import { ConversationService } from "../src/conversation.js";
 import { Repository } from "../src/db/repository.js";
 import { DomainError, ResearchService } from "../src/domain/index.js";
 import { contextHash } from "../src/domain/integrity.js";
+import { EvolutionSigner } from "../src/evolution/cloud.js";
 import { TitleService } from "../src/titles.js";
 import { createMcpHandler, taskToken } from "../src/tools.js";
 import {
@@ -103,6 +104,7 @@ beforeAll(async () => {
   repo = new Repository(testUrl.toString());
   await repo.initialize();
   app = await createApp({
+    evolutionPublicKey: new EvolutionSigner(testSecret).publicKey,
     repo,
     origin,
     additionalOrigins: [pagesOrigin],
@@ -314,6 +316,22 @@ describe("transactional persistence", () => {
   });
 });
 describe("owner authentication and HTTP boundaries", () => {
+  it("publishes only the runner verification key while execution remains authenticated", async () => {
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/evolution/runner-key",
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(new EvolutionSigner(testSecret).publicKey);
+    expect(response.body).not.toContain(testSecret);
+    expect(
+      (await app.inject({ method: "POST", url: "/api/evolution/diagnostics" }))
+        .statusCode,
+    ).toBe(401);
+    expect(
+      (await app.inject({ method: "GET", url: "/api/evolution" })).statusCode,
+    ).toBe(401);
+  });
   it("makes owner initialization atomic under competing setup requests", async () => {
     const auth = new Auth(repo),
       passwords = ["integration-first-password", "integration-second-password"];

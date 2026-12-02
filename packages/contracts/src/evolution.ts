@@ -250,9 +250,23 @@ export const EvolutionStartInput = z
 export type EvolutionStartInput = z.infer<typeof EvolutionStartInput>;
 export interface EvolutionOverview {
   available: boolean;
+  executionState?: "starting" | "ready" | "unavailable";
   message: string;
   activeRevisionId: string | null;
   revisions: AgentRevision[];
   runs: EvolutionRun[];
   experiences: ImprovementExperience[];
 }
+
+export const EvolutionDiagnostics = z.object({
+  checkedAt: timestamp,
+  durationMs: z.number().int().nonnegative(),
+  modelRequests: z.literal(0),
+  upstreamCommit: z.string(),
+  checks: z.object({
+    research: z.literal(true),
+    modification: z.literal(true),
+    inheritance: z.literal(true),
+  }),
+});
+export type EvolutionDiagnostics = z.infer<typeof EvolutionDiagnostics>;

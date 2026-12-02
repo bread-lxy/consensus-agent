@@ -1,0 +1,57 @@
+name: cloud-runner
+on:
+  push:
+    paths:
+      - experiments/cloud-runner/**
+      - experiments/hyperagents/**
+      - .github/workflows/cloud-runner.yml
+  pull_request:
+    paths:
+      - experiments/cloud-runner/**
+      - experiments/hyperagents/**
+      - .github/workflows/cloud-runner.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cloud-runner-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the pinned cloud runner
+        run: docker build --provenance=false -f experiments/cloud-runner/Dockerfile -t consensus-cloud-runner .
+      - name: Allow nested user namespaces on the disposable test host
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Verify the deployed isolation policy
+        run: |
+          docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            --entrypoint /usr/bin/setpriv consensus-cloud-runner \
+            --reuid=65532 --regid=65532 --clear-groups \
+            /usr/bin/unshare --user --map-root-user --net --pid --ipc --uts --fork \
+            /usr/local/bin/python -c 'import os; os.chroot("/sandbox"); print("namespace chroot passed")'
+          docker run --rm --memory 512m --cpus 1 \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            --entrypoint python consensus-cloud-runner \
+            -c 'import asyncio; from isolation import self_test; print(asyncio.run(self_test()))'
+      - name: Verify authenticated execution and descendant inheritance
+        run: |
+          docker run --rm --memory 512m --cpus 1 \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            --entrypoint python consensus-cloud-runner -m unittest -v test_runner
+      - name: Publish the verified deployment image
+        if: github.event_name != 'pull_request'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image="ghcr.io/${{ github.repository_owner }}/consensus-rsi-runner:${{ github.sha }}"
+          docker tag consensus-cloud-runner "$image"
+          docker push "$image"
+          echo "Verified image: \`$image\`" >> "$GITHUB_STEP_SUMMARY"

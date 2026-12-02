@@ -33,6 +33,7 @@ import { type ToolSettings, ToolSettingsInput } from "./tool-settings.js";
 export interface ApplicationServices {
   codexConnector?: CodexConnectorBroker;
   evolution?: EvolutionService;
+  evolutionPublicKey?: { protocol: string; key: string };
   repo: Repository;
   origin: string;
   additionalOrigins?: readonly string[];
@@ -186,6 +187,7 @@ export async function createApp(services: ApplicationServices) {
       [
         "/api/health",
         "/api/ready",
+        "/api/evolution/runner-key",
         "/api/session",
         "/api/auth/setup",
         "/api/auth/register",
@@ -208,6 +210,11 @@ export async function createApp(services: ApplicationServices) {
     researchVersion: 2,
     modelConfigurationVersion: 2,
   }));
+  app.get("/api/evolution/runner-key", async (_request, reply) => {
+    if (!services.evolutionPublicKey)
+      return reply.code(503).send({ error: "云端自进化服务尚未连接" });
+    return services.evolutionPublicKey;
+  });
   app.get("/api/ready", async (_request, reply) => {
     try {
       await services.repo.pool.query("SELECT 1");

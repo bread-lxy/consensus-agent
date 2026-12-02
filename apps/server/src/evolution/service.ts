@@ -67,6 +67,9 @@ interface JobData {
 
 /** Durable control plane. Candidate code has no authority over evaluation, budgets or production activation. */
 export class EvolutionService {
+  checkRuntime() {
+    return this.options.worker.checkRuntime();
+  }
   private readonly boss: PgBoss;
   private ready = false;
   private recoveryTimer?: ReturnType<typeof setInterval>;

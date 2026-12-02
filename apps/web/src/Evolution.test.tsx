@@ -73,6 +73,39 @@ async function acknowledgeDialog(name: string) {
 }
 
 describe("Evolution account workspace", () => {
+  it("checks cloud execution without starting a research experiment or activating a revision", async () => {
+    const diagnostics = vi
+      .spyOn(evolutionApi, "diagnostics")
+      .mockResolvedValue({
+        checkedAt: new Date().toISOString(),
+        durationMs: 123,
+        modelRequests: 0,
+        upstreamCommit: "59a68f672dfb92c74aeb7e61535d776fb36e172d",
+        checks: { research: true, modification: true, inheritance: true },
+      });
+    const start = vi.spyOn(evolutionApi, "start");
+    const activate = vi.spyOn(evolutionApi, "activate");
+    mount();
+    const check = await screen.findByRole("button", { name: "检查云端执行" });
+    await waitFor(() => expect(check).toBeEnabled());
+    fireEvent.click(check);
+    expect(await screen.findByText("云端功能检查通过")).toBeInTheDocument();
+    expect(diagnostics).toHaveBeenCalledOnce();
+    expect(document.body).toHaveTextContent("模型调用 0 次");
+    expect(start).not.toHaveBeenCalled();
+    expect(activate).not.toHaveBeenCalled();
+  });
+
+  it("explains a sleeping cloud service and keeps plan creation disabled until it is ready", async () => {
+    mount(evolutionFixture({ available: false, executionState: "starting" }));
+    expect(
+      await screen.findByRole("heading", { name: "正在启动云端自进化服务" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "检查云端执行" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "创建演化计划" })).toBeDisabled();
+    expect(document.body).not.toHaveTextContent(/Docker|localhost|本机/);
+  });
+
   it("keeps cloud execution failures in the workspace without local deployment links", async () => {
     const start = vi.spyOn(evolutionApi, "start");
     mount(
