@@ -168,7 +168,10 @@ export async function executeWorker(
       ? await options.cloud.open(controller.signal, timeoutMs)
       : dockerSession(options.image);
     controller.signal.throwIfAborted();
-    void session.completion.catch((error: unknown) => controller.abort(error));
+    let result: z.infer<typeof resultSchema> | undefined;
+    void session.completion.catch((error: unknown) => {
+      if (!result) controller.abort(error);
+    });
     session.output.on("error", (error) => controller.abort(error));
     let bytes = 0;
     session.output.on("data", (chunk) => {
@@ -178,7 +181,6 @@ export async function executeWorker(
     });
     lines = createInterface({ input: session.output, crlfDelay: Infinity });
     const output = lines[Symbol.asyncIterator]();
-    let result: z.infer<typeof resultSchema> | undefined;
     await session.write(input);
     for await (const line of output) {
       controller.signal.throwIfAborted();
@@ -227,7 +229,13 @@ export async function executeWorker(
       controller.signal.throwIfAborted();
       await session.write({ jsonrpc: "2.0", id: packet.id, result: response });
     }
-    await session.completion;
+    try {
+      await session.completion;
+    } catch (error) {
+      // A valid failure packet is useful diagnostic evidence. An interrupted
+      // success packet must still fail, because execution did not finish cleanly.
+      if (result?.status !== "error") throw error;
+    }
     controller.signal.throwIfAborted();
     if (!result) throw new Error("隔离运行器没有返回结果");
     if (result.status === "error")

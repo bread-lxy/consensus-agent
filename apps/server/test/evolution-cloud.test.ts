@@ -229,4 +229,34 @@ describe("authenticated cloud evolution transport", () => {
       ),
     ).rejects.toThrow("连接已中断");
   });
+
+  it("preserves a structured candidate failure for subsequent diagnosis", async () => {
+    const { cloud } = await fixture((socket) =>
+      socket.once("message", () => {
+        socket.send(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            method: "worker.result",
+            params: {
+              status: "error",
+              error: {
+                code: "WorkerError",
+                message: "Candidate must retain both programs",
+              },
+            },
+          }) + "\n",
+        );
+        socket.close(1011);
+      }),
+    );
+    await expect(
+      executeWorker(
+        { image: "unused", cloud },
+        input,
+        vi.fn(),
+        undefined,
+        5000,
+      ),
+    ).rejects.toThrow("Candidate must retain both programs");
+  });
 });
