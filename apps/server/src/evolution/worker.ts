@@ -97,6 +97,7 @@ export interface ProposalResult {
 }
 export class EvolutionWorker {
   readonly image: string;
+  private availabilityError: string | null = null;
   constructor(
     private readonly options: {
       store: EvolutionRepository;
@@ -116,15 +117,17 @@ export class EvolutionWorker {
         ["image", "inspect", this.image, "--format", "{{.Id}}"],
         { timeout: 10000, windowsHide: true, maxBuffer: 100000 },
       );
-      return {
-        available: true,
-        message: "隔离演化运行器已就绪；实验使用账户已有模型连接与额度。",
-      };
-    } catch {
+      this.availabilityError = null;
+      return { available: true, message: "自进化服务已就绪。" };
+    } catch (error) {
+      const diagnostic = error instanceof Error ? error.message : String(error);
+      if (diagnostic !== this.availabilityError) {
+        console.warn("Evolution worker unavailable:", diagnostic);
+        this.availabilityError = diagnostic;
+      }
       return {
         available: false,
-        message:
-          "隔离运行器尚未就绪。请启动 Docker 并构建已固定版本的 HyperAgents 镜像。",
+        message: "当前工作区暂时无法执行自进化实验。",
       };
     }
   }

@@ -228,46 +228,45 @@ export function Evolution() {
       {action.isError && !confirmation && (
         <ErrorNotice message={messageOf(action.error)} />
       )}
-      {isPagesDeployment() && (query.isError || data?.available === false) && (
-        <section
-          className="evolution-service-message"
-          aria-label="本机 RSI 入口"
-        >
-          <p>
-            当前服务无法执行隔离演化。如果这台电脑已安装本机服务，可以打开本机工作区。
-            本机与云端的账户、模型配置和研究记录分别保存。
-          </p>
-          <a
-            className="text-button"
-            href="http://127.0.0.1:4311/evolution"
-            target="_blank"
-            rel="noreferrer"
-          >
-            打开本机 RSI 工作区
-          </a>
-        </section>
-      )}
       {data && (
         <>
           <section className="evolution-current" aria-label="当前 Agent 版本">
             <GitBranch size={20} aria-hidden="true" />
             <div>
               <span className="field-caption">当前使用</span>
-              <h2>{active?.name ?? "尚未启用演化版本"}</h2>
+              <h2>{active?.name ?? "现有研究 Agent"}</h2>
               <p>
                 {active
                   ? `第 ${active.generation} 代 · ${formatDate(active.createdAt, true)}`
-                  : "账户现有研究方法继续使用。"}
+                  : "自进化产生的改进经你审核启用后，将用于新建研究。"}
               </p>
             </div>
             <Link className="text-button" to="/strategies">
               研究质量评估
             </Link>
           </section>
-          {data.message && (
-            <p className="evolution-service-message" role="status">
-              {data.message}
-            </p>
+          {!data.available && (
+            <section className="evolution-service-message" role="status">
+              <h2>自进化实验暂不可用</h2>
+              <p>
+                当前工作区暂时无法执行演化计划。你仍可查看已有实验和版本记录。
+              </p>
+              {isPagesDeployment() && (
+                <>
+                  <p>
+                    如果你已在这台电脑上使用本机工作区，可以在那里创建计划。两个工作区的账户和研究记录分别保存。
+                  </p>
+                  <a
+                    className="text-button"
+                    href="http://127.0.0.1:4311/evolution"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    打开本机工作区
+                  </a>
+                </>
+              )}
+            </section>
           )}
           <Tabs.Root
             value={tab}

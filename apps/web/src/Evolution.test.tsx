@@ -76,7 +76,7 @@ describe("Evolution account workspace", () => {
   it("creates a bounded plan only after explicit budget acknowledgement", async () => {
     const start = vi.spyOn(evolutionApi, "start").mockResolvedValue(testRun);
     mount(evolutionFixture({ runs: [] }));
-    await screen.findByText("界面测试环境");
+    await screen.findByRole("tab", { name: "计划与评测" });
     fireEvent.click(
       await screen.findByRole("button", { name: "创建演化计划" }),
     );
@@ -360,7 +360,7 @@ describe("Evolution account workspace", () => {
 
   it("keeps inaccessible backend state explicit and provides retry", async () => {
     const { overview, client } = mount();
-    await screen.findByText("界面测试环境");
+    await screen.findByRole("tab", { name: "计划与评测" });
     overview.mockRejectedValue(new Error("服务暂时不可用"));
     await client.invalidateQueries({ queryKey: ["evolution"] });
     expect(await screen.findByRole("alert")).toHaveTextContent(
