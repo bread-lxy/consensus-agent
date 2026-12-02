@@ -13,16 +13,15 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { eventSummary, phaseLabel } from "./model";
+import {
+  eventSummary,
+  operationActivity,
+  operationKey,
+  operationStatus,
+  phaseLabel,
+  projectOperations,
+} from "./model";
 import "./AgentActivityNetwork.css";
-
-const EVENT_TYPES = new Set([
-  "phase",
-  "tool",
-  "assessment",
-  "report.updated",
-  "runtime",
-]);
 
 const STAGES = [
   {
@@ -48,7 +47,15 @@ const STAGES = [
   },
 ] as const;
 
-type NetworkStatus = "idle" | "active" | "waiting" | "completed" | "failed";
+type NetworkStatus =
+  | "idle"
+  | "queued"
+  | "active"
+  | "waiting"
+  | "waiting_provider"
+  | "completed"
+  | "failed"
+  | "cancelled";
 
 type EventNode = {
   event: ResearchEvent;
@@ -95,21 +102,15 @@ function stageIndexFor(value: string): number {
 
 function statusFor(event: ResearchEvent): NetworkStatus {
   const status = stringValue(event.data.status).toLowerCase();
-  if (["failed", "error", "cancelled", "interrupted"].includes(status))
+  if (status === "cancelled") return "cancelled";
+  if (status === "waiting_provider") return "waiting_provider";
+  if (["failed", "error", "interrupted", "unconfirmed"].includes(status))
     return "failed";
-  if (["running", "pending", "started"].includes(status)) return "active";
-  if (["waiting", "waiting_user", "waiting_provider"].includes(status))
-    return "waiting";
+  if (["running", "inprogress", "pending", "started"].includes(status))
+    return "active";
+  if (["waiting", "waiting_user"].includes(status)) return "waiting";
   if (event.type === "assessment" && event.data.passed === false)
     return "failed";
-  return "completed";
-}
-
-function runStatus(run: WorkRun | undefined): NetworkStatus {
-  if (!run) return "idle";
-  if (run.status === "running") return "active";
-  if (run.status === "waiting_user") return "waiting";
-  if (run.status === "failed" || run.status === "interrupted") return "failed";
   return "completed";
 }
 
@@ -166,33 +167,24 @@ function compactText(value: string, limit = 34): string {
 function buildEventNodes(
   events: ResearchEvent[],
   activeRun: WorkRun | undefined,
+  runs: WorkRun[],
 ): EventNode[] {
-  const operations = new Map<string, ResearchEvent>();
-  for (const event of events) {
-    if (!EVENT_TYPES.has(event.type)) continue;
-    const operationId = String(
-      event.data.operationId ??
-        event.data.itemId ??
-        event.data.runId ??
-        event.id,
-    );
-    const previous = operations.get(operationId);
-    operations.set(operationId, {
-      ...(previous ?? event),
-      id: event.id,
-      timestamp: previous?.timestamp ?? event.timestamp,
-      data: { ...(previous?.data ?? {}), ...event.data },
-    });
-  }
-  return [...operations.values()]
-    .sort((left, right) => left.timestamp.localeCompare(right.timestamp))
+  return projectOperations(events)
     .slice(-8)
-    .map((event) => {
+    .map((source) => {
+      const owner = runs.find((run) => run.id === source.data.runId);
+      const event: ResearchEvent = {
+        ...source,
+        data: {
+          ...source.data,
+          status: operationStatus(source, owner?.status),
+        },
+      };
       const summary = eventSummary(event);
       const detail = summary.detail || summary.label;
       const eventRunId = stringValue(event.data.runId);
       const belongsToActiveRun = Boolean(
-        activeRun && eventRunId === activeRun.id,
+        activeRun?.status === "running" && eventRunId === activeRun.id,
       );
       const status = statusFor(event);
       return {
@@ -204,12 +196,7 @@ function buildEventNodes(
           belongsToActiveRun && status === "completed" && !event.data.status
             ? "active"
             : status,
-        operationId: String(
-          event.data.operationId ??
-            event.data.itemId ??
-            event.data.runId ??
-            event.id,
-        ),
+        operationId: operationKey(event),
       };
     });
 }
@@ -217,6 +204,9 @@ function buildEventNodes(
 function statusLabel(status: NetworkStatus): string {
   return {
     idle: "未开始",
+    queued: "等待开始",
+    waiting_provider: "等待服务恢复",
+    cancelled: "已取消",
     active: "进行中",
     waiting: "等待确认",
     completed: "已完成",
@@ -234,36 +224,54 @@ export function AgentActivityNetwork({
   const [expanded, setExpanded] = useState(true);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [pointer, setPointer] = useState<NetworkPoint | null>(null);
-  const activeRun = useMemo(
-    () =>
-      runs.find(
-        (run) => run.status === "running" || run.status === "waiting_user",
-      ) ??
-      [...runs].sort((left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt),
-      )[0],
-    [runs],
-  );
+  const activeRun = useMemo(() => {
+    const ordered = [...runs].sort((left, right) =>
+      right.startedAt.localeCompare(left.startedAt),
+    );
+    return task.status === "running"
+      ? ordered.find((run) => run.status === "running")
+      : ordered[0];
+  }, [runs, task.status]);
   const activeIndex = stageIndexForTask(task, stage);
   const eventNodes = useMemo(
-    () => buildEventNodes(events, activeRun),
-    [activeRun, events],
+    () => buildEventNodes(events, activeRun, runs),
+    [activeRun, events, runs],
   );
-  const currentStatus = activeRun
-    ? runStatus(activeRun)
-    : task.status === "completed" || task.status === "completed_with_gaps"
-      ? "completed"
-      : task.status === "waiting_user"
-        ? "waiting"
-        : task.status === "failed" || task.status === "cancelled"
-          ? "failed"
-          : "idle";
+  const taskStatuses: Record<ResearchTask["status"], NetworkStatus> = {
+    queued: "queued",
+    running: "active",
+    waiting_user: "waiting",
+    waiting_provider: "waiting_provider",
+    completed: "completed",
+    completed_with_gaps: "completed",
+    failed: "failed",
+    interrupted: "failed",
+    cancelled: "cancelled",
+  };
+  const currentStatus = taskStatuses[task.status];
+  const currentRunEvent = activeRun
+    ? [...eventNodes]
+        .reverse()
+        .find((node) => node.event.data.runId === activeRun.id)
+    : undefined;
   const currentActivity =
-    activeRun?.status === "waiting_user"
-      ? "等待确认后继续"
-      : activeRun?.activity ||
-        eventNodes[eventNodes.length - 1]?.detail ||
-        `当前阶段：${STAGES[activeIndex]?.label ?? phaseLabel(task.phase)}`;
+    task.status === "running"
+      ? operationActivity(
+          activeRun ? projectOperations(events, activeRun) : [],
+          activeRun?.activity ||
+            currentRunEvent?.detail ||
+            `当前阶段：${STAGES[activeIndex]?.label ?? phaseLabel(task.phase)}`,
+        ).description
+      : {
+          queued: "等待开始研究",
+          waiting_user: "等待确认后继续",
+          waiting_provider: "等待模型服务恢复",
+          completed: "研究已完成",
+          completed_with_gaps: "研究已完成，存在待解决问题",
+          failed: "研究执行失败，请查看本轮错误详情",
+          interrupted: "研究执行已中断",
+          cancelled: "研究已取消",
+        }[task.status];
 
   useEffect(() => {
     const media = window.matchMedia?.("(max-width: 780px)");

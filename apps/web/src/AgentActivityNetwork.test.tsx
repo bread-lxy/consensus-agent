@@ -41,6 +41,71 @@ const run: WorkRun = {
 };
 
 describe("AgentActivityNetwork", () => {
+  it("shows the new running research instead of a historical confirmation", () => {
+    render(
+      <AgentActivityNetwork
+        task={task}
+        stage="research"
+        runs={[
+          {
+            ...run,
+            id: "old-confirmation",
+            status: "waiting_user",
+            activity: "等待确认研究计划",
+          },
+          {
+            ...run,
+            id: "current-research",
+            startedAt: "2026-11-29T00:00:00.000Z",
+            activity: "正在使用 Codex 查证公开资料",
+          },
+        ]}
+        events={[]}
+        onOpenEvent={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("正在使用 Codex 查证公开资料")).toBeInTheDocument();
+    expect(screen.queryByText("等待确认后继续")).not.toBeInTheDocument();
+    expect(screen.getAllByText("进行中").length).toBeGreaterThan(0);
+  });
+
+  it("uses the running task while the new run has not reached the browser", () => {
+    render(
+      <AgentActivityNetwork
+        task={task}
+        stage="research"
+        runs={[{ ...run, status: "waiting_user", activity: "旧计划等待确认" }]}
+        events={[]}
+        onOpenEvent={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("当前阶段：证据资料")).toBeInTheDocument();
+    expect(screen.getAllByText("进行中").length).toBeGreaterThan(0);
+    expect(screen.queryByText("等待确认后继续")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["waiting_provider", "等待服务恢复", "等待模型服务恢复"],
+    ["completed", "已完成", "研究已完成"],
+    ["cancelled", "已取消", "研究已取消"],
+  ] as const)(
+    "keeps the %s task status authoritative over old confirmation runs",
+    (status, label, activity) => {
+      render(
+        <AgentActivityNetwork
+          task={{ ...task, status }}
+          stage="research"
+          runs={[{ ...run, status: "waiting_user" }]}
+          events={[]}
+          onOpenEvent={vi.fn()}
+        />,
+      );
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+      expect(screen.getByText(activity)).toBeInTheDocument();
+      expect(screen.queryByText("等待确认后继续")).not.toBeInTheDocument();
+    },
+  );
+
   it("renders the five-stage skeleton and opens an event from a node", () => {
     const onOpenEvent = vi.fn();
     render(

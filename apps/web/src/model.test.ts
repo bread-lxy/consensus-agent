@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   emptyStream,
   eventSummary,
+  eventsWithOperations,
+  operationActivity,
+  operationKey,
+  projectOperations,
   reduceStream,
   researchInput,
   visibleStreamDrafts,
@@ -26,6 +30,90 @@ describe("research event reconstruction", () => {
       }),
     });
   });
+  it("preserves all operations when streamed text exceeds the raw event window", () => {
+    let state = emptyStream(),
+      sequence = 0;
+    const push = (type: string, data: Record<string, unknown>) => {
+      state = reduceStream(state, event(String(++sequence), type, data));
+    };
+    for (let index = 0; index < 76; index++) {
+      push("tool", {
+        runId: "run-1",
+        operationId: `op-${index}`,
+        status: "running",
+      });
+      push("tool", {
+        runId: "run-1",
+        operationId: `op-${index}`,
+        status: "completed",
+      });
+    }
+    for (let index = 0; index < 400; index++)
+      push("agent.delta", { itemId: "answer", text: "字" });
+    expect(state.events).toHaveLength(300);
+    expect(projectOperations(eventsWithOperations(state))).toHaveLength(76);
+    expect(
+      Object.values(state.operations).every(
+        (item) => item.data.status === "completed",
+      ),
+    ).toBe(true);
+    expect(
+      reduceStream(
+        state,
+        event("1", "tool", {
+          runId: "run-1",
+          operationId: "op-0",
+          status: "running",
+        }),
+      ),
+    ).toBe(state);
+  });
+
+  it("keeps operation identity and start time while retaining the final event for inspection", () => {
+    const started = {
+      ...event("1", "tool", {
+        runId: "run-1",
+        operationId: "same",
+        status: "running",
+        tool: "source_fetch",
+      }),
+      timestamp: "2026-11-27T00:00:00.000Z",
+    };
+    const completed = {
+      ...event("2", "tool", {
+        runId: "run-1",
+        operationId: "same",
+        status: "completed",
+      }),
+      timestamp: "2026-11-27T00:01:00.000Z",
+    };
+    const operations = projectOperations([started, completed]);
+    expect(operations).toHaveLength(1);
+    expect(operationKey(operations[0]!)).toBe(operationKey(started));
+    expect(operations[0]).toMatchObject({
+      id: "2",
+      timestamp: started.timestamp,
+      data: {
+        startedAt: started.timestamp,
+        updatedAt: completed.timestamp,
+        status: "completed",
+        tool: "source_fetch",
+      },
+    });
+    expect(
+      operationActivity(operations, "正在读取并保存公开资料").description,
+    ).toContain("已完成，等待助手继续回复");
+    expect(
+      operationActivity(operations, "正在读取并保存公开资料").currentOperation,
+    ).toBeUndefined();
+    expect(
+      projectOperations([
+        started,
+        { ...completed, data: { ...completed.data, runId: "run-2" } },
+      ]),
+    ).toHaveLength(2);
+  });
+
   it("keeps the finalized draft until the persisted assistant message can replace it", () => {
     const state = reduceStream(
       emptyStream(),
