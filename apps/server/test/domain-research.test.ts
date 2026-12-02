@@ -126,6 +126,7 @@ describe("research sampling and proposition identity", () => {
   });
   it("requires explicit proposition linkage for v2 claims and stores canonical wording", async () => {
     const { repo, task, notebook, service } = setup();
+    await service.freezeCriteria(task.id, { criteria: defaultCriteria });
     await notebook.saveSamplingPlan(task.id, plan);
     const prop = await notebook.saveProposition(task.id, proposition),
       evidence = makeEvidence(task.id);
@@ -443,6 +444,7 @@ describe("falsifiable hypotheses and independent report audit", () => {
 describe("v2 admission and report binding", () => {
   it("does not let a new task omit the sampling plan and inherit legacy admission", async () => {
     const { repo, task, service } = setup();
+    await service.freezeCriteria(task.id, { criteria: defaultCriteria });
     const evidence = makeEvidence(task.id);
     await repo.saveEntity("evidence", evidence);
     const claim = await service.addClaim(task.id, claimInput(evidence.id));

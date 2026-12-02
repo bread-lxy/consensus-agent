@@ -9,6 +9,7 @@ import type {
   ResearchTask,
   TaskCriteria,
 } from "@consensus/contracts";
+import { z } from "zod";
 import { programmaticAssessment, RUBRIC_VERSION } from "./assessment.js";
 import { type ResearchFigure, validateFigureReferences } from "./chart.js";
 import { DomainError } from "./errors.js";
@@ -27,6 +28,11 @@ import {
   validateTaskTime,
 } from "./integrity.js";
 import {
+  assertFrozenCriteria,
+  hasPriorResearchResults,
+  missingCriteriaDisclosure,
+} from "./prerequisites.js";
+import {
   type ClaimAuditInput,
   ResearchNotebook,
   registeredSamplingPlans,
@@ -39,6 +45,7 @@ import {
 } from "./research.js";
 import {
   buildIndependentReviewRequest,
+  type IndependentReviewMode,
   type IndependentReviewRequest,
   parseIndependentReviewOutput,
 } from "./review.js";
@@ -62,6 +69,7 @@ export interface TransactionalResearchRepository extends ResearchRepository {
   ): Promise<T>;
 }
 export interface ReviewProvenance {
+  mode?: IndependentReviewMode;
   contextHash: string;
   reviewerModel: string;
   reviewerThreadId: string;
@@ -199,6 +207,7 @@ export class ResearchService {
       );
     return this.serial(taskId, async (repo, bundle) => {
       this.assertWritable(bundle.task);
+      assertFrozenCriteria(bundle);
       const plans = await registeredSamplingPlans(repo, bundle.task);
       if (plans.length && !value.propositionId)
         throw new DomainError(
@@ -263,6 +272,7 @@ export class ResearchService {
     uniqueIds(value.claimIds, "共识论断");
     return this.serial(taskId, async (repo, bundle) => {
       this.assertWritable(bundle.task);
+      assertFrozenCriteria(bundle);
       if (bundle.consensus.length)
         throw new DomainError(
           "CONSENSUS_ALREADY_FROZEN",
@@ -473,6 +483,7 @@ export class ResearchService {
 
     return this.serial(taskId, async (repo, bundle) => {
       this.assertWritable(bundle.task);
+      assertFrozenCriteria(bundle);
       const frozenConsensus = bundle.consensus.find(
         (c) => c.id === value.consensusId,
       );
@@ -669,10 +680,35 @@ export class ResearchService {
       return resolved;
     });
   }
-  async saveReport(taskId: string, markdown: string): Promise<ResearchTask> {
+  async saveReport(
+    taskId: string,
+    markdown: string,
+    options: { recoveryMode?: "missing_criteria" } = {},
+  ): Promise<ResearchTask> {
     const value = reportInputSchema.parse({ markdown });
+    const { recoveryMode } = z
+      .object({ recoveryMode: z.literal("missing_criteria").optional() })
+      .strict()
+      .parse(options);
     return this.serial(taskId, async (repo, bundle) => {
       this.assertWritable(bundle.task);
+      const recovering = recoveryMode === "missing_criteria";
+      if (
+        recovering &&
+        (bundle.criteria.length || !hasPriorResearchResults(bundle))
+      )
+        throw new DomainError(
+          "REPORT_RECOVERY_NOT_ALLOWED",
+          "只有已存在研究结果且缺少预先冻结标准的历史任务可以恢复诊断报告。",
+          {},
+          409,
+        );
+      if (!recovering) assertFrozenCriteria(bundle);
+      const disclosure = missingCriteriaDisclosure(bundle.task.language);
+      const report =
+        recovering && !value.markdown.includes(disclosure)
+          ? `${value.markdown}\n\n${disclosure}`
+          : value.markdown;
       const notebook = new ResearchNotebook(repo, { now: this.now });
       const research = await notebook.reviewContext(taskId);
       if (
@@ -683,15 +719,15 @@ export class ResearchService {
           "REPORT_OUTLINE_REQUIRED",
           "保存报告前需要登记包含关键论断与证据的分析结构。",
         );
-      const citations = assertReportCitations(value.markdown, bundle.evidence);
+      const citations = assertReportCitations(report, bundle.evidence);
       validateFigureReferences(
         bundle,
         await repo.listEntities<ResearchFigure>(taskId, "figures"),
-        value.markdown,
+        report,
         this.now(),
       );
       if (research?.outline) {
-        const prose = normalizeQuote(citationText(value.markdown));
+        const prose = normalizeQuote(citationText(report));
         if (
           research.outline.sections
             .flatMap((section) => section.keyClaims)
@@ -735,15 +771,28 @@ export class ResearchService {
           "报告缺少某项关键论断的来源引用，请核查分析结构与正文。",
         );
       getEvidence(citations.evidenceIds, bundle, this.now());
-      if (value.markdown === bundle.task.reportMarkdown) return bundle.task;
+      if (report === bundle.task.reportMarkdown) return bundle.task;
       const task = await repo.updateTask(taskId, {
-        reportMarkdown: value.markdown,
+        reportMarkdown: report,
         revision: bundle.task.revision + 1,
         updatedAt: this.now().toISOString(),
       });
+      if (recovering)
+        await repo.appendEvent(taskId, "report.recovery", {
+          mode: "missing_criteria",
+          code: "TASK_CRITERIA_NOT_FROZEN",
+          revision: task.revision,
+          disclosure,
+          existingResults: {
+            claims: bundle.claims.length,
+            consensus: bundle.consensus.length,
+            hypotheses: bundle.hypotheses.length,
+            previousReport: Boolean(bundle.task.reportMarkdown.trim()),
+          },
+        });
       await repo.appendEvent(taskId, "report.saved", {
         revision: task.revision,
-        contentHash: sha256(value.markdown),
+        contentHash: sha256(report),
       });
       return task;
     });
@@ -762,12 +811,16 @@ export class ResearchService {
   }
   async prepareIndependentReview(
     taskId: string,
+    options: { mode?: IndependentReviewMode } = {},
   ): Promise<IndependentReviewRequest> {
     const bundle = await this.taskBundle(this.repo, taskId);
     const research = await new ResearchNotebook(this.repo, {
       now: this.now,
     }).reviewContext(taskId);
-    return buildIndependentReviewRequest(bundle, { research });
+    return buildIndependentReviewRequest(bundle, {
+      research,
+      mode: options.mode,
+    });
   }
   /** Trusted runtime only. Do not expose this method as a model/MCP write tool. */
   async saveIndependentReview(
@@ -789,6 +842,16 @@ export class ResearchService {
           "复核材料与当前研究状态不一致，需要重新复核。",
           {},
           409,
+        );
+      if (
+        !(
+          (request.mode === "standard" && bundle.criteria.length === 1) ||
+          (request.mode === "retrospective" && bundle.criteria.length === 0)
+        )
+      )
+        throw new DomainError(
+          "INVALID_REVIEW_MODE",
+          "评审模式与当前任务的冻结标准不一致，不能将诊断伪装为正式评审。",
         );
       if (reviewer.threadId === bundle.task.threadId)
         throw new DomainError(
@@ -881,7 +944,19 @@ export class ResearchService {
       const criteriaPassed = output.criteria.every(
         (c) => !required.has(c.id) || c.result === "met",
       );
-      const findings = [...output.findings];
+      const findings = output.findings.filter(
+        (finding) =>
+          request.mode !== "retrospective" ||
+          finding.code !== "TASK_CRITERIA_NOT_FROZEN",
+      );
+      if (request.mode === "retrospective")
+        findings.push({
+          code: "TASK_CRITERIA_NOT_FROZEN",
+          severity: "error",
+          message:
+            "本次完成了回顾性独立诊断。任务特定标准未在研究结果形成前冻结，无法补记为事前标准，本次研究不能判定为正式通过。",
+          evidenceIds: [],
+        });
       for (const audit of audits.filter((a) => a.verdict !== "supported"))
         findings.push({
           code: `REPORT_CLAIM_${audit.verdict.toUpperCase()}`,
@@ -906,6 +981,7 @@ export class ResearchService {
         rubricVersion: RUBRIC_VERSION,
         kind: "independent",
         passed:
+          request.mode === "standard" &&
           criteriaPassed &&
           !findings.some((f) => f.severity === "error") &&
           output.dimensions.every((d) => d.score >= 3),
@@ -919,6 +995,7 @@ export class ResearchService {
         ),
         suggestedActions: output.suggestedActions,
         provenance: {
+          mode: request.mode,
           contextHash: request.contextHash,
           reviewerModel: reviewer.model,
           reviewerThreadId: reviewer.threadId,

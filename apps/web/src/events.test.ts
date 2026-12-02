@@ -64,6 +64,17 @@ describe("research event transport", () => {
     expect(calls[1]?.[0]).not.toContain("event-session");
   });
 
+  it("resumes a remounted view at the cursor of its cached operation history", async () => {
+    const controller = new AbortController();
+    const handlers = callbacks();
+    handlers.open.mockImplementation(() => controller.abort());
+    const fetcher = vi.fn(async () => eventResponse([]));
+    vi.stubGlobal("fetch", fetcher);
+    await streamResearchEvents("task-id", handlers, controller.signal, "552");
+    const calls = fetcher.mock.calls as unknown as [string, RequestInit][];
+    expect(new Headers(calls[0]?.[1].headers).get("Last-Event-ID")).toBe("552");
+  });
+
   it("stops reconnecting after authentication expires", async () => {
     const fetcher = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ error: "请先登录" }), {

@@ -48,12 +48,12 @@ describe("account research tool settings", () => {
     await settings.save(owner, {
       providers: { exa: { enabled: true, apiKey: "secret" } },
     });
-    await settings.save(owner, { limits: { maxTokens: 12000 } });
+    await settings.save(owner, { limits: { maxTokens: 30000000 } });
     expect((await settings.connection(owner)).providers.exa.apiKey).toBe(
       "secret",
     );
     expect((await settings.get(owner)).limits).toEqual({
-      maxTokens: 12000,
+      maxTokens: 30000000,
       maxToolCalls: 150,
       maxDurationMs: 3600000,
       subagentConcurrency: 3,

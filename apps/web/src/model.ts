@@ -2,6 +2,7 @@ import type {
   ModelSelection,
   ResearchEvent,
   TaskStatus,
+  WorkRun,
 } from "@consensus/contracts";
 
 export const statusLabels: Record<TaskStatus, string> = {
@@ -119,15 +120,130 @@ export interface StreamDraft {
 export interface StreamState {
   events: ResearchEvent[];
   drafts: Record<string, StreamDraft>;
+  operations: Record<string, ResearchEvent>;
+  cursor: string;
 }
-export const emptyStream = (): StreamState => ({ events: [], drafts: {} });
+export const emptyStream = (): StreamState => ({
+  events: [],
+  drafts: {},
+  operations: {},
+  cursor: "",
+});
+const operationTypes = new Set([
+  "phase",
+  "tool",
+  "assessment",
+  "report.updated",
+  "runtime",
+]);
+export function operationKey(event: ResearchEvent): string {
+  return JSON.stringify([
+    event.data.runId ?? null,
+    event.data.operationId ?? event.data.itemId ?? event.id,
+  ]);
+}
+function mergeOperation(
+  previous: ResearchEvent | undefined,
+  event: ResearchEvent,
+): ResearchEvent {
+  const startedAt =
+    previous?.data.startedAt ??
+    event.data.startedAt ??
+    previous?.timestamp ??
+    event.timestamp;
+  return {
+    ...event,
+    timestamp: String(startedAt),
+    data: {
+      ...previous?.data,
+      ...event.data,
+      startedAt,
+      updatedAt: event.data.updatedAt ?? event.timestamp,
+    },
+  };
+}
+export function projectOperations(
+  events: ResearchEvent[],
+  run?: WorkRun,
+): ResearchEvent[] {
+  const operations = new Map<string, ResearchEvent>();
+  for (const event of events) {
+    if (!operationTypes.has(event.type)) continue;
+    if (
+      run &&
+      (event.data.runId
+        ? event.data.runId !== run.id
+        : event.timestamp < run.startedAt ||
+          Boolean(run.endedAt && event.timestamp > run.endedAt))
+    )
+      continue;
+    const key = operationKey(event);
+    operations.set(key, mergeOperation(operations.get(key), event));
+  }
+  return [...operations.values()].sort((a, b) =>
+    a.timestamp.localeCompare(b.timestamp),
+  );
+}
+export function eventsWithOperations(state: StreamState): ResearchEvent[] {
+  return [
+    ...Object.values(state.operations),
+    ...state.events.filter((event) => !operationTypes.has(event.type)),
+  ].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+}
+export function operationStatus(
+  event: ResearchEvent,
+  runStatus?: WorkRun["status"],
+): string {
+  const status = String(event.data.status ?? "");
+  if (
+    runStatus &&
+    runStatus !== "running" &&
+    ["running", "inProgress"].includes(status)
+  )
+    return runStatus === "completed" ? "unconfirmed" : "interrupted";
+  return status;
+}
+export function operationActivity(
+  operations: ResearchEvent[],
+  fallback: string,
+): {
+  description: string;
+  currentOperation?: ResearchEvent;
+} {
+  const currentOperation = [...operations]
+    .reverse()
+    .find((event) =>
+      ["running", "inProgress"].includes(String(event.data.status)),
+    );
+  if (currentOperation)
+    return {
+      description: `正在${eventSummary(currentOperation).label}`,
+      currentOperation,
+    };
+  const latest = [...operations]
+    .sort((a, b) =>
+      String(b.data.updatedAt ?? b.timestamp).localeCompare(
+        String(a.data.updatedAt ?? a.timestamp),
+      ),
+    )
+    .find((event) => typeof event.data.status === "string");
+  if (latest)
+    return {
+      description: `${eventSummary(latest).label}${latest.data.status === "completed" ? "已完成" : "已结束"}，等待助手继续回复。`,
+    };
+  return { description: fallback };
+}
 const stringValue = (value: unknown): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;
 export function reduceStream(
   state: StreamState,
   event: ResearchEvent,
 ): StreamState {
-  if (event.id && state.events.some((item) => item.id === event.id))
+  const numericId = /^\d+$/.test(event.id) ? Number(event.id) : 0;
+  if (
+    (numericId && numericId <= Number(state.cursor)) ||
+    (event.id && state.events.some((item) => item.id === event.id))
+  )
     return state;
   let drafts = state.drafts;
   if (event.type === "agent.delta" && typeof event.data.text === "string") {
@@ -188,7 +304,20 @@ export function reduceStream(
       Object.entries(drafts).filter(([, draft]) => draft.finalized),
     );
   }
-  return { events: [...state.events, event].slice(-300), drafts };
+  const key = operationKey(event);
+  return {
+    // Raw deltas are bounded; operation state survives independently so a long
+    // answer cannot erase already executed tools from the visible history.
+    events: [...state.events, event].slice(-300),
+    drafts,
+    operations: operationTypes.has(event.type)
+      ? {
+          ...state.operations,
+          [key]: mergeOperation(state.operations[key], event),
+        }
+      : state.operations,
+    cursor: numericId ? event.id : state.cursor,
+  };
 }
 export function visibleStreamDrafts(
   drafts: Record<string, StreamDraft>,
@@ -368,6 +497,8 @@ function statusLabel(status: string): string {
       return "已中断";
     case "declined":
       return "已拒绝";
+    case "unconfirmed":
+      return "工作已结束，操作结束记录缺失";
     default:
       return status;
   }

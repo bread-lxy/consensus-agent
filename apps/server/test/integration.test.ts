@@ -294,6 +294,9 @@ describe("transactional persistence", () => {
     const task = await newTask(),
       evidence = makeEvidence(task.id);
     await repo.saveEntity("evidence", evidence);
+    await new ResearchService(repo).freezeCriteria(task.id, {
+      criteria: defaultCriteria,
+    });
     await Promise.all(
       Array.from({ length: 8 }, (_, index) =>
         new ResearchService(repo).addClaim(
@@ -304,7 +307,7 @@ describe("transactional persistence", () => {
     );
     const bundle = await repo.getBundle(task.id);
     expect(bundle.claims).toHaveLength(8);
-    expect(bundle.task.revision).toBe(8);
+    expect(bundle.task.revision).toBe(9);
     expect(
       (await repo.listEvents(task.id)).filter((e) => e.type === "claim.added"),
     ).toHaveLength(8);
@@ -728,6 +731,9 @@ describe("research exports", () => {
       evidence = makeEvidence(task.id, { title: '测试标题，包含"引号"' });
     await repo.saveEntity("evidence", evidence);
     const markdown = `这是一段用于验证导出引用的研究说明，引用 ID 必须对应已经保存的原文。[evidence:${evidence.id}]`;
+    await new ResearchService(repo).freezeCriteria(task.id, {
+      criteria: defaultCriteria,
+    });
     await new ResearchService(repo).saveReport(task.id, markdown);
     const md = await app.inject({
       method: "GET",

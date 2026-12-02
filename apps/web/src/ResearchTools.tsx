@@ -253,7 +253,7 @@ function SettingsForm({ initial }: { initial: ResearchToolSettings }) {
               <input
                 type="number"
                 min={1000}
-                max={10000000}
+                max={50000000}
                 step={1000}
                 required
                 value={

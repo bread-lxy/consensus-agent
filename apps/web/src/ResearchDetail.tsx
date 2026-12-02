@@ -267,17 +267,25 @@ export function ResearchDetail() {
   const waitingForUser =
     conversation.data?.pendingQuestionId ||
     conversation.data?.stage === "awaiting_plan";
-  const latestFailure = conversation.data?.runs
+  const latestRun = conversation.data?.runs
     .slice()
-    .reverse()
-    .find(
-      (run) =>
-        (run.status === "failed" || run.status === "interrupted") &&
-        Boolean(run.failure),
+    .sort((left, right) => right.startedAt.localeCompare(left.startedAt))[0];
+  const executionActive =
+    busyStatuses.has(research.status) ||
+    conversation.data?.runs.some((run) => run.status === "running");
+  const currentFailure =
+    !executionActive &&
+    ["failed", "interrupted", "waiting_provider", "cancelled"].includes(
+      research.status,
     );
-  const failureDetail = latestFailure?.failure
-    ? JSON.stringify(latestFailure.failure, null, 2)
-    : research.error;
+  // A resumed task retains historical failures in its conversation. The page
+  // banner describes only the current task; each old run keeps its own details.
+  const failureDetail = currentFailure
+    ? latestRun?.failure &&
+      (latestRun.status === "failed" || latestRun.status === "interrupted")
+      ? JSON.stringify(latestRun.failure, null, 2)
+      : research.error
+    : null;
   return (
     <div className="research-detail collaboration-detail">
       <ResearchLayout

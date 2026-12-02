@@ -34,6 +34,10 @@ import {
   eventSummary,
   formatDate,
   messageOf,
+  operationActivity,
+  operationKey,
+  operationStatus,
+  projectOperations,
   visibleStreamDrafts,
 } from "./model";
 import { autoModel, type ModelSelection } from "./modelTypes";
@@ -54,10 +58,7 @@ function OperationDisclosure({
   openEvent: (eventId: string) => void;
   runStatus?: WorkRun["status"];
 }) {
-  const status =
-    runStatus === "interrupted" && event.data.status === "running"
-      ? "interrupted"
-      : String(event.data.status ?? "");
+  const status = operationStatus(event, runStatus);
   const summary = eventSummary({
     ...event,
     data: { ...event.data, status },
@@ -66,9 +67,9 @@ function OperationDisclosure({
     <details className="operation-row timeline-operation">
       <summary>
         <span className={`operation-status operation-${status}`}>
-          {status === "running" ? (
+          {["running", "inProgress"].includes(status) ? (
             <LoaderCircle size={13} className="spin" />
-          ) : status === "failed" ? (
+          ) : ["failed", "interrupted", "unconfirmed"].includes(status) ? (
             "!"
           ) : (
             "✓"
@@ -92,7 +93,11 @@ function OperationDisclosure({
           {typeof event.data.status === "string" && (
             <div>
               <dt>状态</dt>
-              <dd>{event.data.status}</dd>
+              <dd>
+                {status === "unconfirmed"
+                  ? "工作已结束，操作结束记录缺失"
+                  : status}
+              </dd>
             </div>
           )}
           {typeof event.data.error === "string" && (
@@ -149,46 +154,23 @@ function WorkActivity({
     review: "正在核查报告、引用和待验证判断",
     reply: "正在处理你的补充信息",
   };
+  const orderedOperations = projectOperations(events, run);
+  const { description: currentDescription, currentOperation } =
+    operationActivity(
+      orderedOperations,
+      run.activity && run.activity !== "正在准备回答"
+        ? run.activity
+        : activeFallback[run.kind],
+    );
   const description = active
-    ? run.activity && run.activity !== "正在准备回答"
-      ? run.activity
-      : activeFallback[run.kind]
+    ? currentDescription
     : confirmationReceived
       ? "已收到你的确认，助手会按确认内容继续。"
       : run.summary || run.activity || runLabels[run.kind];
   const technicalFailure =
     (run.status === "failed" || run.status === "interrupted") &&
     (Boolean(run.failure) || isTechnicalFailure(description));
-  const progress = events.filter(
-    (event) =>
-      ["phase", "tool", "assessment", "report.updated", "runtime"].includes(
-        event.type,
-      ) &&
-      event.timestamp >= run.startedAt &&
-      (!run.endedAt || event.timestamp <= run.endedAt),
-  );
-  const operations = new Map<string, ResearchEvent>();
-  for (const event of progress) {
-    const operationId = String(
-      event.data.operationId ?? event.data.itemId ?? event.id,
-    );
-    const previous = operations.get(operationId);
-    operations.set(operationId, {
-      ...(previous ?? event),
-      id: event.id,
-      timestamp: previous?.timestamp ?? event.timestamp,
-      data: { ...(previous?.data ?? {}), ...event.data },
-    });
-  }
-  const orderedOperations = [...operations.values()].sort((left, right) =>
-    left.timestamp.localeCompare(right.timestamp),
-  );
   const visibleOperations = expanded ? orderedOperations : [];
-  const currentOperation = active
-    ? [...orderedOperations]
-        .reverse()
-        .find((event) => event.data.status === "running")
-    : undefined;
   return (
     <section
       className={`work-activity ${active ? "working" : ""}`}
@@ -235,7 +217,7 @@ function WorkActivity({
           {description}
         </p>
       )}
-      {currentOperation && (
+      {active && currentOperation && (
         <div className="work-current-operation" role="status">
           <LoaderCircle size={14} className="spin" />
           <span>
@@ -257,7 +239,7 @@ function WorkActivity({
           <div className="operation-list">
             {visibleOperations.map((event) => (
               <OperationDisclosure
-                key={event.id}
+                key={operationKey(event)}
                 event={event}
                 runStatus={run.status}
                 openEvent={openEvent}
@@ -512,37 +494,11 @@ export function ResearchProcess({
     })),
     ...runs.flatMap((run) => {
       if (run.status !== "running") return [];
-      const operations = new Map<string, ResearchEvent>();
-      for (const event of stream.events) {
-        if (
-          ![
-            "phase",
-            "tool",
-            "assessment",
-            "report.updated",
-            "runtime",
-          ].includes(event.type) ||
-          String(event.data.runId ?? "") !== run.id ||
-          event.timestamp < run.startedAt
-        )
-          continue;
-        const operationId = String(
-          event.data.operationId ?? event.data.itemId ?? event.id,
-        );
-        const previous = operations.get(operationId);
-        operations.set(operationId, {
-          ...(previous ?? event),
-          id: event.id,
-          timestamp: event.timestamp,
-          data: { ...(previous?.data ?? {}), ...event.data },
-        });
-      }
-      return [...operations.values()]
-        .sort((left, right) => left.timestamp.localeCompare(right.timestamp))
+      return projectOperations(stream.events, run)
         .slice(-5)
         .map((event) => ({
           at: event.timestamp,
-          id: `${run.id}:operation:${event.id}`,
+          id: `${run.id}:operation:${operationKey(event)}`,
           kind: "operation" as const,
           event,
         }));
