@@ -20,7 +20,7 @@ Agent 使用现有模型进行推理，不包含模型训练。模型负责选�
 
 打开[云端工作区](https://bread-lxy.github.io/consensus-agent/)，注册或登录账户，在「模型设置」与「研究工具」中配置已有服务，然后创建研究。电脑与手机使用同一个入口，任务、证据和配置按账户保存在云端。
 
-部署者使用 Render Web Service 和 Neon PostgreSQL，GitHub Pages 提供网页入口。配置步骤见[云端部署说明](docs/cloud-deployment.md)和[Pages 说明](docs/github-pages.md)。当前 Render 部署的 RSI 实验执行尚未接通，状态与使用说明见[RSI 使用与验证](docs/rsi-usage.md)。
+部署者使用 Render Web Service 和 Neon PostgreSQL，GitHub Pages 提供网页入口。配置步骤见[云端部署说明](docs/cloud-deployment.md)和[Pages 说明](docs/github-pages.md)。RSI 由独立云端服务执行，使用与功能检查见[RSI 使用与验证](docs/rsi-usage.md)。
 
 ## 开发环境
 
@@ -63,7 +63,7 @@ docker compose --env-file .env -f docker-compose.prod.yml up -d --build
 
 ## Agent RSI
 
-侧栏「RSI 自进化」管理候选版本、实际修改、经验、实验用量和审核操作。当前实现固定模型权重，支持 Task 与 Meta 程序共同演化；新任务在人工启用后使用对应代码版本。实验运行需要部署者提供隔离执行服务，并使用账户模型和搜索服务。当前 Render 部署尚未接入云端执行器，普通研究继续使用已有运行方式。
+侧栏「RSI 自进化」管理候选版本、实际修改、经验、实验用量和审核操作。当前实现固定模型权重，支持 Task 与 Meta 程序共同演化；新任务在人工启用后使用对应代码版本。实验使用账户模型和搜索服务，在独立的 Render 免费服务中执行。点击「检查云端执行」可验证代码修改与后代继承，该检查不调用模型、不改变当前 Agent 版本。部署结构与免费额度限制见[云端 RSI](docs/cloud-rsi.md)。
 
 [使用与验证](docs/rsi-usage.md) · [实现与验收](docs/rsi-implementation.md) · [研究依据](docs/rsi-research.md) · [官方复现记录](docs/rsi-reproduction.md)。软件验证已通过，真实行业多代能力实验尚未完成，当前没有质量提升或 SOTA 成绩。
 
