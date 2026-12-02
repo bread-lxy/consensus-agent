@@ -553,7 +553,10 @@ try {
     await page
       .getByRole("button", { name: "关闭成果面板", exact: true })
       .click();
-    await page.getByRole("button", { name: "模型设置", exact: true }).click();
+    await page
+      .getByRole("navigation", { name: "工作台设置" })
+      .getByRole("button", { name: "模型设置", exact: true })
+      .click();
     await page.getByRole("dialog", { name: "模型设置", exact: true }).waitFor();
     await page.locator(".model-settings-row").first().waitFor();
     await layout(`${tag}-model-settings`);

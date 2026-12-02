@@ -390,7 +390,8 @@ describe("durable evolution control", () => {
     );
     await service.activate(ownerId, revision.id, revision.contentHash);
     expect((await store.activeRevision(ownerId))?.id).toBe(revision.id);
-  });
+    // The complete two-generation fixture also evaluates 96 research records.
+  }, 15000);
   it("recovers existing prepared pairs without creating duplicate research tasks", async () => {
     const { repo, ownerId, service, advance, start, disableExecution } =
       await fixture();
