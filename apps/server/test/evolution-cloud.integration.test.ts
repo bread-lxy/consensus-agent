@@ -39,7 +39,7 @@ web.run_app(app, host='127.0.0.1', port=18743)
         "--memory",
         "512m",
         "--cpus",
-        "1",
+        "0.1",
         "--security-opt",
         "seccomp=unconfined",
         "--security-opt",
@@ -72,7 +72,7 @@ web.run_app(app, host='127.0.0.1', port=18743)
           input,
           handler,
           undefined,
-          30000,
+          80000,
         ),
       );
       expect(result).toMatchObject({
@@ -89,5 +89,5 @@ web.run_app(app, host='127.0.0.1', port=18743)
       await exec("docker", ["rm", "--force", name]).catch(() => undefined);
     }
   },
-  120000,
+  270000,
 );

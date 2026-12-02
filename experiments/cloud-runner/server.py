@@ -99,6 +99,8 @@ class Runner:
             await socket.prepare(request)
             self.sockets.add(socket)
             phase = 'authorization'
+            responses = asyncio.Queue(maxsize=1)
+            receiver = None
             try:
                 async with asyncio.timeout(100):
                     initial = await socket.receive(timeout=5)
@@ -111,6 +113,9 @@ class Runner:
                     seconds = envelope.get('timeoutMs', 0) / 1000
                     if not 1 <= seconds <= 1800:
                         raise ValueError('Invalid execution deadline')
+                    # aiohttp processes ping/pong frames while receiving. Keep
+                    # that reader active during key lookup and the execution queue.
+                    receiver = asyncio.create_task(self.receive_responses(socket, responses))
                     await self.authorize(envelope['ticket'], request_text, envelope['timeoutMs'])
                     worker_input = json.loads(request_text)
                     if worker_input.get('mode') not in ('task', 'meta'):
@@ -118,10 +123,12 @@ class Runner:
                 phase = 'queue'
                 async with asyncio.timeout(seconds):
                     async with self.lock:
+                        if receiver.done():
+                            receiver.result()
                         if not socket.closed:
                             phase = 'execution'
                             log.info('Starting isolated %s execution', worker_input['mode'])
-                            await self.run(socket, request_text, math.ceil(seconds))
+                            await self.run(socket, request_text, math.ceil(seconds), responses, receiver)
                             log.info('Completed isolated %s execution', worker_input['mode'])
             except (TimeoutError, ValueError, KeyError, TypeError, InvalidSignature) as error:
                 log.warning('Cloud execution rejected during %s (%s): %s', phase, type(error).__name__, str(error)[:200])
@@ -132,11 +139,24 @@ class Runner:
                 log.exception('Cloud execution failed')
                 await socket.close(code=1011, message=b'Cloud execution interrupted')
             finally:
+                if receiver is not None:
+                    receiver.cancel()
+                    await asyncio.gather(receiver, return_exceptions=True)
                 self.sockets.discard(socket)
                 await socket.close()
         return socket
 
-    async def run(self, socket, request_text, seconds):
+    async def receive_responses(self, socket, responses):
+        async for message in socket:
+            if message.type != WSMsgType.TEXT or len(message.data.encode()) > MAX_LINE:
+                raise ValueError('Invalid host response')
+            packet = json.loads(message.data)
+            if packet.get('jsonrpc') != '2.0' or 'id' not in packet or 'method' in packet:
+                raise ValueError('Host response protocol mismatch')
+            await responses.put(message.data)
+        raise ConnectionError('Research server disconnected')
+
+    async def run(self, socket, request_text, seconds, responses, receiver):
         reset_workspace()
         process = await launch(seconds)
         errors = bytearray()
@@ -153,16 +173,10 @@ class Runner:
                 raise RuntimeError('Isolated worker exited unsuccessfully: ' + errors.decode(errors='replace')[-2000:])
 
         async def from_host():
-            async for message in socket:
-                if message.type != WSMsgType.TEXT or len(message.data.encode()) > MAX_LINE:
-                    raise ValueError('Invalid host response')
-                # Only responses are accepted after the authenticated first packet.
-                packet = json.loads(message.data)
-                if packet.get('jsonrpc') != '2.0' or 'id' not in packet or 'method' in packet:
-                    raise ValueError('Host response protocol mismatch')
-                process.stdin.write((message.data.rstrip('\n') + '\n').encode())
+            while True:
+                message = await responses.get()
+                process.stdin.write((message.rstrip('\n') + '\n').encode())
                 await process.stdin.drain()
-            raise ConnectionError('Research server disconnected')
 
         async def monitor():
             while True:
@@ -180,7 +194,7 @@ class Runner:
             await process.stdin.drain()
             tasks = [asyncio.create_task(action()) for action in (from_worker, from_host, monitor, stderr)]
             async with asyncio.timeout(seconds + 5):
-                done, _pending = await asyncio.wait(tasks[:3], return_when=asyncio.FIRST_COMPLETED)
+                done, _pending = await asyncio.wait([*tasks[:3], receiver], return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     task.result()
         finally:
