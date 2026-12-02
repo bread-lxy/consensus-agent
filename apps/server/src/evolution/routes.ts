@@ -39,7 +39,16 @@ export function registerEvolutionRoutes(
   });
   app.post(
     "/api/evolution/diagnostics",
-    { config: { rateLimit: { max: 2, timeWindow: "5 minutes" } } },
+    {
+      config: {
+        rateLimit: {
+          max: 2,
+          timeWindow: "5 minutes",
+          keyGenerator: async (request: FastifyRequest) =>
+            (await account(request)).id,
+        },
+      },
+    },
     async (request) => {
       await account(request);
       return requireService().checkRuntime();
