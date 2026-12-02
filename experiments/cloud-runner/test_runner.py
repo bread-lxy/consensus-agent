@@ -180,6 +180,24 @@ class TaskAgent:
         self.assertEqual(socket.close_code, 1008)
         self.assertFalse(self.runner.lock.locked())
 
+    async def test_concurrent_tasks_have_independent_workspaces(self):
+        def program(marker):
+            return f'''import os, time
+from pathlib import Path
+class TaskAgent:
+    def __init__(self, **kwargs): pass
+    def forward(self, inputs):
+        target = Path('/candidate/marker.txt')
+        assert not target.exists()
+        target.write_text({marker!r})
+        time.sleep(.1)
+        return target.read_text(), []
+'''
+        first, second = await asyncio.gather(*(self.execute('task', [dict(path='task_agent.py', content=program(marker))])
+                                                for marker in ('account-a-fixture', 'account-b-fixture')))
+        self.assertEqual(first['prediction'], 'account-a-fixture')
+        self.assertEqual(second['prediction'], 'account-b-fixture')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

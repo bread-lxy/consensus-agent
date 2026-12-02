@@ -30,6 +30,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libprotobuf-dev libnl-route-3-200 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=nsjail /src/nsjail /usr/local/bin/nsjail
+COPY --from=nsjail /src/LICENSE /licenses/nsjail.LICENSE
+COPY --from=nsjail /src/kafel/LICENSE /licenses/kafel.LICENSE
 COPY --from=agent / /sandbox/
 COPY experiments/cloud-runner/requirements.txt /runner/requirements.txt
 RUN pip install --no-cache-dir -r /runner/requirements.txt \

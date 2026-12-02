@@ -13,6 +13,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: cloud-runner-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   isolation:
     runs-on: ubuntu-latest
