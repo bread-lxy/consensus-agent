@@ -65,6 +65,7 @@ function fixture(
     approve: vi.fn().mockResolvedValue({ receipt: "approve" }),
     activate: vi.fn().mockResolvedValue({ receipt: "activate" }),
     rollback: vi.fn().mockResolvedValue({ receipt: "rollback" }),
+    checkRuntime: vi.fn().mockResolvedValue({ modelRequests: 0 }),
   };
   // Only service boundary calls are exercised; no Agent results are fabricated.
   registerEvolutionRoutes(
@@ -89,10 +90,18 @@ type Operation = {
     | "control"
     | "approve"
     | "activate"
-    | "rollback";
+    | "rollback"
+    | "checkRuntime";
   expected: unknown[];
 };
 const operations: Operation[] = [
+  {
+    name: "diagnostics",
+    method: "POST",
+    url: "/api/evolution/diagnostics",
+    serviceMethod: "checkRuntime",
+    expected: [],
+  },
   {
     name: "overview",
     method: "GET",

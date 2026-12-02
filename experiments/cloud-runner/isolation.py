@@ -109,7 +109,8 @@ async def self_test():
         if not stat.S_ISCHR(info.st_mode) or info.st_rdev != os.makedev(1, minor):
             raise RuntimeError('Invalid sandbox device: ' + name)
     reset_workspace()
-    process = await launch(15, '/usr/local/bin/python', '-B', '-c', SELF_TEST)
+    (ROOT / 'candidate/isolation_check.py').write_text(SELF_TEST)
+    process = await launch(15, '/usr/local/bin/python', '-B', '/candidate/isolation_check.py')
     try:
         output, error = await asyncio.wait_for(process.communicate(), 20)
         if process.returncode != 0:
