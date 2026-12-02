@@ -854,6 +854,61 @@ function completed(args: TurnOptions, text = "已完成这轮回复") {
 }
 
 describe("durable collaborative research", () => {
+  it.each([
+    { type: "commandExecution", field: "command", prefix: "正在运行命令" },
+    { type: "webSearch", field: "query", prefix: "正在检索公开资料" },
+  ])(
+    "completes research with a long $type activity and retains its operation",
+    async ({ type, field, prefix }) => {
+      const { repo, task, dispatch } = await interactiveFixture(true);
+      await repo.setSetting(`conversation-execution:${task.id}`, {
+        phase: "research",
+        correction: 0,
+      });
+      const original = "software activity length regression ".repeat(100);
+      const operationId = randomUUID();
+      let emitted = false;
+      mock.run.mockImplementation(async (args: TurnOptions) => {
+        const emit = args.onEvent;
+        if (!emit || emitted) return completed(args);
+        emitted = true;
+        await emit({
+          method: "item/started",
+          params: { item: { id: operationId, type, [field]: original } },
+        });
+        await emit({
+          method: "item/completed",
+          params: {
+            item: {
+              id: operationId,
+              type,
+              [field]: original,
+              status: "completed",
+            },
+          },
+        });
+        return completed(args);
+      });
+      await dispatch();
+      expect(emitted).toBe(true);
+      expect((await repo.getTask(task.id))?.status).toBe("completed");
+      const progress = repo.events.find(
+        (event) =>
+          event.type === "run.activity" &&
+          String(event.data.activity).startsWith(prefix),
+      );
+      expect(progress?.data.activity).toHaveLength(1500);
+      expect(String(progress?.data.activity).endsWith("…")).toBe(true);
+      expect(
+        repo.events.find(
+          (event) =>
+            event.type === "tool" && event.data.operationId === operationId,
+        )?.data[field],
+      ).toBe(original);
+      expect(mock.review).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("waits for model analysis before creating topic-specific questions", async () => {
     const { repo, task, conversation, dispatch } = await interactiveFixture();
     await repo.updateTask(task.id, { question: "研究中国创新药出海" });
