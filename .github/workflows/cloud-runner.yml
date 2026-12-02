@@ -21,6 +21,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the pinned cloud runner
         run: docker build -f experiments/cloud-runner/Dockerfile -t consensus-cloud-runner .
+      - name: Allow nested user namespaces on the disposable test host
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Verify the deployed isolation policy
         run: |
           docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconfined \

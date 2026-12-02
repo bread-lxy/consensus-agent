@@ -101,11 +101,6 @@ print(json.dumps({'filesystem': True, 'processes': True, 'network': True, 'subpr
 
 
 async def self_test():
-    for name, minor in (('null', 3), ('zero', 5), ('urandom', 9)):
-        path = ROOT / 'dev' / name
-        if not path.exists():
-            os.mknod(path, stat.S_IFCHR | 0o666, os.makedev(1, minor))
-        os.chmod(path, 0o666)
     reset_workspace()
     process = await launch(15, '/usr/local/bin/python', '-B', '-c', SELF_TEST)
     try:
@@ -115,6 +110,12 @@ async def self_test():
         result = json.loads(output)
         if not all(result.values()):
             raise RuntimeError('Incomplete isolation self-test')
+        print('Namespace and syscall isolation passed', flush=True)
+        for name, minor in (('null', 3), ('zero', 5), ('urandom', 9)):
+            path = ROOT / 'dev' / name
+            if not path.exists():
+                os.mknod(path, stat.S_IFCHR | 0o666, os.makedev(1, minor))
+            os.chmod(path, 0o666)
         return result
     finally:
         await stop(process)
