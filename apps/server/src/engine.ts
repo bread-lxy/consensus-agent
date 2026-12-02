@@ -108,6 +108,47 @@ interface ExecutionUsage {
   tokens: Record<string, number>;
   nextPass: number;
 }
+function executionBudgetError(
+  budget: NonNullable<ActiveResearch["budget"]>,
+  usage: { toolCalls: number; tokens: number; nextPass: number },
+  resuming = false,
+) {
+  const reached = (used: number, limit: number) =>
+    resuming ? used >= limit : used > limit;
+  const triggers: Array<"tokens" | "toolCalls" | "researchPasses"> = [];
+  if (reached(usage.tokens, budget.maxTokens)) triggers.push("tokens");
+  if (reached(usage.toolCalls, budget.maxToolCalls)) triggers.push("toolCalls");
+  if (resuming && usage.nextPass > budget.maxRevisions)
+    triggers.push("researchPasses");
+  if (!triggers.length) return;
+  const labels = {
+    tokens: "令牌用量",
+    toolCalls: "工具调用次数",
+    researchPasses: "研究轮次",
+  };
+  const count = (value: number) => value.toLocaleString("en-US");
+  const passSummary = triggers.includes("researchPasses")
+    ? `；研究轮次 ${count(usage.nextPass)} / ${count(budget.maxRevisions + 1)} 轮`
+    : "";
+  const message = `研究预算已达到上限（${triggers.map((key) => labels[key]).join("、")}）：令牌累计 ${count(usage.tokens)} / ${count(budget.maxTokens)} tokens；工具调用 ${count(usage.toolCalls)} / ${count(budget.maxToolCalls)} 次${passSummary}。${resuming ? "恢复执行不能重置预算。" : "已保存研究进度。"}`;
+  return Object.assign(new Error(message), {
+    code: "RESEARCH_BUDGET_EXCEEDED",
+    details: {
+      triggers,
+      usage: {
+        tokens: usage.tokens,
+        toolCalls: usage.toolCalls,
+        researchPasses: usage.nextPass,
+      },
+      limits: {
+        tokens: budget.maxTokens,
+        toolCalls: budget.maxToolCalls,
+        researchPasses: budget.maxRevisions + 1,
+      },
+      resuming,
+    },
+  });
+}
 const queueName = "research";
 const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object"
@@ -1007,11 +1048,12 @@ export class ResearchEngine {
         );
     }
     const tokens = [...run.tokens.values()].reduce((a, b) => a + b, 0);
-    if (
-      run.toolCalls > run.budget.maxToolCalls ||
-      tokens > run.budget.maxTokens
-    )
-      run.controller.abort(new Error("研究的工具或令牌预算已用完"));
+    const budgetError = executionBudgetError(run.budget, {
+      toolCalls: run.toolCalls,
+      tokens,
+      nextPass: run.nextPass,
+    });
+    if (budgetError) run.controller.abort(budgetError);
     return this.persistBudget(taskId);
   }
   private event(taskId: string, event: RuntimeEvent) {
@@ -1902,18 +1944,24 @@ export class ResearchEngine {
     let activeAtCleanup: ActiveResearch | undefined;
     try {
       await (async () => {
-        if (
-          budget &&
-          usage &&
-          (usage.nextPass > budget.maxRevisions ||
-            usage.toolCalls >= budget.maxToolCalls ||
-            Object.values(usage.tokens).reduce((a, b) => a + b, 0) >=
-              budget.maxTokens)
-        ) {
-          controller.abort(
-            new Error("研究的总预算已用完，恢复执行不能重置预算"),
-          );
-          throw controller.signal.reason;
+        const restoredBudgetError =
+          budget && usage
+            ? executionBudgetError(
+                budget,
+                {
+                  toolCalls: usage.toolCalls,
+                  tokens: Object.values(usage.tokens).reduce(
+                    (a, b) => a + b,
+                    0,
+                  ),
+                  nextPass: usage.nextPass,
+                },
+                true,
+              )
+            : undefined;
+        if (restoredBudgetError) {
+          controller.abort(restoredBudgetError);
+          throw restoredBudgetError;
         }
         await mkdir(join(this.options.dataDir, "runs", taskId), {
           recursive: true,
@@ -2163,33 +2211,42 @@ export class ResearchEngine {
         const genericInterruption = /研究执行已中断|执行已中断/.test(
           messageOf(error),
         );
-        const failureMessage = activeRun?.noProgress
-          ? `运行时连续 5 分钟没有返回事件，研究执行已中止${
-              activeRun.currentOperationLabel
-                ? `；最后记录的操作是“${activeRun.currentOperationLabel}”`
-                : ""
-            }`
-          : genericInterruption && activeRun?.lastRuntimeError
-            ? `运行时在“${activeRun.currentOperationLabel ?? activeRun.lastRuntimeError.method}”报告了错误${
-                recordedRuntimeReason ? `：${recordedRuntimeReason}` : ""
+        const budgetError =
+          failureCode(controller.signal.reason) === "RESEARCH_BUDGET_EXCEEDED"
+            ? controller.signal.reason
+            : undefined;
+        const failureMessage = budgetError
+          ? messageOf(budgetError)
+          : activeRun?.noProgress
+            ? `运行时连续 5 分钟没有返回事件，研究执行已中止${
+                activeRun.currentOperationLabel
+                  ? `；最后记录的操作是“${activeRun.currentOperationLabel}”`
+                  : ""
               }`
-            : (recordedRuntimeReason ?? messageOf(error));
+            : genericInterruption && activeRun?.lastRuntimeError
+              ? `运行时在“${activeRun.currentOperationLabel ?? activeRun.lastRuntimeError.method}”报告了错误${
+                  recordedRuntimeReason ? `：${recordedRuntimeReason}` : ""
+                }`
+              : (recordedRuntimeReason ?? messageOf(error));
         const failure = ["waiting_user", "queued"].includes(status)
           ? undefined
           : ({
-              code: activeRun?.noProgress
-                ? "RUNTIME_NO_PROGRESS"
-                : failureCode(error),
+              code: budgetError
+                ? "RESEARCH_BUDGET_EXCEEDED"
+                : activeRun?.noProgress
+                  ? "RUNTIME_NO_PROGRESS"
+                  : failureCode(error),
               phase: latest?.phase ?? "研究执行",
               operationId: activeRun?.currentOperationId ?? null,
               operationLabel: activeRun?.currentOperationLabel ?? null,
               lastSuccessfulOperation:
                 activeRun?.lastSuccessfulOperation ?? null,
               message: failureMessage,
-              retryable: retryableFailure(error),
+              retryable: budgetError ? false : retryableFailure(error),
               occurredAt: new Date().toISOString(),
               details: {
                 signalReason: messageOf(controller.signal.reason),
+                ...(budgetError ? { budget: record(budgetError).details } : {}),
                 lastOperation: activeRun?.lastOperationDetails ?? null,
                 runtimeError: activeRun?.lastRuntimeError ?? null,
               },

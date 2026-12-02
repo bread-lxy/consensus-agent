@@ -692,6 +692,75 @@ describe("research lifecycle", () => {
     expect(mock.run).toHaveBeenCalledTimes(1);
     expect(mock.review).toHaveBeenCalledTimes(1);
   });
+  it.each([
+    { tokens: 101, tools: 0, triggers: ["tokens"] },
+    { tokens: 0, tools: 11, triggers: ["toolCalls"] },
+    {
+      tokens: 100,
+      tools: 10,
+      triggers: ["tokens", "toolCalls"],
+      restore: true,
+    },
+  ])(
+    "reports actual budget dimensions and limits: $triggers",
+    async ({ tokens, tools, triggers, restore }) => {
+      const { repo, task, dispatch } = await readyFixture();
+      await repo.setSetting(`evaluation-task:${task.id}`, {
+        model: "fixture-generator",
+        budget: { maxToolCalls: 10, maxTokens: 100, maxRevisions: 3 },
+      });
+      if (restore)
+        await repo.setSetting(`execution-usage:${task.id}`, {
+          tokens: { "old-turn": tokens },
+          toolCalls: tools,
+          nextPass: 1,
+        });
+      else
+        mock.run.mockImplementationOnce(async (args: TurnOptions) => {
+          const runtime = mock.runtimeOptions.at(-1) as CodexRuntimeOptions;
+          for (let i = 0; i < tools; i++)
+            await runtime.onEvent!({
+              method: "item/started",
+              params: { item: { id: `tool-${i}`, type: "mcpToolCall" } },
+            });
+          await runtime.onEvent!({
+            method: "thread/tokenUsage/updated",
+            params: {
+              threadId: args.threadId,
+              tokenUsage: { total: { totalTokens: tokens } },
+            },
+          });
+          // Transport cancellation can return a generic interruption. The known budget reason must remain visible.
+          throw new Error("研究执行已中断");
+        });
+      await dispatch();
+      const result = await repo.getTask(task.id);
+      expect(result?.status).toBe("failed");
+      expect(result?.error).toContain(`令牌累计 ${tokens} / 100 tokens`);
+      expect(result?.error).toContain(`工具调用 ${tools} / 10 次`);
+      const failure = repo.events
+        .filter((event) => event.type === "status")
+        .map((event) => event.data.failure)
+        .filter(Boolean)
+        .at(-1);
+      expect(failure).toMatchObject({
+        code: "RESEARCH_BUDGET_EXCEEDED",
+        retryable: false,
+        details: {
+          budget: {
+            triggers,
+            usage: { tokens, toolCalls: tools },
+            limits: { tokens: 100, toolCalls: 10, researchPasses: 4 },
+            resuming: Boolean(restore),
+          },
+        },
+      });
+      if (restore) {
+        expect(mock.run).not.toHaveBeenCalled();
+        expect(result?.error).toContain("恢复执行不能重置预算");
+      }
+    },
+  );
   it("stops a benchmark task when actual token usage exceeds the frozen budget", async () => {
     const { repo, task, dispatch } = await readyFixture();
     await repo.setSetting(`evaluation-task:${task.id}`, {
