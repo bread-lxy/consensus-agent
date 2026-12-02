@@ -61,16 +61,20 @@ def artifact_path(value: Any) -> PurePosixPath:
     return path
 
 
+def normalized_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    # Preserve the manifest's universal-newline normalization without holding
+    # the official dataset and its encoded copy in memory simultaneously.
+    with path.open(encoding='utf-8') as source:
+        while chunk := source.read(64 * 1024):
+            digest.update(chunk.encode('utf-8'))
+    return digest.hexdigest()
+
+
 def verify_upstream() -> dict[str, Any]:
     manifest = json.loads((Path('/adapter') / 'upstream-manifest.json').read_text())
     for relative, expected in manifest['files'].items():
-        digest = hashlib.sha256()
-        # Preserve the manifest's universal-newline normalization without holding
-        # the official dataset and its encoded copy in memory simultaneously.
-        with (UPSTREAM / relative).open(encoding='utf-8') as source:
-            while chunk := source.read(64 * 1024):
-                digest.update(chunk.encode('utf-8'))
-        actual = digest.hexdigest()
+        actual = normalized_digest(UPSTREAM / relative)
         if actual != expected:
             raise WorkerError(f'Pinned upstream integrity check failed: {relative}')
     return manifest

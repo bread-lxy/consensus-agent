@@ -13,6 +13,13 @@ import worker
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_streamed_hash_preserves_unicode_and_newline_normalization(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as directory:
+            source = Path(directory) / 'source.txt'
+            source.write_bytes(('x' * 65535 + '\r\n共识\r证据\n' + '测' * 65536).encode('utf-8'))
+            expected = hashlib.sha256(source.read_text(encoding='utf-8').encode('utf-8')).hexdigest()
+            self.assertEqual(worker.normalized_digest(source), expected)
+
     def test_paths_cannot_escape_or_edit_infrastructure(self):
         for path in ('../task_agent.py', '/upstream/task_agent.py', 'agent/llm.py',
                      'skills/../../bad.py', 'tools\\bad.py', '.git/config'):

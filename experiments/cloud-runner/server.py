@@ -177,13 +177,13 @@ class Runner:
                 done, _pending = await asyncio.wait(tasks[:3], return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     task.result()
-            await socket.close(code=1000)
         finally:
             await stop(process)
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             reset_workspace()
+        await socket.close(code=1000)
 
     async def startup(self, _app):
         result = await self_test()
