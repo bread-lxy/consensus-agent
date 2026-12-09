@@ -1,6 +1,0 @@
-docling==2.60.1
-docling-core==2.109.0
-docling-ibm-models==3.15.0
-docling-parse==4.7.3
-transformers==4.57.6
-rapidocr==3.10.0

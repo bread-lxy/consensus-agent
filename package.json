@@ -3,25 +3,25 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "description": "Minimal Pi SDK foundation",
   "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
-    "dev": "concurrently -k -n server,web \"pnpm --filter @consensus/server dev\" \"pnpm --filter @consensus/web dev\"",
-    "build": "pnpm --filter @consensus/contracts build && pnpm --filter @consensus/server build && pnpm --filter @consensus/web build",
-    "test": "vitest run",
-    "typecheck": "pnpm -r typecheck",
-    "start": "pnpm --filter @consensus/server start",
-    "lint": "biome check .",
-    "ops": "node scripts/ops.mjs",
-    "build:pages": "pnpm --filter @consensus/web build:pages",
-    "codex:connect": "node apps/server/dist/codex-connector.js"
+    "dev": "node --env-file-if-exists=.env --import tsx src/main.ts",
+    "build": "tsc",
+    "start": "node --env-file-if-exists=.env dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "check": "node --import tsx src/main.ts --check"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.4.0",
-    "@types/node": "^24.0.0",
-    "concurrently": "^9.2.1",
-    "typescript": "^5.9.3",
-    "vitest": "^3.2.4",
-    "tsx": "^4.20.6",
-    "esbuild": "^0.28.2"
+    "@types/node": "24.0.0",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3"
   }
 }
