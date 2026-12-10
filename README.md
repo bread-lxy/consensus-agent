@@ -1,6 +1,16 @@
-# Pi SDK 基础工程
+# Pi SDK 模型配置基础工程
 
 Node.js 24 · TypeScript ESM · pnpm 11.25.0 · Pi SDK 1.8.0
+
+| 已实现 | 使用入口 |
+|---|---|
+| Auto、内置供应商、自定义模型 | `ModelService` |
+| 按用户保存模型配置、加密 Key | PostgreSQL，三张数据表 |
+| 流式输出、工具往返连接验证 | `testConnection` / `saveConnection` |
+| 独立 Pi 会话、统一请求保护 | `createSession` |
+| 命令行运行与离线环境检查 | `pnpm dev` / `pnpm check` |
+
+本分支提供服务端模块，尚未接入网页、登录或研究业务。调用方必须从登录状态取得可信的 `ownerId`。
 
 ## 安装与检查
 
@@ -9,34 +19,88 @@ pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm build
 pnpm check
+pnpm test
 ```
 
-`pnpm check` 使用真实 SDK 创建并释放内存会话，检查模型选择、空工具集合和项目提示词。检查不发送模型请求，不需要 API Key。
+`pnpm check` 创建并释放真实 Pi 内存会话；`pnpm test` 使用真实 Pi 协议适配器和模拟 SSE 响应。两者均不调用真实模型。
 
-## 运行
+## 数据库与环境配置
 
-复制 `.env.example` 为 `.env`，填写：
+复制 `.env.example` 为 `.env`，填写独立 PostgreSQL 数据库和加密主密钥：
 
-- `PI_PROVIDER`：Pi 内置模型目录中的供应商 ID。
-- `PI_MODEL`：该供应商对应的模型 ID。
-- `PI_API_KEY`：该供应商的 API Key。
+| 环境变量 | 内容 |
+|---|---|
+| `DATABASE_URL` | 独立数据库连接字符串 |
+| `MODEL_ENCRYPTION_KEY` | 32 字节随机值的 Base64 编码；必须与数据库分开保管 |
+| `TRIAL_OPENROUTER_API_KEY` | 可选，管理员的平台体验 Key |
+| `TRIAL_MODEL` | 可选，明确指定的 OpenRouter 免费模型 ID |
+| `TRIAL_DAILY_REQUESTS` | 全站 UTC 当日模型请求数，默认 45 |
+| `TRIAL_REQUESTS_PER_MINUTE` | 全站最近 60 秒模型请求数，默认 18 |
+
+生成加密主密钥的命令：
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+pnpm db:migrate
+```
+
+主密钥缺失、格式错误、密文被篡改或所属用户不匹配时，模块返回错误。更换主密钥会使旧密文无法解密；需要保留原主密钥才能继续读取原配置。
+
+数据库字段、配置接口和组件参数见 [模型配置说明](docs/model-configuration.md)。
+
+## 服务端调用
+
+```ts
+import { openModelService } from "./src/models/index.js";
+import { createSession } from "./src/agent.js";
+
+const { service, close } = openModelService();
+
+// ownerId 来自应用的登录校验。resolveSelection 的结果包含明文 Key，
+// 只能传给服务端 createSession，不能返回浏览器或写入日志。
+const selected = await service.resolveSelection(ownerId, { mode: "auto" });
+const session = await createSession(selected);
+try {
+  await session.prompt("你的问题");
+} finally {
+  session.dispose();
+  await close();
+}
+```
+
+| Auto 条件 | 结果 |
+|---|---|
+| 已设置账户默认模型 | 使用该连接 |
+| 默认模型禁用、失效 | 返回错误 |
+| 未设置默认模型 | 检查平台体验配置、免费价格、工具能力与额度 |
+| 平台未配置／不可用 | 返回错误，用户需要配置个人模型 |
+
+修改账户默认模型不会改变已经创建的会话。平台体验首次验证会调用两次模型，这些调用以及失败、重试、压缩请求均计入额度。模型目录 GET 请求不属于模型推理请求。
+
+## 数据库测试
+
+显式设置 `TEST_DATABASE_URL`，数据库名必须以 `_test` 结尾：
+
+```powershell
+$env:TEST_DATABASE_URL = "postgres://用户:密码@127.0.0.1:5432/pi_models_test"
+pnpm test:db
+```
+
+测试在指定数据库中新建随机命名的 schema，完成后删除该 schema。不会读取 `DATABASE_URL` 或迁移旧项目数据。
+
+## 命令行入口
+
+`.env` 中填写 `PI_PROVIDER`、`PI_MODEL`、`PI_API_KEY`：
 
 ```sh
 pnpm dev "你好"
+pnpm start "你好"
 ```
 
-构建后也可以运行 `pnpm start "你好"`。按 Ctrl+C 终止请求。真实运行会调用所配置的模型服务。
-
-## 代码结构
-
-- `src/agent.ts`：`createSession({ provider, model, apiKey })` 返回官方 `AgentSession`。凭证、设置和会话使用内存组件，资源加载器只提供项目提示词，避免读取个人 Pi 配置。
-- `src/main.ts`：读取命令行与环境配置，订阅文本增量并调用 `session.prompt()`；在 `finally` 中执行 `session.dispose()`，确保成功、失败或终止后都释放会话。
-- `.pi/SYSTEM.md`：可编辑的系统提示词。
-
-每次运行创建新会话，退出后不保存历史。工具集合为空；当前支持 Pi 内置目录中的 API Key 模型，尚未接入自定义端点或 OAuth。
+`pnpm start` 运行构建结果。命令行直接使用填写的供应商 Key，不经过账户默认模型或平台体验。真实运行会调用模型；退出后不保存对话。
 
 ## 开发参考
 
-本工程使用固定版本的 [Pi 官方 SDK](https://github.com/earendil-works/pi/tree/v1.8.0/packages/coding-agent)。在 Codex 中按需使用已安装的 [dg-piagent](https://github.com/buchidonggua/dg-ai-notes/tree/5f4abd34d3d4d756e016b78bfbfe90d97cd9c7cf/skills/dg-piagent)；该技能基线为 0.83.0，涉及具体接口时以本工程安装的 1.8.0 类型声明和示例为准。开发技能不会自动加载进应用会话。
-
-旧产品保留在其他分支及 Git 历史中，许可证副本见 `licenses/` 与 `THIRD_PARTY_NOTICES.md`。
+- [Pi SDK v1.8.0](https://github.com/earendil-works/pi/tree/v1.8.0/packages/coding-agent)
+- [dg-piagent skill](https://github.com/buchidonggua/dg-ai-notes/tree/5f4abd34d3d4d756e016b78bfbfe90d97cd9c7cf/skills/dg-piagent)：基线 0.83.0，接口以本地 1.8.0 类型为准。
+- 旧产品保留在其他分支与 Git 历史中；许可证副本见 `licenses/` 和 `THIRD_PARTY_NOTICES.md`。
