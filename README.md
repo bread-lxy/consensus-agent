@@ -49,6 +49,8 @@ pnpm db:migrate
 
 数据库字段、配置接口和组件参数见 [模型配置说明](docs/model-configuration.md)。研究人设、动态背景字段和拼装方式见 [系统提示词说明](docs/system-prompt.md)。
 
+各文件作用及 Web 应用保留建议见 [文件用途清单](docs/file-inventory.md)。
+
 ## 服务端调用
 
 ```ts
