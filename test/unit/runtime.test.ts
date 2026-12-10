@@ -10,6 +10,7 @@ for (const api of ["openai-completions", "anthropic-messages", "openai-responses
     assert.deepEqual(await verifyConnection(selection(api), server.network), { streaming: true, toolRoundTrip: true });
     assert.equal(server.requests.length, 2);
     assert.ok(server.requests.every(r => r.body.stream === true));
+    assert.ok(server.requests.every(r => JSON.stringify(r.body).includes("Consensus Agent")));
   });
 }
 test("没有实际工具往返时验证失败", async () => {
@@ -17,20 +18,34 @@ test("没有实际工具往返时验证失败", async () => {
   await assert.rejects(verifyConnection(selection(), server.network), { code: "MODEL_VERIFICATION_FAILED" });
 });
 
-test("两个会话的地址、凭据、设置独立；不加载工具或个人资源", async () => {
+test("两个会话的地址、凭据、设置和研究背景独立；不加载工具或个人资源", async () => {
   const server = modelServer();
   const a = selection(), b = selection();
   b.apiKey = "test-key-b"; b.connection.baseUrl = "https://second.example/v1";
   b.connection.profile.contextWindow = 8192;
-  const [first, second] = await Promise.all([createSession(a, { network: server.network }), createSession(b, { network: server.network })]);
+  const firstContext = { purpose: "research-context-a" };
+  const [first, second] = await Promise.all([
+    createSession(a, { network: server.network, researchContext: firstContext }),
+    createSession(b, { network: server.network, researchContext: { purpose: "research-context-b" } }),
+  ]);
+  // 创建后保留自己的背景快照，不随调用方对象的修改而变化。
+  firstContext.purpose = "changed-after-creation";
   try {
     await Promise.all([first.prompt("hello"), second.prompt("hello")]);
     assert.equal(server.requests.find(r => r.url.includes("model.example"))?.headers.get("authorization"), "Bearer test-key-a");
     assert.equal(server.requests.find(r => r.url.includes("second.example"))?.headers.get("authorization"), "Bearer test-key-b");
+    const firstPayload = JSON.stringify(server.requests.find(r => r.url.includes("model.example"))?.body);
+    const secondPayload = JSON.stringify(server.requests.find(r => r.url.includes("second.example"))?.body);
+    assert.ok(firstPayload.includes("research-context-a"));
+    assert.ok(secondPayload.includes("research-context-b"));
+    assert.ok(!firstPayload.includes("research-context-b"));
+    assert.ok(!secondPayload.includes("research-context-a"));
+    assert.ok(!firstPayload.includes("changed-after-creation"));
     for (const session of [first, second]) {
       assert.deepEqual(session.getActiveToolNames(), []);
       assert.equal(session.sessionManager.getSessionFile(), undefined);
-      assert.ok(session.systemPrompt.includes("通用助手"));
+      assert.ok(session.systemPrompt.includes("Consensus Agent"));
+      assert.doesNotMatch(session.systemPrompt, /coding assistant|<project_context>|<skills>|<addendum>/i);
       assert.equal(session.settingsManager.getCacheWarmingMode(), "off");
       assert.equal(session.settingsManager.getTransport(), "sse");
       assert.equal(session.settingsManager.getRetrySettings().maxRetries, 2);

@@ -17,7 +17,8 @@ async function check(): Promise<void> {
       assert.equal(session.model?.id, "claude-sonnet-4-6");
       assert.deepEqual(session.getActiveToolNames(), []);
       assert.equal(session.sessionManager.getSessionFile(), undefined);
-      assert.ok(session.systemPrompt.includes("通用助手"));
+      assert.ok(session.systemPrompt.includes("Consensus Agent"));
+      assert.doesNotMatch(session.systemPrompt, /coding assistant|<project_context>|<skills>/i);
       console.log("Pi 1.8.0 离线检查通过：会话已创建，工具为空，未调用模型。");
     } finally {
       session.dispose();

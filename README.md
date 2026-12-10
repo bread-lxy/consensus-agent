@@ -8,9 +8,10 @@ Node.js 24 · TypeScript ESM · pnpm 11.25.0 · Pi SDK 1.8.0
 | 按用户保存模型配置、加密 Key | PostgreSQL，三张数据表 |
 | 流式输出、工具往返连接验证 | `testConnection` / `saveConnection` |
 | 独立 Pi 会话、统一请求保护 | `createSession` |
+| 共识与非共识研究人设、可选研究背景 | `.pi/SYSTEM.md`、`createSession` |
 | 命令行运行与离线环境检查 | `pnpm dev` / `pnpm check` |
 
-本分支提供服务端模块，尚未接入网页、登录或研究业务。调用方必须从登录状态取得可信的 `ownerId`。
+本分支提供服务端模块和研究提示词，尚未接入网页、登录或研究工具。调用方必须从登录状态取得可信的 `ownerId`。
 
 ## 安装与检查
 
@@ -46,7 +47,7 @@ pnpm db:migrate
 
 主密钥缺失、格式错误、密文被篡改或所属用户不匹配时，模块返回错误。更换主密钥会使旧密文无法解密；需要保留原主密钥才能继续读取原配置。
 
-数据库字段、配置接口和组件参数见 [模型配置说明](docs/model-configuration.md)。
+数据库字段、配置接口和组件参数见 [模型配置说明](docs/model-configuration.md)。研究人设、动态背景字段和拼装方式见 [系统提示词说明](docs/system-prompt.md)。
 
 ## 服务端调用
 

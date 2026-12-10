@@ -121,12 +121,12 @@ const updated = await service.saveConnection(ownerId, {
 
 ## Pi 配置
 
-实现位置：`src/agent.ts`、`src/models/runtime.ts`。
+实现位置：`src/agent.ts`、`src/models/runtime.ts`。提示词与研究背景的拼装见 [系统提示词说明](system-prompt.md)。
 
 | 组件 | 配置项 |
 |---|---|
 | `ModelRuntime.create` | `credentials: new InMemoryCredentialStore()`、`modelsPath: null`、`allowModelNetwork: false`、`refreshOnCreate: false` |
-| `ResourceLoader` | 项目 `SYSTEM.md`；`extensions/skills/prompts/themes/agentsFiles: []` |
+| `ResourceLoader` | 项目 `SYSTEM.md` + 可选 `researchContext`；`extensions/skills/prompts/themes/agentsFiles: []` |
 | `SessionManager` | `SessionManager.inMemory(projectRoot)` |
 | `createAgentSession` | 显式 `model/modelRuntime/resourceLoader/sessionManager/settingsManager`；普通会话 `tools: []`、`customTools: []` |
 

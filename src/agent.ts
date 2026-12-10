@@ -4,6 +4,7 @@ import {
   createAgentSession, createExtensionRuntime, SessionManager, SettingsManager,
   type AgentSession, type ResourceLoader, type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { composeSystemPrompt, type ResearchContext } from "./prompts.js";
 import { catalogModels } from "./models/catalog.js";
 import { ModelError } from "./models/errors.js";
 import { createModelRuntime, type NetworkDependencies } from "./models/runtime.js";
@@ -55,12 +56,17 @@ function directSelection(options: SessionOptions): ResolvedConnection {
 /** Returns the official Pi session. The caller must dispose it after use. */
 export async function createSession(
   options: SessionOptions | ResolvedConnection,
-  dependencies: { network?: NetworkDependencies; verificationTools?: ToolDefinition[] } = {},
+  dependencies: {
+    researchContext?: ResearchContext;
+    network?: NetworkDependencies;
+    verificationTools?: ToolDefinition[];
+  } = {},
 ): Promise<AgentSession> {
   const selected = "connection" in options ? options : directSelection(options);
   const { modelRuntime, model } = await createModelRuntime(selected, dependencies.network);
-  const systemPrompt = (await readFile(promptUrl, "utf8")).trim();
-  if (!systemPrompt) throw new Error(".pi/SYSTEM.md 不能为空。");
+  const systemPrompt = composeSystemPrompt(
+    await readFile(promptUrl, "utf8"), dependencies.researchContext,
+  );
   const extensionRuntime = createExtensionRuntime();
   const resourceLoader: ResourceLoader = {
     getExtensions: () => ({ extensions: [], errors: [], runtime: extensionRuntime }),
