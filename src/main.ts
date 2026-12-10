@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { parseArgs } from "node:util";
 import { createSession } from "./agent.js";
+import { loadResearchConfig } from "./tools/index.js";
 
 async function check(): Promise<void> {
   const originalFetch = globalThis.fetch;
@@ -15,11 +16,11 @@ async function check(): Promise<void> {
     });
     try {
       assert.equal(session.model?.id, "claude-sonnet-4-6");
-      assert.deepEqual(session.getActiveToolNames(), []);
+      assert.deepEqual(session.getActiveToolNames().sort(), ["read_material", "read_source", "save_note", "search_materials", "view_pdf_page"].sort());
       assert.equal(session.sessionManager.getSessionFile(), undefined);
       assert.ok(session.systemPrompt.includes("Consensus Agent"));
       assert.doesNotMatch(session.systemPrompt, /coding assistant|<project_context>|<skills>/i);
-      console.log("Pi 1.8.0 离线检查通过：会话已创建，工具为空，未调用模型。");
+      console.log("Pi 1.8.0 离线检查通过：研究工具白名单已启用，默认编码工具未启用，未调用模型。");
     } finally {
       session.dispose();
     }
@@ -49,7 +50,7 @@ async function main(): Promise<void> {
     provider: process.env.PI_PROVIDER ?? "",
     model: process.env.PI_MODEL ?? "",
     apiKey: process.env.PI_API_KEY ?? "",
-  });
+  }, { research: loadResearchConfig() });
   const unsubscribe = session.subscribe((event) => {
     if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") {
       process.stdout.write(event.assistantMessageEvent.delta);

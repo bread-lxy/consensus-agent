@@ -1,6 +1,6 @@
 # 分支文件用途与 Web 应用保留清单
 
-代码基线：`codex/pi-sdk-foundation` 的 `ed941ae`。覆盖该基线全部 40 个版本管理文件及本清单。参考本地主分支 `2684bc6` 的 `apps/server`、`apps/web`、`packages/contracts` 组织方式。
+本清单记录 `codex/pi-sdk-foundation` 的模型基础、提示词和研究工具文件。旧产品目录参考本地主分支 `2684bc6` 的 `apps/server`、`apps/web`、`packages/contracts` 组织方式。
 
 “仓库处理”说明是否继续维护源码；“Web 部署用途”说明最终运行时是否需要携带或执行。表中的服务端源码通常以编译后的 JavaScript 部署。下列服务端模块及密钥配置均留在服务端。
 
@@ -24,6 +24,28 @@
 | [src/models/crypto.ts](../src/models/crypto.ts) | 加密、解密用户模型 Key，绑定用户与连接 | 保留 | 服务端凭据保护 |
 | [src/models/errors.ts](../src/models/errors.ts) | 统一模型模块错误码和错误消息 | 保留 | 服务端错误处理 |
 
+## 研究工具与材料
+
+| 文件 | 内容与作用 | Web 部署用途 |
+|---|---|---|
+| [src/tools/index.ts](../src/tools/index.ts) | 按配置组装工具，隔离每个会话的材料 | 服务端编译产物 |
+| `src/tools/search-web.ts`、`read-source.ts` | 搜索公开资料与读取原始来源 | 服务端编译产物 |
+| `src/tools/search-materials.ts`、`read-material.ts` | 检索材料及按行读取 | 服务端编译产物 |
+| `src/tools/view-pdf-page.ts`、`save-note.ts`、`run-python.ts` | 核查 PDF、保存分析笔记、执行隔离计算 | 服务端编译产物 |
+| [src/tools/shared.ts](../src/tools/shared.ts) | 共用参数定义与文本结果格式 | 服务端编译产物 |
+| [src/tools/progress.ts](../src/tools/progress.ts) | 统一工具进度字段，取消后停止普通阶段更新 | 服务端编译产物 |
+| `src/research/config.ts`、`errors.ts` | 服务端配置和可恢复的错误信息 | 服务端编译产物 |
+| `src/research/http.ts`、`search.ts` | 公开来源请求保护和搜索接口适配 | 服务端编译产物 |
+| [src/research/workspace.ts](../src/research/workspace.ts) | 内存材料、出处、稳定行号与检索 | 服务端编译产物 |
+| `src/research/parse.ts`、`parse-worker.ts` | 启动独立解析进程，提取网页/PDF 并渲染原页 | 两个编译文件及解析依赖均需部署 |
+| [src/research/python.ts](../src/research/python.ts) | OpenSandbox 资源、输入、执行与删除 | 服务端编译产物；另需部署沙箱服务 |
+| [src/research/sandbox-lifecycle.ts](../src/research/sandbox-lifecycle.ts) | 官方沙箱适配器的取消传递、删除请求和清理时限 | 服务端编译产物 |
+| [src/vendor.d.ts](../src/vendor.d.ts) | Turndown GFM 插件的类型声明 | 仅构建使用 |
+| `test/unit/research-tools.test.ts`、`research-network.test.ts`、`research-python.test.ts` | 工具往返、隔离、网络、解析和沙箱清理测试 | 开发检查使用 |
+| `test/unit/research-progress.test.ts`、`research-sandbox.test.ts` | Pi 进度事件、会话取消及本机 HTTP 传输取消测试 | 开发检查使用 |
+| [test/fixtures/research.pdf](../test/fixtures/research.pdf) | 项目生成的两页 PDF，测试文字、表格和无文字页面 | 仅测试使用 |
+| [docs/research-tools.md](research-tools.md)、[docs/tool-reference.md](tool-reference.md)、[docs/tool-research.ipynb](tool-research.ipynb) | 工具说明、定义字段与选型研究 | 文档查阅 |
+
 ## 数据库迁移
 
 | 文件 | 内容与作用 | 仓库处理 | Web 部署用途 |
@@ -42,7 +64,7 @@
 | [tsconfig.check.json](../tsconfig.check.json) | 对源码和测试执行类型检查，不生成文件 | 保留 | 开发和自动检查使用，线上可排除 |
 | [.env.example](../.env.example) | 数据库、加密、平台体验和 CLI 配置的空值模板 | 保留并随配置更新 | 供部署人员参考；真实配置由部署环境提供 |
 | [.gitignore](../.gitignore) | 排除依赖、构建产物、密钥、本地设置及会话文件 | 保留 | 版本管理使用，线上可排除 |
-| [.gitattributes](../.gitattributes) | 统一文本文件换行方式 | 保留 | 版本管理使用，线上可排除 |
+| [.gitattributes](../.gitattributes) | 统一文本换行，PDF 按二进制保存 | 保留 | 版本管理使用，线上可排除 |
 
 ## 测试与模拟数据
 
@@ -78,7 +100,7 @@
 | CLI 与离线检查 | `src/main.ts` 保留为开发入口；可将 `check()` 移到独立检查脚本。Web 的启动命令改为服务入口 |
 | 模型连接验证 | 保留 `src/models/verification.ts`。它服务于用户配置模型的产品流程，与 `pnpm check` 的离线自检分别执行 |
 | 提示词资源 | 部署包包含 `.pi/SYSTEM.md`，并保证代码可以读取；编译 TypeScript 不会自动复制该文件 |
-| 自动检查 | 测试文件保留在仓库和自动检查环境；接入研究工具时同步更新“工具为空”等阶段性断言 |
+| 自动检查 | 测试文件保留在仓库和自动检查环境；检查工具白名单、真实 Pi 往返和实际文档解析 |
 | 迁移资源 | 将迁移程序与 SQL 一起交给发布迁移任务；Web 请求不负责初始化数据库 |
 | 前后端配置 | 将当前依赖、脚本、TypeScript 配置整合到实际 Web 工程；保留现有模型服务逻辑与测试 |
 

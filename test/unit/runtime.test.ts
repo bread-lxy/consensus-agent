@@ -18,7 +18,7 @@ test("没有实际工具往返时验证失败", async () => {
   await assert.rejects(verifyConnection(selection(), server.network), { code: "MODEL_VERIFICATION_FAILED" });
 });
 
-test("两个会话的地址、凭据、设置和研究背景独立；不加载工具或个人资源", async () => {
+test("两个会话的地址、凭据、设置和研究背景独立；仅加载研究工具", async () => {
   const server = modelServer();
   const a = selection(), b = selection();
   b.apiKey = "test-key-b"; b.connection.baseUrl = "https://second.example/v1";
@@ -42,7 +42,7 @@ test("两个会话的地址、凭据、设置和研究背景独立；不加载�
     assert.ok(!secondPayload.includes("research-context-a"));
     assert.ok(!firstPayload.includes("changed-after-creation"));
     for (const session of [first, second]) {
-      assert.deepEqual(session.getActiveToolNames(), []);
+      assert.deepEqual(session.getActiveToolNames().sort(), ["read_source", "search_materials", "read_material", "save_note"].sort());
       assert.equal(session.sessionManager.getSessionFile(), undefined);
       assert.ok(session.systemPrompt.includes("Consensus Agent"));
       assert.doesNotMatch(session.systemPrompt, /coding assistant|<project_context>|<skills>|<addendum>/i);

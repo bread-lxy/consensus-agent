@@ -128,7 +128,7 @@ const updated = await service.saveConnection(ownerId, {
 | `ModelRuntime.create` | `credentials: new InMemoryCredentialStore()`、`modelsPath: null`、`allowModelNetwork: false`、`refreshOnCreate: false` |
 | `ResourceLoader` | 项目 `SYSTEM.md` + 可选 `researchContext`；`extensions/skills/prompts/themes/agentsFiles: []` |
 | `SessionManager` | `SessionManager.inMemory(projectRoot)` |
-| `createAgentSession` | 显式 `model/modelRuntime/resourceLoader/sessionManager/settingsManager`；普通会话 `tools: []`、`customTools: []` |
+| `createAgentSession` | 显式 `model/modelRuntime/resourceLoader/sessionManager/settingsManager`；研究工具通过 `customTools` 注册，`tools` 使用对应名称白名单 |
 
 ```ts
 SettingsManager.inMemory({
@@ -156,6 +156,8 @@ SettingsManager.inMemory({
 ```
 
 连接验证会话关闭自动重试，最多发送两次模型请求，最长运行 60 秒，仅启用 `connection_probe`。模型必须读取工具返回的随机值并继续输出，才通过验证。
+
+普通会话的研究工具不改变模型重试设置。工具配置和请求范围见 [研究工具说明](research-tools.md)；研究服务请求与模型请求分别管理，搜索和计算不占用模型服务的请求计数，但相关供应商可能另行计费。
 
 ## 请求保护与平台体验
 

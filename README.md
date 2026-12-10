@@ -9,9 +9,11 @@ Node.js 24 · TypeScript ESM · pnpm 11.25.0 · Pi SDK 1.8.0
 | 流式输出、工具往返连接验证 | `testConnection` / `saveConnection` |
 | 独立 Pi 会话、统一请求保护 | `createSession` |
 | 共识与非共识研究人设、可选研究背景 | `.pi/SYSTEM.md`、`createSession` |
+| 来源读取、PDF 原页、材料检索与笔记 | `src/tools/`，按模型能力启用 |
+| 搜索与隔离 Python 计算 | 配置 SearXNG / Tavily、OpenSandbox 后启用 |
 | 命令行运行与离线环境检查 | `pnpm dev` / `pnpm check` |
 
-本分支提供服务端模块和研究提示词，尚未接入网页、登录或研究工具。调用方必须从登录状态取得可信的 `ownerId`。
+本分支提供服务端模块、研究提示词和研究工具，尚未接入网页、登录及会话持久化。调用方必须从登录状态取得可信的 `ownerId`。
 
 ## 安装与检查
 
@@ -23,7 +25,7 @@ pnpm check
 pnpm test
 ```
 
-`pnpm check` 创建并释放真实 Pi 内存会话；`pnpm test` 使用真实 Pi 协议适配器和模拟 SSE 响应。两者均不调用真实模型。
+`pnpm check` 创建并释放真实 Pi 内存会话，检查研究工具白名单；`pnpm test` 使用真实 Pi 协议适配器、模拟 SSE 响应以及实际网页/PDF 解析。两者均不调用真实模型。
 
 ## 数据库与环境配置
 
@@ -51,18 +53,21 @@ pnpm db:migrate
 
 各文件作用及 Web 应用保留建议见 [文件用途清单](docs/file-inventory.md)。
 
+工具职责、搜索与沙箱配置、材料管理及执行范围见 [研究工具说明](docs/research-tools.md)。尚未部署搜索和沙箱时，来源读取与材料管理仍可使用。
+
 ## 服务端调用
 
 ```ts
 import { openModelService } from "./src/models/index.js";
 import { createSession } from "./src/agent.js";
+import { loadResearchConfig } from "./src/tools/index.js";
 
 const { service, close } = openModelService();
 
 // ownerId 来自应用的登录校验。resolveSelection 的结果包含明文 Key，
 // 只能传给服务端 createSession，不能返回浏览器或写入日志。
 const selected = await service.resolveSelection(ownerId, { mode: "auto" });
-const session = await createSession(selected);
+const session = await createSession(selected, { research: loadResearchConfig() });
 try {
   await session.prompt("你的问题");
 } finally {

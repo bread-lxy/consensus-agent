@@ -30,7 +30,7 @@ function events(items: Wire[], named = false) {
     (named ? "" : "data: [DONE]\n\n"), { headers: { "content-type": "text/event-stream" } });
 }
 function toolOutput(body: Wire): string | undefined {
-  for (const message of body.messages ?? body.input ?? []) {
+  for (const message of (body.messages ?? body.input ?? []).toReversed()) {
     if (message.role === "tool") return typeof message.content === "string" ? message.content : message.content?.[0]?.text;
     if (message.type === "function_call_output") return typeof message.output === "string" ? message.output : message.output?.[0]?.text;
     if (Array.isArray(message.content)) {
@@ -40,11 +40,11 @@ function toolOutput(body: Wire): string | undefined {
   }
   return undefined;
 }
-function completions(body: Wire, tool: boolean, answer: string, toolName = "connection_probe") {
+function completions(body: Wire, tool: boolean, answer: string, toolName = "connection_probe", args: Wire = {}, batch?: { name: string; args: Wire }[]) {
   const common = { id: "chatcmpl-test", object: "chat.completion.chunk", created: 1, model: body.model };
   return events([
     { ...common, choices: [{ index: 0, delta: tool
-      ? { role: "assistant", tool_calls: [{ index: 0, id: "probe-call", type: "function", function: { name: toolName, arguments: "{}" } }] }
+      ? { role: "assistant", tool_calls: (batch ?? [{ name: toolName, args }]).map((call, index) => ({ index, id: "probe-call-" + (body.messages?.length ?? 0) + "-" + index, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } })) }
       : { role: "assistant", content: answer }, finish_reason: null }] },
     { ...common, choices: [{ index: 0, delta: {}, finish_reason: tool ? "tool_calls" : "stop" }], usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 } },
   ]);
@@ -77,6 +77,8 @@ function responses(body: Wire, tool: boolean, answer: string) {
 export function modelServer() {
   const requests: { url: string; headers: Headers; body: Wire }[] = [];
   const state = { failures: 0, status: 503, noTools: false, discoveryStatus: 200, price: "0", streamError: false, invalidTool: false };
+  const toolCalls: { name: string; args: Wire }[] = [];
+  const toolBatches: { name: string; args: Wire }[][] = [];
   const network: NetworkDependencies = {
     resolve: async () => [{ address: "93.184.216.34", family: 4 }],
     send: async request => {
@@ -94,13 +96,17 @@ export function modelServer() {
       }
       if (state.streamError) return events([{ type: "error", code: "invalid_api_key", message: "upstream echoed test-key-a" }], true);
       if (state.invalidTool) return completions(body, true, "", "unknown_tool");
+      const batch = toolBatches.shift();
+      if (batch) return completions(body, true, "", "", {}, batch);
+      const nextCall = toolCalls.shift();
+      if (nextCall) return completions(body, true, "", nextCall.name, nextCall.args);
       const token = toolOutput(body);
-      const tool = Boolean(body.tools?.length) && !token && !state.noTools;
+      const tool = Boolean(body.tools?.some((entry: Wire) => (entry.name ?? entry.function?.name) === "connection_probe")) && !token && !state.noTools;
       const answer = token ?? "mock-answer";
       if (new URL(request.url).pathname.endsWith("/messages")) return anthropic(body, tool, answer);
       if (new URL(request.url).pathname.endsWith("/responses")) return responses(body, tool, answer);
       return completions(body, tool, answer);
     },
   };
-  return { network, requests, state };
+  return { network, requests, state, toolCalls, toolBatches };
 }

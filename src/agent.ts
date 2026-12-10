@@ -9,6 +9,7 @@ import { catalogModels } from "./models/catalog.js";
 import { ModelError } from "./models/errors.js";
 import { createModelRuntime, type NetworkDependencies } from "./models/runtime.js";
 import type { ResolvedConnection, SupportedApi } from "./models/types.js";
+import { createResearchTools, type ResearchConfig, type ResearchDependencies } from "./tools/index.js";
 
 export interface SessionOptions { provider: string; model: string; apiKey: string }
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -58,6 +59,9 @@ export async function createSession(
   options: SessionOptions | ResolvedConnection,
   dependencies: {
     researchContext?: ResearchContext;
+    research?: ResearchConfig;
+    /** Trusted application test injection; never populate from a Web request. */
+    researchDependencies?: ResearchDependencies;
     network?: NetworkDependencies;
     verificationTools?: ToolDefinition[];
   } = {},
@@ -81,13 +85,17 @@ export async function createSession(
     extendResources: () => {},
     reload: async () => {},
   };
-  const customTools = dependencies.verificationTools ?? [];
+  const verifying = dependencies.verificationTools !== undefined;
+  const customTools = dependencies.verificationTools ?? createResearchTools(
+    dependencies.research, model.input.includes("image"), dependencies.researchDependencies,
+  );
   const settingsManager = createSettings(model.provider, model.id, model.contextWindow);
   // A failed verification should return promptly, rather than silently repeat a paid probe.
-  if (customTools.length) settingsManager.applyOverrides({ retry: { enabled: false } });
+  if (verifying) settingsManager.applyOverrides({ retry: { enabled: false } });
   const { session, modelFallbackMessage } = await createAgentSession({
     cwd: projectRoot, agentDir: fileURLToPath(new URL("../.pi/", import.meta.url)),
     modelRuntime, model, resourceLoader,
+    // tools 是精确白名单；只注册研究工具不够，还必须明确排除默认编码工具。
     tools: customTools.map(tool => tool.name), customTools,
     sessionManager: SessionManager.inMemory(projectRoot), settingsManager,
   });
