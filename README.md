@@ -57,7 +57,7 @@ pnpm db:migrate
 
 目标部署形态、当前缺口、主分支网页复用范围和执行步骤见 [Web 接入与部署方案](docs/file-inventory.md)。
 
-工具职责、材料管理及执行范围见 [研究工具说明](docs/research-tools.md)。Tavily 开通、OpenSandbox 云端部署及验收步骤见[云端服务准备](docs/research-tools.md#云端服务准备)。搜索与计算未配置时，来源读取与材料管理仍可使用。文件字节、材料索引和计算记录分别管理，独立文件逐项保存；文件存储注入、容量配置及快照恢复接口见[文件存储与计算记录](docs/research-tools.md#文件存储与计算记录)。`createSession` 与 CLI 默认使用内存；Web 后端通过[扩展与持久会话服务](docs/extensions.md)接入 PostgreSQL、S3、审批和审计。
+工具职责、材料管理及执行范围见 [研究工具说明](docs/research-tools.md)。Render 与 Neon 的准备、发布及验收见[云端部署](docs/cloud-deployment.md)；搜索与可选 OpenSandbox 配置见[云端服务准备](docs/research-tools.md#云端服务准备)。搜索与计算未配置时，来源读取与材料管理仍可使用。文件字节、材料索引和计算记录分别管理，独立文件逐项保存；文件存储注入、容量配置及快照恢复接口见[文件存储与计算记录](docs/research-tools.md#文件存储与计算记录)。`createSession` 与 CLI 默认使用内存；Web 后端通过[扩展与持久会话服务](docs/extensions.md)接入 PostgreSQL、S3、审批和审计。
 
 ## 服务端调用
 

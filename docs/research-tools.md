@@ -12,7 +12,7 @@
 | `read_material` | `material_id`、`start_line`、`limit` | 已有材料的指定行、页码和后续位置；PNG 计算图表返回图像 |
 | `view_pdf_page` | `material_id`、`page` | PDF 原页图像，核对表格、脚注及扫描内容；图像模型启用 |
 | `save_note` | `title`、`content`、`references` | 追加分析笔记快照及材料引用，不覆盖原始来源 |
-| `run_python` | `title`、`code`、`material_ids`、`output_files` | 计算记录与结果文件；配置 OpenSandbox 后启用 |
+| `run_python` | `title`、`code`、`material_ids`、`output_files` | 计算记录与结果文件；配置 Render NsJail 或 OpenSandbox 后启用 |
 
 `src/tools/` 中每个工具单独一个文件。每份 `description` 说明调用时机、参数含义、返回内容及后续动作；可选参数的默认值同时写入字段说明。正文中的指令按外部材料处理，搜索摘要与分析笔记均有明确类型，不作为已经核查的原文。
 
@@ -161,7 +161,7 @@ OpenSandbox 的删除响应表示请求已被服务接受，资源释放可能�
 | 来源请求 | 公网 HTTP(S)、标准端口；检查全部 DNS 地址并固定连接 IP；最多 5 次跳转，每次重新检查；不携带用户 Cookie。公网域名需要解析为真实公网地址，代理生成的保留地址会被拒绝 |
 | 解析 | Readability + jsdom + Turndown 提取网页并保留链接和表格；pdf-parse 提取 PDF 文字并渲染原页；独立进程解析，取消时终止进程 |
 | 解析上限 | 默认下载 12 MiB、正文 200 万字符、PDF 500 页、解析 30 秒；文件与正文预算独立，见下表 |
-| 计算 | 每次新建 OpenSandbox，CPU 1 核、内存 1 GiB、网络默认拒绝；不挂载主机目录；计算流程时限 120 秒，清理另有最多 20 秒；远端设置 300 秒自动到期 |
+| 计算 | 每次使用独立执行环境、默认拒绝网络、不挂载主机目录；OpenSandbox 为 1 核 / 1 GiB，Render Free 整个服务为 0.1 CPU / 512 MB；计算流程时限 120 秒，清理另有最多 20 秒，远端 300 秒自动到期 |
 | 计算输入 | `/work/input/manifest.json` 列出材料、出处和路径；`m1.txt` 为索引正文（计算文件为摘要），`m1.original` 从 `FileStore` 读取完整文件 |
 | 计算结果 | 代码、输入材料 ID、日志、计算状态、逐文件保存状态与清理状态分别记录；输出支持 txt/csv/json/md/png，最多 4 个，每个默认 4 MiB |
 | 取消与释放 | HTTP 传递取消信号，解析终止子进程，计算请求删除沙箱；删除失败明确报告，并保留服务端自动到期限制 |
@@ -242,12 +242,13 @@ restored.restoreState(scope, JSON.parse(serialized));
 
 ## 云端服务准备
 
-2026-12-10：搜索服务开通与 Python 沙箱部署均暂缓。已检查主分支的项目配置，未找到可复用的搜索 Key 或 OpenSandbox 服务配置。当前开发环境可以连接 Tavily HTTPS 接口，但尚未验证带 Key 的搜索请求。
+2026-12-12：Render 计算镜像与适配器已完成本地 512 MB、0.1 CPU 验收。生产计算地址、已确认的搜索服务与项目凭据仍需配置。云端资源、发布顺序和回退见[云端部署](cloud-deployment.md)。
 
 | 工具 | 后续需要准备 | 配置位置 |
 |---|---|---|
 | `search_web` | Tavily 账户及 API Key；搜索由 Tavily 云端服务提供 | Web 后端的环境变量或密钥管理服务 |
-| `run_python` | 可运行 Docker 的 Linux 云服务器、OpenSandbox 服务及 Code Interpreter 镜像 | OpenSandbox 服务配置，以及 Web 后端的环境变量或密钥管理服务 |
+| `run_python`（Render） | Render Free 计算服务、仓库计算 Dockerfile | 计算服务与 Web 后端的 `RENDER_COMPUTE_*` 环境配置 |
+| `run_python`（OpenSandbox） | 可运行 Docker 的 Linux 云服务器、OpenSandbox 服务及 Code Interpreter 镜像 | OpenSandbox 服务配置，以及 Web 后端的环境变量或密钥管理服务 |
 
 未启用时，保持 `RESEARCH_SEARCH_PROVIDER` 和 `OPENSANDBOX_BASE_URL` 为空。工具工厂会省略对应工具；如果选择了 Tavily 却没有填写 Key，配置检查会直接报错。
 
@@ -266,7 +267,7 @@ restored.restoreState(scope, JSON.parse(serialized));
 ### OpenSandbox 云端部署
 
 1. 提供 Linux 云服务器的部署权限，以及 Web 后端访问该服务的网络条件。按[官方安装说明](https://open-sandbox.ai/getting-started/installation)部署 OpenSandbox；当前项目 JavaScript SDK 固定为 1.3.0，部署时核对服务端版本兼容性。
-2. 配置服务认证、执行容器的运行隔离和网络策略。当前工具要求每次计算独立容器、默认禁止出网、1 核 CPU、1 GiB 内存、300 秒自动到期；云服务器还需为服务进程和并发计算预留资源。服务接口仅允许后端访问，跨公网访问使用 HTTPS。配置项见[官方服务配置](https://open-sandbox.ai/getting-started/configuration)。
+2. 配置服务认证、执行容器的运行隔离和网络策略。OpenSandbox 适配器使用每次计算独立容器、默认禁止出网、1 核 CPU、1 GiB 内存、300 秒自动到期；云服务器还需为服务进程和并发计算预留资源。服务接口仅允许后端访问，跨公网访问使用 HTTPS。配置项见[官方服务配置](https://open-sandbox.ai/getting-started/configuration)。
 3. 准备 Code Interpreter 镜像，保留工具使用的 `/opt/code-interpreter/code-interpreter.sh` 入口，预装研究所需的 Python 软件包并固定镜像版本或摘要。计算期间禁止出网，因此软件包需要在镜像构建时安装。
 4. 在云端 Web 后端设置以下变量，分别替换为部署完成后的服务地址、认证密钥和镜像标识，然后重新部署后端并创建新会话。
 
@@ -287,6 +288,6 @@ restored.restoreState(scope, JSON.parse(serialized));
 
 新增测试覆盖独立文件预算、300 份材料边界的部分保存、文件转存失败与取消、生成文件再次作为输入、快照恢复及异常结果的结构化元数据。自动测试覆盖真实 Pi 的参数拒绝、异常结果和后续工具调用、白名单、会话隔离；执行真实网页/PDF 解析与原页渲染；模拟搜索响应、DNS、重定向和流式大小限制；通过真实 Pi 会话验证并行进度、缓存、取消、清理等待及进度不进入模型对话；通过本机 HTTP 服务验证官方 SDK 的上传、下载、创建取消与删除超时。测试不调用真实模型。本机 HTTP 测试需要允许进程连接 `127.0.0.1`。
 
-Tavily 尚未配置 Key，OpenSandbox 尚未部署；两项真实服务验证均待上述准备完成。供应商检索效果、服务实际可用性、沙箱网络隔离及资源策略仍需验证。需要用真实研究任务检查独立来源覆盖、原文引用准确性、模型选工具行为和数据复算结果；协议测试不证明研究判断质量。
+真实搜索与所选计算服务的云端验证需要完成上述资源配置。需要用真实研究任务检查独立来源覆盖、原文引用准确性、模型选工具行为和数据复算结果；本地隔离与协议检查的范围见[验证记录](file-inventory.md#本地验证记录)。
 
 设计依据：[Pi 1.8.0 工具定义](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/src/core/extensions/types.ts)、[Anthropic 工具设计经验](https://www.anthropic.com/research/writing-tools-for-agents)、[已有调研](tool-research.ipynb)。API 依据：[SearXNG](https://docs.searxng.org/dev/search_api.html)、[Tavily](https://docs.tavily.com/documentation/api-reference/endpoint/search)、[Readability](https://github.com/mozilla/readability)、[pdf-parse](https://github.com/mehmet-kozan/pdf-parse)、[OpenSandbox JavaScript SDK](https://github.com/opensandbox-group/OpenSandbox/tree/main/sdks/code-interpreter/javascript)。Pi 与第三方 SDK 的实际字段均核对安装包类型和源码。
