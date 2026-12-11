@@ -5,12 +5,12 @@ import { defaultResearchLimits, type ResearchLimits } from "./limits.js";
 /** 由可信后端持有；当前内存实现随服务实例释放，不能承担历史持久化。 */
 export class ResearchState {
   private readonly workspaces = new Map<string, ResearchWorkspace>();
-  constructor(readonly files: FileStore = new MemoryFileStore()) {}
+  constructor(readonly files: FileStore = new MemoryFileStore(), private readonly save?: (scope: FileScope, snapshot: WorkspaceSnapshot) => Promise<void>) {}
 
   workspace(scope: FileScope, limits?: ResearchLimits): ResearchWorkspace {
     const key = JSON.stringify([scope.ownerId, scope.sessionId]);
     let workspace = this.workspaces.get(key);
-    if (!workspace) { workspace = new ResearchWorkspace({ ...scope }, this.files, { ...(limits ?? defaultResearchLimits) }); this.workspaces.set(key, workspace); }
+    if (!workspace) { workspace = new ResearchWorkspace({ ...scope }, this.files, { ...(limits ?? defaultResearchLimits) }, this.save ? snapshot => this.save!(scope, snapshot) : undefined); this.workspaces.set(key, workspace); }
     else if (limits && (Object.keys(limits) as (keyof ResearchLimits)[]).some(key => workspace!.limits[key] !== limits[key])) {
       throw new Error("已有研究会话的容量配置不一致；恢复时应使用相同的服务端配置。");
     }

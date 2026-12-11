@@ -17,12 +17,13 @@ export interface PythonOutput {
 }
 /** 文件回调在删除沙箱前完成；普通文件失败由调用方逐项记录。 */
 export interface PythonObserver {
+  created?(id: string, service: string, expiresAt: string): Promise<void>;
   readInput(material: Material, signal: AbortSignal): Promise<Uint8Array>;
-  execution(text: string, error?: string): void;
+  execution(text: string, error?: string): void | Promise<void>;
   saveFile(name: string, bytes: Uint8Array, signal: AbortSignal): Promise<void>;
-  fileFailed(name: string, error: unknown): void;
-  interrupted(error: unknown, text: string): void;
-  cleanup(status: CalculationRecord["cleanup"], error?: string): void;
+  fileFailed(name: string, error: unknown): void | Promise<void>;
+  interrupted(error: unknown, text: string): void | Promise<void>;
+  cleanup(status: CalculationRecord["cleanup"], error?: string): void | Promise<void>;
 }
 type SandboxHandle = Pick<Sandbox, "kill" | "close"> & {
   files: Pick<Sandbox["files"], "createDirectories" | "writeFiles" | "getFileInfo" | "readBytes">;
@@ -40,7 +41,9 @@ export function createPythonRunner(config: NonNullable<ResearchConfig["sandbox"]
     const finished = new AbortController();
     const deadline = AbortSignal.any([...(signal ? [signal] : []), outputLimit.signal, finished.signal, AbortSignal.timeout(120_000)]);
     deadline.throwIfAborted();
-    const lifecycle = new SandboxLifecycle(deadline);
+    const lifecycle = new SandboxLifecycle(deadline, 20_000, async id => {
+      await observer?.created?.(id, config.baseUrl, new Date(Date.now() + 300_000).toISOString());
+    });
     const progress = (phase: PythonPhase) => { if (!deadline.aborted) onProgress?.(phase); };
     const connectionConfig = new ConnectionConfig({
       domain: config.baseUrl, apiKey: config.apiKey ?? "", requestTimeoutSeconds: 20,
@@ -116,7 +119,7 @@ export function createPythonRunner(config: NonNullable<ResearchConfig["sandbox"]
       const execution: Execution = await abortable(interpreter.codes.run(input.code, { language: "python", signal: deadline, handlers }), deadline);
       deadline.throwIfAborted();
       const executionError = execution.error ? `${execution.error.name}: ${execution.error.value}\n${execution.error.traceback.join("\n")}`.slice(0, 6000) : undefined;
-      observer?.execution(fragments.join("\n"), executionError);
+      await observer?.execution(fragments.join("\n"), executionError);
       let serviceFailure: SandboxApiException | undefined;
       if (input.outputFiles.length) {
         progress("collecting");
@@ -139,7 +142,7 @@ export function createPythonRunner(config: NonNullable<ResearchConfig["sandbox"]
           } catch (error) {
             if (deadline.aborted) throw deadline.reason;
             if (!observer) throw error;
-            observer.fileFailed(name, error);
+            await observer.fileFailed(name, error);
             if (error instanceof SandboxApiException) serviceFailure ??= error;
           }
         }
@@ -151,7 +154,7 @@ export function createPythonRunner(config: NonNullable<ResearchConfig["sandbox"]
         error: executionError,
       };
     } catch (error) {
-      observer?.interrupted(deadline.aborted ? deadline.reason : error, fragments.join("\n"));
+      await observer?.interrupted(deadline.aborted ? deadline.reason : error, fragments.join("\n"));
       if (deadline.aborted) throw deadline.reason;
       throw error;
     } finally {
@@ -169,15 +172,15 @@ export function createPythonRunner(config: NonNullable<ResearchConfig["sandbox"]
           abortable(Promise.resolve().then(() => connectionConfig.closeTransport()), cleanup),
         ]);
         if (cleanupError instanceof ResourceCleanupError) {
-          observer?.cleanup(cleanupError.code === "SANDBOX_CLEANUP_UNCONFIRMED" ? "unconfirmed" : "failed", cleanupError.message);
+          await observer?.cleanup(cleanupError.code === "SANDBOX_CLEANUP_UNCONFIRMED" ? "unconfirmed" : "failed", cleanupError.message);
           throw cleanupError;
         }
         if (cleanupFailed || closed.some(result => result.status === "rejected")) {
           const error = new ResourceCleanupError("SANDBOX_CLEANUP_FAILED", "未能在清理时限内确认沙箱删除请求及客户端关闭完成；远端已设置 300 秒自动到期。", "暂停继续计算并请管理员检查实例状态和服务连接。");
-          observer?.cleanup("failed", error.message);
+          await observer?.cleanup("failed", error.message);
           throw error;
         }
-        observer?.cleanup(sandbox || lifecycle.hasKnownSandbox ? "delete_accepted" : "not_created");
+        await observer?.cleanup(sandbox || lifecycle.hasKnownSandbox ? "delete_accepted" : "not_created");
       }
     }
   };

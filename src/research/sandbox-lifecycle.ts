@@ -25,7 +25,8 @@ export class SandboxLifecycle extends DefaultAdapterFactory {
   private removeKnown?: () => Promise<void>;
   private creationUncertain = false;
 
-  constructor(private readonly workSignal: AbortSignal, private readonly cleanupTimeoutMs = 20_000) { super(); }
+  constructor(private readonly workSignal: AbortSignal, private readonly cleanupTimeoutMs = 20_000,
+    private readonly created?: (id: string) => Promise<void>) { super(); }
 
   get hasKnownSandbox(): boolean { return this.removeKnown !== undefined; }
 
@@ -54,10 +55,11 @@ export class SandboxLifecycle extends DefaultAdapterFactory {
       try {
         const created = await stack.sandboxes.createSandbox(request, signal);
         this.removeKnown = () => remove(created.id);
+        await this.created?.(created.id);
         return created;
       } catch (error) {
         // 取消、连接中断或服务端错误都可能发生在分配实例之后；没有 ID 时无法确认释放状态。
-        if (signal?.aborted || !(error instanceof SandboxApiException) || (error.statusCode ?? 500) >= 500) this.creationUncertain = true;
+        if (!this.removeKnown && (signal?.aborted || !(error instanceof SandboxApiException) || (error.statusCode ?? 500) >= 500)) this.creationUncertain = true;
         throw error;
       }
     };

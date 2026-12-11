@@ -22,7 +22,11 @@ export { ResearchState } from "../research/state.js";
 export { MemoryFileStore, type FileStore, type FileScope, type FileRef, type FileWrite, type FileLimits } from "../research/file-store.js";
 export type { WorkspaceSnapshot } from "../research/workspace.js";
 export type { ResearchLimits } from "../research/limits.js";
-export interface ResearchDependencies { network?: ResearchNetwork; sandbox?: SandboxDependencies; state?: ResearchState }
+export interface ResearchExecution {
+  begin(toolCallId: string, toolName: string, input: Record<string, unknown>): Promise<void>;
+  finish(toolCallId: string, error?: unknown): Promise<void>;
+}
+export interface ResearchDependencies { network?: ResearchNetwork; sandbox?: SandboxDependencies; state?: ResearchState; execution?: ResearchExecution }
 
 export function createResearchTools(config: ResearchConfig = {}, supportsImages = false, dependencies: ResearchDependencies = {}): ToolDefinition[] {
   return createResearchToolset(config, supportsImages, dependencies).tools;
@@ -43,5 +47,20 @@ export function createResearchToolset(config: ResearchConfig = {}, supportsImage
     tools.unshift(createSearchWebTool(workspace, (input, signal) => searchWeb(search, input, signal, dependencies.network)));
   }
   if (snapshot.sandbox) tools.push(createRunPythonTool(workspace, createPythonRunner(snapshot.sandbox, dependencies.sandbox, limits.maxOutputBytes)));
-  return { tools, extensionFactory: calculationResults(workspace) };
+  const execution = dependencies.execution;
+  const durableTools = execution ? tools.map(tool => {
+    if (!["search_web", "read_source", "save_note", "run_python"].includes(tool.name)) return tool;
+    return { ...tool, execute: async (...args: Parameters<ToolDefinition["execute"]>) => {
+      const [id, input, , , ctx] = args;
+      // 这是执行事务的一部分。只读工具的审计仍统一走 session.subscribe。
+      await execution.begin(id, tool.name, input as Record<string, unknown>);
+      let result: Awaited<ReturnType<ToolDefinition["execute"]>> | undefined, failure: unknown;
+      try { result = await tool.execute(...args); } catch (error) { failure = error; }
+      try { await workspace(ctx).persist(); await execution.finish(id, failure); }
+      catch { throw new Error(`${failure instanceof Error ? failure.message + " " : ""}恢复记录暂时无法完整保存；已保存材料仍可读取，请勿假定重新执行不会产生重复费用。`); }
+      if (failure !== undefined) throw failure;
+      return result!;
+    } };
+  }) : tools;
+  return { tools: durableTools, extensionFactory: calculationResults(workspace) };
 }

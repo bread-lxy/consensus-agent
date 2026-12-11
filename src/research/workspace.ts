@@ -54,6 +54,7 @@ export class ResearchWorkspace {
     readonly scope: FileScope = { ownerId: randomUUID(), sessionId: randomUUID() },
     readonly files: FileStore = new MemoryFileStore(),
     readonly limits: ResearchLimits = defaultResearchLimits,
+    private readonly save?: (snapshot: WorkspaceSnapshot) => Promise<void>,
   ) {}
 
   private reserve(size: number) {
@@ -148,6 +149,26 @@ export class ResearchWorkspace {
     if (this.pendingItems || [...this.items.values()].some(item => item.calculation && !item.calculation.finished)) throw new Error("研究操作仍在执行，不能导出未完成快照。");
     return structuredClone({ version: 1, scope: this.scope, nextId: this.nextId, materials: [...this.items.values()].map(({ lines: _lines, ...item }) => item) });
   }
+  /** 保存执行中的已知事实。转换只作用于副本，实时计算仍保持原状态。 */
+  exportRecoveryState(): WorkspaceSnapshot {
+    const snapshot: WorkspaceSnapshot = structuredClone({ version: 1, scope: this.scope, nextId: this.nextId, materials: [...this.items.values()].map(({ lines: _lines, ...item }) => item) });
+    for (const item of snapshot.materials) {
+      const record = item.calculation;
+      if (!record || record.finished) continue;
+      if (record.execution === "running") record.execution = "unknown";
+      if (record.cleanup === "pending") record.cleanup = "unconfirmed";
+      for (const file of record.files) if (file.status === "pending") {
+        file.status = "failed"; file.reason = "保存尚未确认；恢复后保留已保存的其他文件。";
+      }
+      record.finished = true;
+      item.text = JSON.stringify(record, null, 2);
+      item.sha256 = createHash("sha256").update(item.text).digest("hex");
+    }
+    return snapshot;
+  }
+  async persist(): Promise<void> {
+    if (this.save) await this.save(this.exportRecoveryState());
+  }
   restoreState(snapshot: WorkspaceSnapshot) {
     const state = snapshotSchema.parse(snapshot);
     if (state.scope.ownerId !== this.scope.ownerId || state.scope.sessionId !== this.scope.sessionId || this.items.size || this.pendingItems) throw new Error("只能将同一用户、同一会话的快照恢复到空材料空间。");
@@ -235,7 +256,7 @@ export class ResearchWorkspace {
 }
 
 const outputSchema = z.object({ name: z.string().max(100), status: z.enum(["pending", "saved", "failed", "cancelled"]), material_id: z.string().optional(), reason: z.string().max(2000).optional() });
-const calculationSchema = z.object({ toolCallId: z.string(), code: z.string().max(30_000), inputs: z.array(z.string()), execution: z.enum(["succeeded", "failed", "cancelled"]), logs: z.string().max(200_000), error: z.string().max(6000).optional(), files: z.array(outputSchema).max(4), cleanup: z.enum(["not_created", "delete_accepted", "failed", "unconfirmed"]), cleanupError: z.string().max(2000).optional(), finished: z.literal(true) });
+const calculationSchema = z.object({ toolCallId: z.string(), code: z.string().max(30_000), inputs: z.array(z.string()), execution: z.enum(["succeeded", "failed", "cancelled", "unknown"]), logs: z.string().max(200_000), error: z.string().max(6000).optional(), files: z.array(outputSchema).max(4), cleanup: z.enum(["not_created", "delete_accepted", "failed", "unconfirmed"]), cleanupError: z.string().max(2000).optional(), finished: z.literal(true), sandboxId: z.string().optional(), sandboxService: z.string().optional(), sandboxExpiresAt: z.string().optional() });
 const snapshotSchema = z.object({
   version: z.literal(1), scope: z.object({ ownerId: z.string(), sessionId: z.string() }), nextId: z.number().int().positive(),
   materials: z.array(z.object({

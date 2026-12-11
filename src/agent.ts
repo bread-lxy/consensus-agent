@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
   createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager,
-  type AgentSession, type ToolDefinition,
+  type AgentSession, type ToolDefinition, type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
 import { composeSystemPrompt, type ResearchContext } from "./prompts.js";
 import { catalogModels } from "./models/catalog.js";
@@ -10,6 +10,8 @@ import { ModelError } from "./models/errors.js";
 import { createModelRuntime, type NetworkDependencies } from "./models/runtime.js";
 import type { ResolvedConnection, SupportedApi } from "./models/types.js";
 import { createResearchToolset, type ResearchConfig, type ResearchDependencies } from "./tools/index.js";
+import { executionPolicy, type AuthorizeTool } from "./extensions/execution-policy.js";
+import { requestContext, type RequestContext } from "./extensions/request-context.js";
 
 export interface SessionOptions { provider: string; model: string; apiKey: string }
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -64,6 +66,9 @@ export async function createSession(
     researchDependencies?: ResearchDependencies;
     network?: NetworkDependencies;
     verificationTools?: ToolDefinition[];
+    sessionManager?: SessionManager;
+    sessionStartEvent?: SessionStartEvent;
+    extensions?: { authorize: AuthorizeTool; context: () => RequestContext; onError?: Parameters<AgentSession["bindExtensions"]>[0]["onError"] };
   } = {},
 ): Promise<AgentSession> {
   const selected = "connection" in options ? options : directSelection(options);
@@ -80,11 +85,14 @@ export async function createSession(
   const resourceLoader = new DefaultResourceLoader({
     cwd: projectRoot, agentDir: fileURLToPath(new URL("../.pi/", import.meta.url)), settingsManager,
     noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-    extensionFactories: toolset ? [toolset.extensionFactory] : [],
+    extensionFactories: toolset ? [
+      ...(dependencies.extensions ? [executionPolicy(dependencies.extensions.authorize), requestContext(dependencies.extensions.context)] : []),
+      toolset.extensionFactory,
+    ] : [],
     systemPrompt: fileURLToPath(promptUrl), systemPromptOverride: () => systemPrompt, appendSystemPromptOverride: () => [],
   });
   await resourceLoader.reload();
-  if (resourceLoader.getExtensions().errors.length) throw new Error("研究结果扩展加载失败，请检查服务端扩展配置。");
+  if (resourceLoader.getExtensions().errors.length) throw new Error("研究扩展加载失败，请检查服务端扩展配置。");
   // A failed verification should return promptly, rather than silently repeat a paid probe.
   if (verifying) settingsManager.applyOverrides({ retry: { enabled: false } });
   const { session, modelFallbackMessage } = await createAgentSession({
@@ -92,11 +100,16 @@ export async function createSession(
     modelRuntime, model, resourceLoader,
     // tools 是精确白名单；只注册研究工具不够，还必须明确排除默认编码工具。
     tools: customTools.map(tool => tool.name), customTools,
-    sessionManager: SessionManager.inMemory(projectRoot), settingsManager,
+    sessionManager: dependencies.sessionManager ?? SessionManager.inMemory(projectRoot), settingsManager,
+    sessionStartEvent: dependencies.sessionStartEvent,
   });
   if (modelFallbackMessage) {
     session.dispose();
     throw new ModelError("MODEL_SELECTION_CHANGED", "Pi 未能使用指定模型。");
+  }
+  if (dependencies.extensions) {
+    try { await session.bindExtensions({ onError: dependencies.extensions.onError }); }
+    catch (error) { session.dispose(); throw error; }
   }
   return session;
 }

@@ -5,12 +5,17 @@ import { streamSimple as responses } from "@earendil-works/pi-ai/api/openai-resp
 import { streamSimple as anthropic } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { catalogModels } from "./catalog.js";
-import { createGuardedFetch, createInferenceFetch, type Resolver, type Sender } from "./network.js";
+import { createGuardedFetch, createInferenceFetch, type Resolver, type Sender, type ModelHttpEvent } from "./network.js";
 import { ModelError } from "./errors.js";
 import { redactStream } from "./stream.js";
 import type { ResolvedConnection, SupportedApi } from "./types.js";
 
-export interface NetworkDependencies { resolve?: Resolver; send?: Sender }
+export interface ModelRequestEvent extends ModelHttpEvent { ownerId: string; connectionId: string; provider: string; model: string }
+export interface NetworkDependencies {
+  resolve?: Resolver; send?: Sender;
+  beforeRequest?: (signal: AbortSignal) => Promise<void>;
+  observe?: (event: ModelRequestEvent) => void;
+}
 
 export async function createModelRuntime(selected: ResolvedConnection, network: NetworkDependencies = {}) {
   if (!selected.apiKey.trim()) throw new ModelError("MODEL_KEY_REQUIRED", "请配置模型密钥。");
@@ -19,7 +24,14 @@ export async function createModelRuntime(selected: ResolvedConnection, network: 
     credentials: new InMemoryCredentialStore(),
     modelsPath: null, allowModelNetwork: false, refreshOnCreate: false,
   });
-  const transport = createGuardedFetch({ ...network, beforeRequest: selected.beforeRequest });
+  const transport = createGuardedFetch({
+    ...network,
+    secrets: [selected.apiKey],
+    beforeRequest: async signal => { await network.beforeRequest?.(signal); await selected.beforeRequest?.(); },
+    observe: event => network.observe?.({ ...event,
+      headers: event.headers ? Object.fromEntries(Object.entries(event.headers).map(([key, value]) => [key, value.replaceAll(selected.apiKey, "[redacted]")])) : undefined,
+      ownerId: connection.ownerId, connectionId: connection.id, provider: connection.providerId, model: connection.modelId }),
+  });
   const fetch = createInferenceFetch(connection.baseUrl, connection.fullUrl, transport,
     selected.source === "trial" ? connection.modelId : undefined);
   const native = connection.source === "builtin"

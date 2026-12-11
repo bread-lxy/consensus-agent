@@ -161,7 +161,7 @@ OpenSandbox 的删除响应表示请求已被服务接受，资源释放可能�
 | 计算结果 | 代码、输入材料 ID、日志、计算状态、逐文件保存状态与清理状态分别记录；输出支持 txt/csv/json/md/png，最多 4 个，每个默认 4 MiB |
 | 取消与释放 | HTTP 传递取消信号，解析终止子进程，计算请求删除沙箱；删除失败明确报告，并保留服务端自动到期限制 |
 
-材料仅保存在本次服务进程的会话内存中，尚未实现跨会话持久化。切换或新建 Pi 会话不会自动复制另一会话的材料。OpenSandbox 使用服务端代理访问执行端点，外部地址与凭据都由应用管理员配置；部署必须实际启用网络策略及运行隔离。
+`createSession()` 默认使用会话内存；[持久会话服务](extensions.md)将材料与计算记录保存至 PostgreSQL、文件字节保存至 S3，并协调 Pi 历史恢复。切换或新建 Pi 会话不会自动复制另一会话的材料。OpenSandbox 使用服务端代理访问执行端点，外部地址与凭据都由应用管理员配置；部署必须实际启用网络策略及运行隔离。
 
 静态网页读取不执行 JavaScript；交互式页面、登录页面和 Office 文档不在当前解析范围。扫描 PDF 可供图像模型逐页阅读，没有批量 OCR。专用统计或披露来源目前通过网址取得，未添加领域专用 API。上述限制均保留在工具说明或错误中，Agent 可寻找发布方提供的其他格式。
 
@@ -179,11 +179,11 @@ OpenSandbox 的删除响应表示请求已被服务接受，资源释放可能�
 
 | 字段 | 值 |
 |---|---|
-| `execution` | `running` / `succeeded` / `failed` / `cancelled`；计算完成后转存取消，计算仍为 `succeeded` |
+| `execution` | `running` / `succeeded` / `failed` / `cancelled` / `unknown`；计算完成后转存取消，计算仍为 `succeeded`；意外中断后无法确认执行结果时为 `unknown` |
 | `files_status` | `not_requested` / `all_saved` / `partially_saved` / `none_saved` |
 | `output_files[].status` | `pending` / `saved` / `failed` / `cancelled`；仅 `saved` 带可用 `material_id`，失败或取消带 `reason` |
 | `cleanup` | `pending` / `not_created` / `delete_accepted` / `failed` / `unconfirmed`；删除被服务接受不表示容器已彻底释放 |
-| `finished` | 文件状态和清理状态已经确定；完成记录不再随后续计算改变 |
+| `finished` | 该记录已结束，包括执行或清理无法确认的中断记录；具体结果读取各状态字段，后台可补充清理结果 |
 
 Pi 的 `tool_result` 扩展按照 `toolCallId` 取得记录摘要，补充 `details.calculation`。这使 `execute` 抛出异常时 Web 仍能显示成功文件及清理结果。扩展没有文件操作，也不修改 `content` 或框架的 `isError`。`DefaultResourceLoader` 只加载明确提供的 `extensionFactories`；`noExtensions/noSkills/noPromptTemplates/noThemes/noContextFiles` 均为 `true`，独立内存设置和系统提示词保持明确配置。
 
@@ -223,22 +223,65 @@ const restored = new ResearchState(state.files);
 restored.restoreState(scope, JSON.parse(serialized));
 ```
 
-`exportState` 拒绝导出仍在执行的记录；`restoreState` 检查版本、范围、材料引用与容量。快照不包含文件字节，恢复索引不会恢复文件或 Pi 对话。当前 `MemoryFileStore` 只保存在进程内；默认每个会话创建独立 `ResearchState`，后端主动共享实例时需要管理其生命周期。代码示例只说明接口，尚未连接历史会话恢复。
+`exportState` 拒绝导出仍在执行的记录；`restoreState` 检查版本、范围、材料引用与容量。快照不包含文件字节，单独恢复索引不会恢复文件或 Pi 对话。`MemoryFileStore` 只保存在进程内；默认每个会话创建独立 `ResearchState`，后端主动共享实例时需要管理其生命周期。上例说明低层接口；`ResearchSessionService` 已统一连接 Pi 历史、研究状态和 S3 文件存储。执行过程中通过 `exportRecoveryState` 保存可恢复副本，其中未确认计算标为 `unknown`，不修改正在执行的原记录。
 
-| Web 接入待完成事项 | 要求 |
+| Web 接入事项 | 状态与要求 |
 |---|---|
-| 云端 `FileStore` | 按用户与会话隔离；并发容量检查；单文件完整发布；失败或取消不发布半个文件 |
-| 材料与计算记录持久化 | 保存快照及版本，记录存储失败；协调 Pi 对话、文件引用与材料索引的恢复 |
-| 历史恢复 | 使用原有用户与会话 ID；检查引用文件是否仍存在，缺失文件明确报告 |
-| 文件预览与下载 | 后端验证登录身份和会话归属，模型不能指定对象路径或其他用户文件 |
-| 保留期限与孤立文件清理 | 定义过期和删除规则，清理保存成功但未能登记索引的文件，释放后端内存及远端容量 |
+| 云端 `FileStore` | S3 适配已实现并经过本地真实服务测试；按用户与会话隔离、并发容量预留、单文件完整发布，云端部署待验收 |
+| 材料与计算记录持久化 | 已保存版本化快照并协调 Pi 历史恢复；必要状态保存失败返回可读错误 |
+| 历史恢复 | 后端已实现；使用原用户与会话 ID，文件读取检查存在性、长度与校验值；Web 历史列表待接入 |
+| 文件预览与下载 | 待接入认证端点；后端验证登录身份和会话归属，模型不能指定对象路径或其他用户文件 |
+| 保留期限与孤立文件清理 | 后台已清理未完成上传及无引用对象；会话与文件的业务过期、删除及备份规则待配置 |
 
 服务错误处理：Tavily `432/433` 分别提示检查套餐额度与消费限额；OpenSandbox `401/403` 提示认证权限，`400/422` 提示镜像与服务配置，`404` 提示接口或实例状态，`429` 提示限流，`5xx` 提示服务异常。未知上游响应不直接公开，取消不覆盖清理失败信息。
+
+## 云端服务准备
+
+2026-12-10：搜索服务开通与 Python 沙箱部署均暂缓。已检查主分支的项目配置，未找到可复用的搜索 Key 或 OpenSandbox 服务配置。当前开发环境可以连接 Tavily HTTPS 接口，但尚未验证带 Key 的搜索请求。
+
+| 工具 | 后续需要准备 | 配置位置 |
+|---|---|---|
+| `search_web` | Tavily 账户及 API Key；搜索由 Tavily 云端服务提供 | Web 后端的环境变量或密钥管理服务 |
+| `run_python` | 可运行 Docker 的 Linux 云服务器、OpenSandbox 服务及 Code Interpreter 镜像 | OpenSandbox 服务配置，以及 Web 后端的环境变量或密钥管理服务 |
+
+未启用时，保持 `RESEARCH_SEARCH_PROVIDER` 和 `OPENSANDBOX_BASE_URL` 为空。工具工厂会省略对应工具；如果选择了 Tavily 却没有填写 Key，配置检查会直接报错。
+
+### Tavily 搜索开通
+
+1. 在 [Tavily 控制台](https://app.tavily.com/) 注册账户，创建项目使用的 API Key。官方当前提供每月 1000 个免费额度，无需信用卡；本项目使用 Basic 搜索，每次消耗 1 个额度。上线时重新核对[官方计费说明](https://docs.tavily.com/documentation/api-credits)。
+2. 在云端 Web 后端填写以下环境变量，将占位文字替换为真实 Key。Key 仅供后端使用，不提交 Git，不传入前端环境变量或页面。
+
+   ```dotenv
+   RESEARCH_SEARCH_PROVIDER=tavily
+   TAVILY_API_KEY=填写控制台取得的密钥
+   ```
+
+3. 重新部署后端并创建新会话。后端通过上文的 `loadResearchConfig()` 读取配置，再传入 `createSession(selected, { research })`；该配置只注册搜索工具，不会自动发起搜索。后端需要能访问 `https://api.tavily.com/search`，请求字段见[官方 Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search)。
+
+### OpenSandbox 云端部署
+
+1. 提供 Linux 云服务器的部署权限，以及 Web 后端访问该服务的网络条件。按[官方安装说明](https://open-sandbox.ai/getting-started/installation)部署 OpenSandbox；当前项目 JavaScript SDK 固定为 1.3.0，部署时核对服务端版本兼容性。
+2. 配置服务认证、执行容器的运行隔离和网络策略。当前工具要求每次计算独立容器、默认禁止出网、1 核 CPU、1 GiB 内存、300 秒自动到期；云服务器还需为服务进程和并发计算预留资源。服务接口仅允许后端访问，跨公网访问使用 HTTPS。配置项见[官方服务配置](https://open-sandbox.ai/getting-started/configuration)。
+3. 准备 Code Interpreter 镜像，保留工具使用的 `/opt/code-interpreter/code-interpreter.sh` 入口，预装研究所需的 Python 软件包并固定镜像版本或摘要。计算期间禁止出网，因此软件包需要在镜像构建时安装。
+4. 在云端 Web 后端设置以下变量，分别替换为部署完成后的服务地址、认证密钥和镜像标识，然后重新部署后端并创建新会话。
+
+   ```dotenv
+   OPENSANDBOX_BASE_URL=填写后端可访问的完整服务地址
+   OPENSANDBOX_API_KEY=填写与服务端一致的认证密钥
+   OPENSANDBOX_IMAGE=填写已验证并固定版本的镜像标识
+   ```
+
+### 真实服务验收
+
+| 工具 | 配置后的验证 |
+|---|---|
+| `search_web` | 实际搜索行业或公司问题；检查网址和摘要、查询记录保存、`read_material` 回读；验证认证失败、额度限制和取消；检查 Key 不进入返回内容 |
+| `run_python` | 传入 CSV 并复算已知结果，取回表格和图表；检查进度顺序、上传与计算取消、实例删除和自动到期；实际验证禁止出网及用户材料隔离 |
 
 ## 验证与依据
 
 新增测试覆盖独立文件预算、300 份材料边界的部分保存、文件转存失败与取消、生成文件再次作为输入、快照恢复及异常结果的结构化元数据。自动测试覆盖真实 Pi 的参数拒绝、异常结果和后续工具调用、白名单、会话隔离；执行真实网页/PDF 解析与原页渲染；模拟搜索响应、DNS、重定向和流式大小限制；通过真实 Pi 会话验证并行进度、缓存、取消、清理等待及进度不进入模型对话；通过本机 HTTP 服务验证官方 SDK 的上传、下载、创建取消与删除超时。测试不调用真实模型。本机 HTTP 测试需要允许进程连接 `127.0.0.1`。
 
-搜索服务和 OpenSandbox 尚未部署，供应商检索效果、服务实际可用性、沙箱网络隔离及资源策略仍需部署验证。需要用真实研究任务检查独立来源覆盖、原文引用准确性、模型选工具行为和数据复算结果；协议测试不证明研究判断质量。
+Tavily 尚未配置 Key，OpenSandbox 尚未部署；两项真实服务验证均待上述准备完成。供应商检索效果、服务实际可用性、沙箱网络隔离及资源策略仍需验证。需要用真实研究任务检查独立来源覆盖、原文引用准确性、模型选工具行为和数据复算结果；协议测试不证明研究判断质量。
 
 设计依据：[Pi 1.8.0 工具定义](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/src/core/extensions/types.ts)、[Anthropic 工具设计经验](https://www.anthropic.com/research/writing-tools-for-agents)、[已有调研](tool-research.ipynb)。API 依据：[SearXNG](https://docs.searxng.org/dev/search_api.html)、[Tavily](https://docs.tavily.com/documentation/api-reference/endpoint/search)、[Readability](https://github.com/mozilla/readability)、[pdf-parse](https://github.com/mehmet-kozan/pdf-parse)、[OpenSandbox JavaScript SDK](https://github.com/opensandbox-group/OpenSandbox/tree/main/sdks/code-interpreter/javascript)。Pi 与第三方 SDK 的实际字段均核对安装包类型和源码。

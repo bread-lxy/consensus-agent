@@ -1,4 +1,5 @@
 import { lookup } from "node:dns/promises";
+import { randomUUID } from "node:crypto";
 import { isIP, type LookupFunction } from "node:net";
 import { Agent, fetch as fetchHttp } from "undici";
 import ipaddr from "ipaddr.js";
@@ -9,6 +10,10 @@ export type Address = { address: string; family: number };
 export type Resolver = (hostname: string) => Promise<Address[]>;
 export type Sender = (request: Request, addresses: Address[]) => Promise<Response>;
 export type ModelFetch = typeof globalThis.fetch;
+export interface ModelHttpEvent {
+  requestId: string; type: "response" | "error"; durationMs: number;
+  status?: number; headers?: Record<string, string>; errorCode?: string;
+}
 
 export function assertPublicAddress(value: string): void {
   try {
@@ -64,13 +69,19 @@ export async function sendPinned(request: Request, addresses: Address[]): Promis
 
 /** Resolver/sender injection is for trusted application tests, never user configuration. */
 export function createGuardedFetch(options: {
-  beforeRequest?: () => Promise<void>;
+  beforeRequest?: (signal: AbortSignal) => Promise<void>;
+  observe?: (event: ModelHttpEvent) => void;
+  secrets?: readonly string[];
   resolve?: Resolver;
   send?: Sender;
 } = {}): ModelFetch {
   const resolve = options.resolve ?? (async hostname => lookup(hostname, { all: true, verbatim: true }));
   const send = options.send ?? sendPinned;
   return async (input, init) => {
+    const requestId = randomUUID(), started = performance.now();
+    const observe = (event: Omit<ModelHttpEvent, "requestId" | "durationMs">) => {
+      try { options.observe?.({ ...event, requestId, durationMs: Math.round(performance.now() - started) }); } catch { /* 观测故障不影响请求。 */ }
+    };
     try {
       const incoming = new Request(input, init);
       const url = validateModelUrl(incoming.url);
@@ -83,9 +94,19 @@ export function createGuardedFetch(options: {
       if (!addresses.length) throw new ModelError("MODEL_DNS_FAILED", "模型服务域名无法解析。");
       addresses.forEach(a => assertPublicAddress(a.address));
       signal.throwIfAborted();
-      await options.beforeRequest?.();
+      await options.beforeRequest?.(signal);
       signal.throwIfAborted();
       const response = await send(new Request(incoming, { signal, redirect: "manual" }), addresses);
+      const observedHeaders: Record<string, string> = {};
+      for (const name of ["retry-after", "x-request-id", "request-id", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests"]) {
+        let value = response.headers.get(name);
+        if (value) {
+          // 先清除凭据，再限制长度，避免只留下较长密钥的一部分。
+          for (const secret of options.secrets ?? []) if (secret) value = value.replaceAll(secret, "[redacted]");
+          observedHeaders[name] = value.slice(0, 200);
+        }
+      }
+      observe({ type: "response", status: response.status, headers: observedHeaders });
       if (response.status >= 300 && response.status < 400) {
         await response.body?.cancel();
         throw new ModelError("MODEL_REDIRECT", "模型服务返回重定向，请填写最终 API 地址。");
@@ -110,6 +131,7 @@ export function createGuardedFetch(options: {
       }));
       return new Response(body ?? null, { status: response.status, statusText: response.statusText, headers: response.headers });
     } catch (error) {
+      observe({ type: "error", errorCode: error instanceof ModelError ? error.code : "MODEL_NETWORK_ERROR" });
       if (error instanceof ModelError) throw error;
       throw new ModelError("MODEL_NETWORK_ERROR", "模型服务连接失败或超时。");
     }

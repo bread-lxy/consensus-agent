@@ -104,7 +104,7 @@ export class ModelService {
     const headers: Record<string, string> = endpoint.api === "anthropic-messages"
       ? { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }
       : { authorization: "Bearer " + apiKey };
-    const response = await createGuardedFetch(this.options.network)(url, { headers });
+    const response = await createGuardedFetch({ resolve: this.options.network?.resolve, send: this.options.network?.send })(url, { headers });
     if ([404, 405].includes(response.status)) {
       await response.body?.cancel();
       return { models: [], message: "该接口没有模型目录，请手动填写模型 ID。" };
@@ -148,7 +148,7 @@ export class ModelService {
       throw new ModelError("TRIAL_NOT_CONFIGURED", "平台体验尚未配置，请添加个人模型。");
     }
     await this.repo.checkTrial(config);
-    const fetch = createGuardedFetch(this.options.network);
+    const fetch = createGuardedFetch({ resolve: this.options.network?.resolve, send: this.options.network?.send });
     const response = await fetch("https://openrouter.ai/api/v1/models", {
       headers: { authorization: "Bearer " + config.apiKey },
     });

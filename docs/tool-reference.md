@@ -305,7 +305,7 @@
 
 `description`：
 
-在每次新建的隔离 Python 沙箱中清理数据、计算统计、比较情景或检验假设。code 必须完整，不能依赖上一次调用的变量；使用 print 输出可复核的数字，并说明单位、期间、缺失值及假设。material_ids 指定输入材料：/work/input/manifest.json 记录对应路径，m3.txt 为来源提取正文或计算文件摘要，text_scope 标明 full/preview；m3.original 为完整文件（存在时），处理 CSV、JSON 或计算输出时读取 original。沙箱禁止访问网络，不包含主机文件或模型密钥；需要的数据先用 read_source 获取。结果文件写入 /work/output，并在 output_files 指定文件名；支持 txt/csv/json/md/png，每个最多 4 MiB、最多 4 个。返回计算状态、计算记录 material_id、已保存文件的材料 ID 和未保存项原因；文件独立转存，部分文件失败时保留成功项，仅处理失败项。模型先读取最多 4000 字符日志摘要，完整日志和文件使用 read_material；图表可直接查看。取消后保留已保存文件。文件当前保存在临时会话中。计算流程时限 120 秒，另有最多 20 秒清理时间；运行后请求删除沙箱；代码错误会返回原因和修正指引，输入、代码及已返回的错误输出会留存供复查。
+在每次新建的隔离 Python 沙箱中清理数据、计算统计、比较情景或检验假设。code 必须完整，不能依赖上一次调用的变量；使用 print 输出可复核的数字，并说明单位、期间、缺失值及假设。material_ids 指定输入材料：/work/input/manifest.json 记录对应路径，m3.txt 为来源提取正文或计算文件摘要，text_scope 标明 full/preview；m3.original 为完整文件（存在时），处理 CSV、JSON 或计算输出时读取 original。沙箱禁止访问网络，不包含主机文件或模型密钥；需要的数据先用 read_source 获取。结果文件写入 /work/output，并在 output_files 指定文件名；支持 txt/csv/json/md/png，每个最多 4 MiB、最多 4 个。返回计算状态、计算记录 material_id、已保存文件的材料 ID 和未保存项原因；文件独立转存，部分文件失败时保留成功项，仅处理失败项。模型先读取最多 4000 字符日志摘要，完整日志和文件使用 read_material；图表可直接查看。取消后保留已保存文件。已保存文件关联当前研究会话。计算流程时限 120 秒，另有最多 20 秒清理时间；运行后请求删除沙箱；代码错误会返回原因和修正指引，输入、代码及已返回的错误输出会留存供复查。
 
 `parameters`：
 

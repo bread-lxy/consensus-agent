@@ -11,9 +11,11 @@ Node.js 24 · TypeScript ESM · pnpm 11.25.0 · Pi SDK 1.8.0
 | 共识与非共识研究人设、可选研究背景 | `.pi/SYSTEM.md`、`createSession` |
 | 来源读取、PDF 原页、材料检索与笔记 | `src/tools/`，按模型能力启用 |
 | 搜索与隔离 Python 计算 | 配置 SearXNG / Tavily、OpenSandbox 后启用 |
+| 工具授权、用户偏好、审计与限流通知 | `src/extensions/`、`ResearchSessionService` |
+| 持久会话、材料与文件、意外中断恢复 | PostgreSQL、S3 兼容存储，`openResearchSessionService` |
 | 命令行运行与离线环境检查 | `pnpm dev` / `pnpm check` |
 
-本分支提供服务端模块、研究提示词和研究工具，尚未接入网页、登录及会话持久化。调用方必须从登录状态取得可信的 `ownerId`。
+本分支提供服务端模块、研究提示词、研究工具及持久会话服务，尚未接入网页和登录。调用方必须从登录状态取得可信的 `ownerId`。
 
 ## 安装与检查
 
@@ -51,9 +53,9 @@ pnpm db:migrate
 
 数据库字段、配置接口和组件参数见 [模型配置说明](docs/model-configuration.md)。研究人设、动态背景字段和拼装方式见 [系统提示词说明](docs/system-prompt.md)。
 
-各文件作用及 Web 应用保留建议见 [文件用途清单](docs/file-inventory.md)。
+当前实现与云端 Web 应用之间的差异、资源限制调整及待办见 [Web 部署差异与待办](docs/file-inventory.md)。
 
-工具职责、搜索与沙箱配置、材料管理及执行范围见 [研究工具说明](docs/research-tools.md)。尚未部署搜索和沙箱时，来源读取与材料管理仍可使用。文件字节、材料索引和计算记录分别管理，独立文件逐项保存；文件存储注入、容量配置及快照恢复接口见[文件存储与计算记录](docs/research-tools.md#文件存储与计算记录)。当前存储仍为临时内存。
+工具职责、材料管理及执行范围见 [研究工具说明](docs/research-tools.md)。Tavily 开通、OpenSandbox 云端部署及验收步骤见[云端服务准备](docs/research-tools.md#云端服务准备)。搜索与计算未配置时，来源读取与材料管理仍可使用。文件字节、材料索引和计算记录分别管理，独立文件逐项保存；文件存储注入、容量配置及快照恢复接口见[文件存储与计算记录](docs/research-tools.md#文件存储与计算记录)。`createSession` 与 CLI 默认使用内存；Web 后端通过[扩展与持久会话服务](docs/extensions.md)接入 PostgreSQL、S3、审批和审计。
 
 ## 服务端调用
 
@@ -95,6 +97,8 @@ pnpm test:db
 ```
 
 测试在指定数据库中新建随机命名的 schema，完成后删除该 schema。不会读取 `DATABASE_URL` 或迁移旧项目数据。
+
+S3 兼容存储的集成测试另外要求 `TEST_S3_ENDPOINT`，可选 `TEST_S3_ACCESS_KEY_ID`、`TEST_S3_SECRET_ACCESS_KEY`，然后执行 `pnpm test:storage`。测试创建并删除自己的随机 Bucket 和数据库 schema。环境配置与恢复测试范围见[扩展说明](docs/extensions.md)。
 
 ## 命令行入口
 
