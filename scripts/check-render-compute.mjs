@@ -45,7 +45,13 @@ assert stats.describe(data['value']).nobs == 3
 data.to_csv('/work/output/result.csv', index=False)
 plt.plot(data['value']); plt.savefig('/work/output/plot.png'); plt.close()
 os.symlink('/usr/local/bin/python', '/work/output/link.txt')
-subprocess.Popen(['/usr/local/bin/python', '-c', "import time; time.sleep(2); open('/work/output/late.txt','w').write('bad')"])
+child = """import os, time
+os.setsid()
+while os.getppid() == 1:
+    time.sleep(0.1)
+open('/work/output/late.txt','w').write('bad')
+"""
+subprocess.Popen(['/usr/local/bin/python', '-c', child])
 print('calculation-ok')`);
     assert.equal(response.status, 200);
     const result = await response.json();
