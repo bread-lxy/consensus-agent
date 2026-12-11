@@ -19,12 +19,13 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     env:
       VITE_API_ORIGIN: ${{ vars.VITE_API_ORIGIN }}
+      RENDER_COMPUTE_BASE_URL: ${{ vars.RENDER_COMPUTE_BASE_URL }}
       RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +39,12 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Deploy verified compute commit
+        run: node scripts/deploy-render.mjs compute
+        env:
+          RENDER_COMPUTE_DEPLOY_HOOK_URL: ${{ secrets.RENDER_COMPUTE_DEPLOY_HOOK_URL }}
+      - name: Wait for isolated compute service
+        run: node scripts/wait-release.mjs compute
       - name: Deploy verified backend commit
         run: node scripts/deploy-render.mjs
         env:

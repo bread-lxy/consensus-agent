@@ -51,14 +51,12 @@ services:
         sync: false
       - key: SEARXNG_API_KEY
         sync: false
-      - key: OPENSANDBOX_BASE_URL
+      - key: RESEARCH_COMPUTE_PROVIDER
+        value: render
+      - key: RENDER_COMPUTE_BASE_URL
         sync: false
-      - key: OPENSANDBOX_API_KEY
+      - key: RENDER_COMPUTE_API_KEY
         sync: false
-      - key: OPENSANDBOX_IMAGE
-        sync: false
-      - key: NODE_EXTRA_CA_CERTS
-        value: /etc/secrets/oracle-ca.crt
       - key: TRIAL_OPENROUTER_API_KEY
         sync: false
       - key: TRIAL_MODEL
@@ -67,3 +65,17 @@ services:
         value: "45"
       - key: TRIAL_REQUESTS_PER_MINUTE
         value: "18"
+  - type: web
+    name: consensus-python
+    runtime: docker
+    plan: free
+    dockerfilePath: ./deploy/render-compute/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: off
+    maxShutdownDelaySeconds: 30
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: RENDER_COMPUTE_API_KEY
+        sync: false

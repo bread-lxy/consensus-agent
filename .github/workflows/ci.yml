@@ -10,6 +10,28 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  compute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build Render calculation container
+        run: docker build -f deploy/render-compute/Dockerfile -t consensus-python:check .
+      - name: Check isolation and calculation at 512 MB
+        env:
+          RENDER_COMPUTE_BASE_URL: http://127.0.0.1:29001
+          RENDER_COMPUTE_API_KEY: isolated-ci-only-key-never-use-in-production
+        run: |
+          docker run -d --name pi-test-compute --memory=512m --memory-swap=512m --cpus=0.1 --pids-limit=128 --security-opt seccomp=unconfined --security-opt apparmor=unconfined -p 127.0.0.1:29001:10000 -e RENDER_COMPUTE_API_KEY consensus-python:check
+          node scripts/check-render-compute.mjs
+      - name: Compute diagnostics and cleanup
+        if: always()
+        run: |
+          docker logs pi-test-compute || true
+          docker rm -f pi-test-compute || true
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -10,14 +10,14 @@ Node.js 24 · TypeScript ESM · pnpm 11.25.0 · Pi SDK 1.8.0
 | 独立 Pi 会话、统一请求保护 | `createSession` |
 | 共识与非共识研究人设、可选研究背景 | `.pi/SYSTEM.md`、`createSession` |
 | 来源读取、PDF 原页、材料检索与笔记 | `src/tools/`，按模型能力启用 |
-| 搜索与隔离 Python 计算 | 配置 SearXNG / Tavily、OpenSandbox 后启用 |
+| 搜索与隔离 Python 计算 | 配置 SearXNG / Tavily、Render NsJail / OpenSandbox 后启用 |
 | 工具授权、用户偏好、审计与限流通知 | `src/extensions/`、`ResearchSessionService` |
 | 持久会话、材料与文件、意外中断恢复 | PostgreSQL、S3 兼容存储，`openResearchSessionService` |
 | 命令行运行与离线环境检查 | `pnpm dev` / `pnpm check` |
 | HTTP 流式接口、模型绑定、请求去重、重连与下载 | `src/web/`，`pnpm dev:web` / `pnpm start:web` |
 | 前后端共享契约和浏览器客户端 | `packages/web-contracts`、`packages/web-client` |
 
-本分支提供 Pi Agent、持久服务、Web API、账户登录和 React 网页。网页包含研究对话、工具过程、审批、材料、模型设置、偏好与历史研究。部署沿用 GitHub Pages、Render 和 Neon，搜索、计算与文件资源接入 Oracle。资源准备、发布顺序与回退见 [云端部署](docs/cloud-deployment.md)。
+本分支提供 Pi Agent、持久服务、Web API、账户登录和 React 网页。网页包含研究对话、工具过程、审批、材料、模型设置、偏好与历史研究。部署沿用 GitHub Pages、Render Free 和 Neon；Python 使用独立 Render 计算服务，文件接入 Neon 的 S3 兼容对象存储。资源准备、发布顺序与回退见 [云端部署](docs/cloud-deployment.md)。
 
 ## 安装与检查
 
