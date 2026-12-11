@@ -204,6 +204,37 @@ test("后台沙箱清理跳过活动会话，失败可重试且不改变未知�
   assert.equal(recovered.cleanup, "delete_accepted"); assert.equal(recovered.execution, "unknown");
 });
 
+test("Render 后台清理调用认证删除接口，保留未知计算和其他服务记录", async () => {
+  const { createServer } = await import("node:http");
+  const calls: { method?: string; url?: string; authorization?: string }[] = [];
+  const server = createServer((request, response) => {
+    calls.push({ method: request.method, url: request.url, authorization: request.headers.authorization });
+    response.writeHead(204).end();
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address() as { port: number };
+  const config = { provider: "render" as const, baseUrl: `http://127.0.0.1:${address.port}`, apiKey: "test-only-".repeat(4) };
+  const app = setup();
+  try {
+    const handle = await app.service.create(selection()), workspace = handle.state.workspace(handle.scope);
+    const record = workspace.beginCalculation("render-call", "pending", "pass", [], []).calculation!;
+    record.sandboxId = "known-id"; record.sandboxService = config.baseUrl;
+    const other = workspace.beginCalculation("other-call", "other", "pass", [], []).calculation!;
+    other.sandboxId = "other-id"; other.sandboxService = "https://other.example";
+    await workspace.persist(); await handle.close();
+    assert.deepEqual(await cleanupAbandonedSandboxes(app.store, config), { removed: 1, failed: 0 });
+    assert.deepEqual(calls, [{ method: "DELETE", url: "/v1/jobs/known-id", authorization: `Bearer ${config.apiKey}` }]);
+    const materials = (await app.store.load(handle.scope))!.workspace!.materials;
+    assert.equal(materials[0]!.calculation!.execution, "unknown");
+    assert.equal(materials[0]!.calculation!.cleanup, "delete_accepted");
+    assert.equal(materials[1]!.calculation!.cleanup, "unconfirmed");
+  } finally {
+    await app.service.close();
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
 test("审计慢写入在后台启动，关闭有等待时限并保留不完整标记", async () => {
   let release!: () => void, started = false; const notices: string[] = [];
   const writer = new AuditWriter(async () => { started = true; await new Promise<void>(resolve => { release = resolve; }); }, message => { if (message) notices.push(message); });

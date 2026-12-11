@@ -1,0 +1,96 @@
+// Explicit administrator/CI check. Uses only synthetic data; no model requests.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+
+const origin = process.env.RENDER_COMPUTE_BASE_URL;
+const key = process.env.RENDER_COMPUTE_API_KEY;
+assert.ok(origin && key, "需要计算服务地址和密钥");
+const base = new URL(origin);
+assert.ok(base.protocol === "https:" || ["localhost", "127.0.0.1"].includes(base.hostname));
+const request = (path, init = {}) => fetch(new URL(path, base), { ...init, redirect: "error",
+  headers: { Authorization: `Bearer ${key}`, ...init.headers }, signal: init.signal ?? AbortSignal.timeout(130_000) });
+const remove = async id => assert.equal((await request(`/v1/jobs/${id}`, { method: "DELETE" })).status, 204);
+const create = async id => assert.equal((await request(`/v1/jobs/${id}`, { method: "PUT" })).status, 201);
+const run = (id, code, signal) => request(`/v1/jobs/${id}/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }), signal });
+
+async function check() {
+  let health;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try { const response = await request("/health"); if (response.ok) { health = await response.json(); break; } } catch { /* startup */ }
+    await delay(1000);
+  }
+  assert.equal(health?.protocol, "consensus-python/1");
+  assert.equal(health.isolation, "nsjail");
+  assert.equal((await fetch(new URL(`/v1/jobs/${randomUUID()}`, base), { method: "PUT" })).status, 401);
+
+  const id = randomUUID();
+  try {
+    await create(id);
+    assert.equal((await request(`/v1/jobs/${randomUUID()}`, { method: "PUT" })).status, 429);
+    assert.equal((await request(`/v1/jobs/${id}/input/m1.original`, { method: "PUT", body: "value\n1\n2\n3\n" })).status, 204);
+    const response = await run(id, `import os, socket, subprocess
+import numpy as np, pandas as pd
+from scipy import stats
+import matplotlib.pyplot as plt
+assert 'RENDER_COMPUTE_API_KEY' not in os.environ
+assert not os.path.exists('/runner/server.py')
+assert os.getpid() == 1
+try: socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+except PermissionError: pass
+else: raise AssertionError('network permitted')
+data = pd.read_csv('/work/input/m1.original')
+assert float(np.mean(data['value'])) == 2
+assert stats.describe(data['value']).nobs == 3
+data.to_csv('/work/output/result.csv', index=False)
+plt.plot(data['value']); plt.savefig('/work/output/plot.png'); plt.close()
+os.symlink('/usr/local/bin/python', '/work/output/link.txt')
+subprocess.Popen(['/usr/local/bin/python', '-c', "import time; time.sleep(2); open('/work/output/late.txt','w').write('bad')"])
+print('calculation-ok')`);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.error, undefined, JSON.stringify(result));
+    assert.match(result.text, /calculation-ok/);
+    assert.equal(await (await request(`/v1/jobs/${id}/files/result.csv`)).text(), "value\n1\n2\n3\n");
+    const image = new Uint8Array(await (await request(`/v1/jobs/${id}/files/plot.png`)).arrayBuffer());
+    assert.deepEqual([...image.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.equal((await request(`/v1/jobs/${id}/files/link.txt`)).status, 422);
+    assert.equal((await run(id, "print('duplicate')")).status, 409);
+    await delay(2500);
+    assert.equal((await request(`/v1/jobs/${id}/files/late.txt`)).status, 404);
+  } finally { await remove(id); }
+  console.log("隔离、NumPy/Pandas/SciPy/Matplotlib、CSV/PNG、子进程退出与文件路径检查通过");
+
+  for (const mode of ["delete", "disconnect"]) {
+    const job = randomUUID(), abort = new AbortController();
+    try {
+      await create(job);
+      const running = run(job, "import time\nwhile True: time.sleep(0.1)", abort.signal).then(async response => { await response.body?.cancel(); }).catch(() => {});
+      await delay(750);
+      if (mode === "delete") await remove(job); else abort.abort();
+      await running;
+      const next = randomUUID(); let admitted = false;
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const response = await request(`/v1/jobs/${next}`, { method: "PUT" });
+        if (response.status === 201) { admitted = true; break; }
+        assert.equal(response.status, 429); await delay(250);
+      }
+      assert.ok(admitted, "取消或断线后没有释放计算名额");
+      await remove(next);
+      assert.equal((await request(`/v1/jobs/${job}`, { method: "PUT" })).status, 410);
+    } finally { abort.abort(); await remove(job); }
+  }
+  const stale = randomUUID(); await remove(stale);
+  assert.equal((await request(`/v1/jobs/${stale}`, { method: "PUT" })).status, 410);
+  console.log("显式取消、连接中断、清理确认与迟到请求拒绝检查通过");
+
+  const overflow = randomUUID();
+  try {
+    await create(overflow);
+    const response = await run(overflow, "print('x' * 210000)");
+    const result = await response.json();
+    assert.ok(result.error); assert.ok(result.text.length <= 200_000);
+  } finally { await remove(overflow); }
+  console.log("输出容量检查通过");
+}
+await check();

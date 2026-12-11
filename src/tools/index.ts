@@ -6,7 +6,8 @@ import { ResearchState } from "../research/state.js";
 import { researchLimitsSchema } from "../research/limits.js";
 import { calculationResults } from "./calculation-results.js";
 import { searchWeb } from "../research/search.js";
-import { createPythonRunner, type SandboxDependencies } from "../research/python.js";
+import type { SandboxDependencies } from "../research/python.js";
+import { createCalculationRunner } from "../research/calculation-runner.js";
 import { createSearchWebTool } from "./search-web.js";
 import { createReadSourceTool } from "./read-source.js";
 import { createSearchMaterialsTool } from "./search-materials.js";
@@ -46,7 +47,7 @@ export function createResearchToolset(config: ResearchConfig = {}, supportsImage
     const search = snapshot.search;
     tools.unshift(createSearchWebTool(workspace, (input, signal) => searchWeb(search, input, signal, dependencies.network)));
   }
-  if (snapshot.sandbox) tools.push(createRunPythonTool(workspace, createPythonRunner(snapshot.sandbox, dependencies.sandbox, limits.maxOutputBytes)));
+  if (snapshot.sandbox) tools.push(createRunPythonTool(workspace, createCalculationRunner(snapshot.sandbox, dependencies.sandbox, limits.maxOutputBytes)));
   const execution = dependencies.execution;
   const durableTools = execution ? tools.map(tool => {
     if (!["search_web", "read_source", "save_note", "run_python"].includes(tool.name)) return tool;

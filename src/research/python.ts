@@ -1,6 +1,6 @@
 import { ConnectionConfig, Sandbox, SandboxApiException, type SandboxCreateOptions, type Execution, type ExecutionHandlers } from "@alibaba-group/opensandbox";
 import { CodeInterpreter } from "@alibaba-group/opensandbox-code-interpreter";
-import type { ResearchConfig } from "./config.js";
+import type { OpenSandboxConfig } from "./config.js";
 import type { Material } from "./workspace.js";
 import { abortable, ResearchError, ResourceCleanupError } from "./errors.js";
 
@@ -35,7 +35,7 @@ export interface SandboxDependencies {
 
 const MAX_FILE = 4 * 1024 * 1024;
 
-export function createPythonRunner(config: NonNullable<ResearchConfig["sandbox"]>, dependencies: SandboxDependencies = {}, maximumFileBytes = MAX_FILE) {
+export function createPythonRunner(config: OpenSandboxConfig, dependencies: SandboxDependencies = {}, maximumFileBytes = MAX_FILE) {
   return async (input: PythonInput, signal?: AbortSignal, onProgress?: (phase: PythonPhase) => void, observer?: PythonObserver): Promise<PythonOutput> => {
     const outputLimit = new AbortController();
     const finished = new AbortController();

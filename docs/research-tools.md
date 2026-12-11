@@ -42,9 +42,14 @@ try {
 | `RESEARCH_SEARCH_PROVIDER` | `searxng` / `tavily`；空值关闭搜索 |
 | `SEARXNG_BASE_URL` | 自行部署的服务根地址，JSON 输出需要启用；不依赖公共实例 |
 | `TAVILY_API_KEY` | 管理员配置的服务 Key；固定调用官方 Search API，Basic 模式，不索取模型生成答案 |
-| `OPENSANDBOX_BASE_URL` | 管理员配置的 OpenSandbox 服务地址；空值关闭计算 |
+| `RESEARCH_COMPUTE_PROVIDER` | `render` 使用 Render NsJail；`opensandbox` 或空值沿用原 OpenSandbox 配置 |
+| `RENDER_COMPUTE_BASE_URL` | Render 计算服务 HTTPS 地址，选择 `render` 时必填 |
+| `RENDER_COMPUTE_API_KEY` | 两个服务使用相同的 32–256 字符随机 ASCII 密钥；只由后端发送，不进入 Python 或模型上下文 |
+| `OPENSANDBOX_BASE_URL` | 管理员配置的 OpenSandbox 服务地址；未选择 Render 且此值为空时关闭计算 |
 | `OPENSANDBOX_API_KEY` | 服务认证 Key，不传入 Python 环境或模型上下文 |
 | `OPENSANDBOX_IMAGE` | 必填的 Code Interpreter 镜像；部署时固定 tag 或 digest，包含研究所需 Python 软件包 |
+
+`createCalculationRunner()` 按服务端配置选择执行后端。两个后端使用相同的输入材料、`/work/input/manifest.json`、输出文件、进度回调和计算记录。Render 适配在发送创建请求前保存计算 ID；取消或连接异常后发送幂等删除请求，后台维护也能重试未确认的清理。详细接口和资源限制见 [云端部署](cloud-deployment.md)。
 
 SearXNG 配置中需要允许 JSON（完整配置参见[官方文档](https://docs.searxng.org/admin/settings/settings_search.html)）：
 

@@ -4,7 +4,7 @@ import { Pool } from "pg";
 import { S3Client, HeadBucketCommand, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { loadResearchConfig } from "../research/config.js";
 import { searchWeb } from "../research/search.js";
-import { createPythonRunner } from "../research/python.js";
+import { createCalculationRunner } from "../research/calculation-runner.js";
 import { KeyCipher } from "../models/crypto.js";
 import { searchTransport } from "./lifecycle.js";
 
@@ -16,7 +16,7 @@ async function check() {
   assert.ok(env.RESEARCH_S3_BUCKET && env.RESEARCH_S3_ACCESS_KEY_ID && env.RESEARCH_S3_SECRET_ACCESS_KEY, "缺少对象存储配置");
   const config = loadResearchConfig(env);
   assert.ok(config.search && config.sandbox, "发布需要搜索与计算服务");
-  assert.ok(config.sandbox.image.includes("@sha256:"), "计算镜像必须固定 digest");
+  if (config.sandbox.provider !== "render") assert.ok(config.sandbox.image.includes("@sha256:"), "计算镜像必须固定 digest");
   const database = new Pool({ connectionString: env.DATABASE_URL, connectionTimeoutMillis: 10000, query_timeout: 10000 });
   try {
     const connection = await database.connect();
@@ -43,12 +43,12 @@ async function check() {
   assert.ok(search.results.length > 0, "搜索未返回可用来源");
   console.log("搜索认证与 JSON 查询通过");
   let saved = false, cleaned = false;
-  const result = await createPythonRunner(config.sandbox)({ code: "from pathlib import Path\nPath('/work/output/check.csv').write_text('value\\n42\\n')\nprint('calculation-ok')", materials: [], outputFiles: ["check.csv"] }, undefined, undefined, {
+  const result = await createCalculationRunner(config.sandbox)({ code: "from pathlib import Path\nPath('/work/output/check.csv').write_text('value\\n42\\n')\nprint('calculation-ok')", materials: [], outputFiles: ["check.csv"] }, undefined, undefined, {
     readInput: async () => new Uint8Array(), execution() {}, interrupted() {},
     saveFile: async (_name, bytes) => { assert.equal(Buffer.from(bytes).toString(), "value\n42\n"); saved = true; },
     fileFailed: (_name, error) => { throw error; }, cleanup: status => { cleaned = status === "delete_accepted"; },
   });
   assert.ok(!result.error && result.text.includes("calculation-ok") && saved && cleaned, "计算、文件输出或删除请求检查失败");
-  console.log("真实 Python、输出文件与沙箱删除请求通过；请在资源主机核对容器已退出");
+  console.log("真实 Python、输出文件与资源清理接口检查通过");
 }
 check().catch(() => { console.error("部署资源检查失败。请检查最后通过项目之后的数据库、S3、搜索、计算服务和 TLS 配置；此命令不会输出凭据。"); process.exitCode = 1; });

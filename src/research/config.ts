@@ -13,14 +13,21 @@ const configSchema = z.object({
     z.object({ provider: z.literal("searxng"), baseUrl: serviceUrl }).strict(),
     z.object({ provider: z.literal("tavily"), apiKey: z.string().trim().min(1) }).strict(),
   ]).optional(),
-  sandbox: z.object({
+  sandbox: z.union([z.object({
+    provider: z.literal("opensandbox").optional(),
     baseUrl: serviceUrl,
     apiKey: z.string().trim().optional(),
     image: z.string().trim().min(1),
-  }).strict().optional(),
+  }).strict(), z.object({
+    provider: z.literal("render"),
+    baseUrl: serviceUrl.refine(value => new URL(value).protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(new URL(value).hostname), "计算服务需要 HTTPS；本机测试允许 HTTP"),
+    apiKey: z.string().trim().min(32).max(256).regex(/^[!-~]+$/),
+  }).strict()]).optional(),
 }).strict();
 
 export type ResearchConfig = z.infer<typeof configSchema>;
+export type OpenSandboxConfig = Exclude<NonNullable<ResearchConfig["sandbox"]>, { provider: "render" }>;
+export type RenderComputeConfig = Extract<NonNullable<ResearchConfig["sandbox"]>, { provider: "render" }>;
 
 export function parseResearchConfig(value: ResearchConfig = {}): ResearchConfig {
   const result = configSchema.safeParse(value);
@@ -34,10 +41,14 @@ export function loadResearchConfig(env: NodeJS.ProcessEnv = process.env): Resear
   if (provider && provider !== "searxng" && provider !== "tavily") {
     throw new Error("RESEARCH_SEARCH_PROVIDER 仅支持 searxng 或 tavily。");
   }
+  const compute = env.RESEARCH_COMPUTE_PROVIDER?.trim();
+  if (compute && compute !== "render" && compute !== "opensandbox") throw new Error("RESEARCH_COMPUTE_PROVIDER 仅支持 render 或 opensandbox。");
   return parseResearchConfig({
     search: provider === "searxng" ? { provider, baseUrl: env.SEARXNG_BASE_URL ?? "" }
       : provider === "tavily" ? { provider, apiKey: env.TAVILY_API_KEY ?? "" } : undefined,
-    sandbox: env.OPENSANDBOX_BASE_URL?.trim() ? {
+    sandbox: compute === "render" ? {
+      provider: "render", baseUrl: env.RENDER_COMPUTE_BASE_URL ?? "", apiKey: env.RENDER_COMPUTE_API_KEY ?? "",
+    } : env.OPENSANDBOX_BASE_URL?.trim() ? {
       baseUrl: env.OPENSANDBOX_BASE_URL.trim(), apiKey: env.OPENSANDBOX_API_KEY,
       image: env.OPENSANDBOX_IMAGE ?? "",
     } : undefined,
