@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
 import { Pool } from "pg";
 import { PostgresSessionStore } from "../../src/sessions/postgres.js";
 import { ResearchSessionService } from "../../src/sessions/service.js";
@@ -11,7 +12,7 @@ import { MemoryFileStore } from "../../src/research/file-store.js";
 import { defaultResearchLimits } from "../../src/research/limits.js";
 import { ResearchWorkspace } from "../../src/research/workspace.js";
 import { modelServer, selection } from "../fixtures/model-server.js";
-import type { Approval } from "../../src/sessions/types.js";
+import { SessionError, type Approval } from "../../src/sessions/types.js";
 
 const connectionString = process.env.TEST_DATABASE_URL;
 if (!connectionString || !new URL(connectionString).pathname.endsWith("_test")) throw new Error("请配置独立的 TEST_DATABASE_URL，数据库名必须以 _test 结尾。");
@@ -28,6 +29,17 @@ after(async () => { await pool.end(); await admin.query("DROP SCHEMA " + schema 
 async function create() {
   const scope = { ownerId: randomUUID(), sessionId: randomUUID() };
   await store.create({ scope, limits: defaultResearchLimits, researchContext: {} }); return scope;
+}
+async function openAfterCrash(service: ResearchSessionService, sessionId: string) {
+  // 子进程退出与 PostgreSQL 检测连接关闭是两个事件，等待数据库释放会话占用。
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try { return await service.open(selection(), sessionId); }
+    catch (error) {
+      if (!(error instanceof SessionError) || error.code !== "SESSION_BUSY" || Date.now() >= deadline) throw error;
+      await delay(25);
+    }
+  }
 }
 
 test("真实 PostgreSQL：会话执行互斥、用户隔离及旧执行者写入拒绝", async () => {
@@ -109,7 +121,7 @@ for (const checkpointCommitted of [true, false]) test(`真实进程中断：检�
     });
     await new Promise<void>(resolve => { child.once("exit", () => resolve()); child.kill(); });
     const server = modelServer(), service = new ResearchSessionService({ store, files: new MemoryFileStore(), network: server.network });
-    const restored = await service.open(selection(), scope.sessionId);
+    const restored = await openAfterCrash(service, scope.sessionId);
     try {
       const snapshot = restored.state.exportState(scope);
       assert.equal(snapshot.materials[0]?.text, "进程退出后仍应保留");
