@@ -14,8 +14,10 @@ Node.js 24 · TypeScript ESM · pnpm 11.25.0 · Pi SDK 1.8.0
 | 工具授权、用户偏好、审计与限流通知 | `src/extensions/`、`ResearchSessionService` |
 | 持久会话、材料与文件、意外中断恢复 | PostgreSQL、S3 兼容存储，`openResearchSessionService` |
 | 命令行运行与离线环境检查 | `pnpm dev` / `pnpm check` |
+| HTTP 流式接口、模型绑定、请求去重、重连与下载 | `src/web/`，`pnpm dev:web` / `pnpm start:web` |
+| 前后端共享契约和浏览器客户端 | `packages/web-contracts`、`packages/web-client` |
 
-本分支提供服务端模块、研究提示词、研究工具及持久会话服务，尚未接入网页和登录。调用方必须从登录状态取得可信的 `ownerId`。
+本分支提供 Agent、持久服务、Web API 和浏览器客户端。产品网页和实际登录服务尚待接入。Web 入口要求可信认证模块验证登录状态，再取得用户 `ownerId`。
 
 ## 安装与检查
 
@@ -53,11 +55,22 @@ pnpm db:migrate
 
 数据库字段、配置接口和组件参数见 [模型配置说明](docs/model-configuration.md)。研究人设、动态背景字段和拼装方式见 [系统提示词说明](docs/system-prompt.md)。
 
-当前实现与云端 Web 应用之间的差异、资源限制调整及待办见 [Web 部署差异与待办](docs/file-inventory.md)。
+目标部署形态、当前缺口、主分支网页复用范围和执行步骤见 [Web 接入与部署方案](docs/file-inventory.md)。
 
 工具职责、材料管理及执行范围见 [研究工具说明](docs/research-tools.md)。Tavily 开通、OpenSandbox 云端部署及验收步骤见[云端服务准备](docs/research-tools.md#云端服务准备)。搜索与计算未配置时，来源读取与材料管理仍可使用。文件字节、材料索引和计算记录分别管理，独立文件逐项保存；文件存储注入、容量配置及快照恢复接口见[文件存储与计算记录](docs/research-tools.md#文件存储与计算记录)。`createSession` 与 CLI 默认使用内存；Web 后端通过[扩展与持久会话服务](docs/extensions.md)接入 PostgreSQL、S3、审批和审计。
 
 ## 服务端调用
+
+Web API 使用进程内嵌 SDK，接口和启动配置见 [Web 接口与数据契约](docs/web-api.md)。配置数据库、S3、`WEB_AUTH_MODULE` 与 `WEB_ALLOWED_ORIGINS` 后执行：
+
+```sh
+pnpm db:migrate
+pnpm db:migrate:web
+pnpm build
+pnpm start:web
+```
+
+认证模块导出 `authenticate(request)`，成功返回 `{ ownerId }`，未登录返回 `null`。`POST /api/v2/chat` 持续发送 SSE 事件；`GET /api/v2/sessions/:sessionId/events` 重新连接。浏览器断开后研究继续，取消通过独立接口完成。后端同时保留以下直接使用 SDK 的调用方式。
 
 ```ts
 import { openModelService } from "./src/models/index.js";

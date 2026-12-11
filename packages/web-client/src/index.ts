@@ -1,0 +1,163 @@
+import { EventSourceParserStream } from "eventsource-parser/stream";
+import { ApiErrorSchema, ChatSchema, WebEventSchema, type ApiErrorBody, type ApprovalView, type ChatInput, type ConnectionDraft, type CreateSessionInput,
+  type DiscoveryInput, type DiscoveryResult, type ModelPreset, type MaterialDescription, type MaterialRead, type MaterialSearch, type MessageView,
+  type Preferences, type PublicConnection, type RunView, type SessionView, type ToolView, type VerificationResult, type WebEvent } from "@consensus/web-contracts";
+
+export * from "@consensus/web-contracts";
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly body: ApiErrorBody) { super(body.message); this.name = "ApiError"; }
+}
+export class ProtocolError extends Error { constructor(message: string) { super(message); this.name = "ProtocolError"; } }
+export interface ClientOptions {
+  /** API 根地址，例如 https://api.example.com/api/v2 或同源 /api/v2。 */
+  baseUrl: string;
+  headers?: () => HeadersInit | Promise<HeadersInit>;
+  credentials?: RequestCredentials;
+  fetch?: typeof fetch;
+}
+export interface StreamOptions { signal?: AbortSignal; reconnect?: boolean; maxReconnects?: number }
+async function errorResponse(response: Response): Promise<never> {
+  const parsed = ApiErrorSchema.safeParse(await response.json().catch(() => null));
+  throw new ApiError(response.status, parsed.success ? parsed.data : { code: "HTTP_ERROR", message: `接口返回 HTTP ${response.status}。`, requestId: "" });
+}
+/** 使用成熟解析器处理跨网络分片的 UTF-8、换行及 SSE 消息边界。 */
+export async function* readEvents(response: Response): AsyncGenerator<WebEvent> {
+  if (!response.ok) await errorResponse(response);
+  if (!response.body || !response.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")) throw new ProtocolError("接口没有返回 SSE 事件流。");
+  const reader = response.body.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream({ maxBufferSize: 1024 * 1024, onError: "terminate" })).getReader();
+  try {
+    while (true) {
+      const next = await reader.read(); if (next.done) return;
+      if (next.value.event !== "consensus") continue;
+      let value: unknown;
+      try { value = JSON.parse(next.value.data); } catch { throw new ProtocolError("SSE 消息不是有效的 JSON。"); }
+      const event = WebEventSchema.safeParse(value);
+      if (!event.success) throw new ProtocolError("服务端事件与 Web 契约版本不兼容。");
+      yield event.data;
+    }
+  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+}
+function delay(ms: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal?.throwIfAborted();
+    const abort = () => { clearTimeout(timer); reject(signal?.reason); };
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", abort); resolve(); }, ms);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
+}
+const segment = encodeURIComponent;
+export class ConsensusClient {
+  private readonly transport: typeof fetch;
+  constructor(private readonly options: ClientOptions) { this.transport = options.fetch ?? globalThis.fetch.bind(globalThis); }
+  private async send(path: string, method: string, body?: unknown, signal?: AbortSignal, streaming = false) {
+    const headers = new Headers(await this.options.headers?.());
+    headers.set("Accept", streaming ? "text/event-stream" : "application/json");
+    if (body !== undefined) headers.set("Content-Type", "application/json");
+    return this.transport(this.options.baseUrl.replace(/\/$/, "") + path, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal,
+      credentials: this.options.credentials ?? "same-origin", cache: "no-store",
+    });
+  }
+  private async json<T>(path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
+    const response = await this.send(path, method, body, signal);
+    if (!response.ok) await errorResponse(response);
+    return response.status === 204 ? undefined as T : await response.json() as T;
+  }
+  presets(signal?: AbortSignal) { return this.json<ModelPreset[]>("/models/presets", "GET", undefined, signal); }
+  connections(signal?: AbortSignal) { return this.json<PublicConnection[]>("/models/connections", "GET", undefined, signal); }
+  defaultConnection(signal?: AbortSignal) { return this.json<{ connectionId: string | null }>("/models/default", "GET", undefined, signal); }
+  setDefaultConnection(connectionId: string | null, signal?: AbortSignal) { return this.json<{ connectionId: string | null }>("/models/default", "PUT", { connectionId }, signal); }
+  discover(input: DiscoveryInput, connectionId?: string, signal?: AbortSignal) { return this.json<DiscoveryResult>("/models/discover", "POST", { input, connectionId }, signal); }
+  testConnection(draft: ConnectionDraft, connectionId?: string, signal?: AbortSignal) { return this.json<VerificationResult>("/models/test", "POST", { draft, connectionId }, signal); }
+  createConnection(draft: ConnectionDraft, signal?: AbortSignal) { return this.json<PublicConnection>("/models/connections", "POST", draft, signal); }
+  updateConnection(connectionId: string, draft: ConnectionDraft, expectedUpdatedAt: string, signal?: AbortSignal) { return this.json<PublicConnection>(`/models/connections/${segment(connectionId)}`, "PUT", { draft, expectedUpdatedAt }, signal); }
+  deleteConnection(connectionId: string, signal?: AbortSignal) { return this.json<void>(`/models/connections/${segment(connectionId)}`, "DELETE", undefined, signal); }
+  createSession(input: CreateSessionInput, signal?: AbortSignal) { return this.json<SessionView>("/sessions", "POST", input, signal); }
+  session(sessionId: string, signal?: AbortSignal) { return this.json<SessionView>(`/sessions/${segment(sessionId)}`, "GET", undefined, signal); }
+  messages(sessionId: string, signal?: AbortSignal) { return this.json<MessageView[]>(`/sessions/${segment(sessionId)}/messages`, "GET", undefined, signal); }
+  preferences(signal?: AbortSignal) { return this.json<Preferences>("/preferences", "GET", undefined, signal); }
+  savePreferences(input: Preferences, signal?: AbortSignal) { return this.json<Preferences>("/preferences", "PUT", input, signal); }
+  approvals(sessionId: string, signal?: AbortSignal) { return this.json<ApprovalView[]>(`/sessions/${segment(sessionId)}/approvals`, "GET", undefined, signal); }
+  decide(sessionId: string, approvalId: string, approved: boolean, grantedLimit?: number, signal?: AbortSignal) {
+    return this.json<ApprovalView>(`/sessions/${segment(sessionId)}/approvals/${segment(approvalId)}`, "POST", { approved, grantedLimit }, signal);
+  }
+  cancel(sessionId: string, requestId: string, runId?: string, signal?: AbortSignal) { return this.json<SessionView>(`/sessions/${segment(sessionId)}/cancel`, "POST", { requestId, runId }, signal); }
+  materials(sessionId: string, query: { query?: string; kind?: MaterialDescription["kind"]; offset?: number; limit?: number } = {}, signal?: AbortSignal) {
+    const params = new URLSearchParams(); for (const [name, value] of Object.entries(query)) if (value !== undefined) params.set(name, String(value));
+    return this.json<MaterialSearch>(`/sessions/${segment(sessionId)}/materials?${params}`, "GET", undefined, signal);
+  }
+  material(sessionId: string, materialId: string, startLine = 1, limit = 40, signal?: AbortSignal) {
+    return this.json<MaterialRead>(`/sessions/${segment(sessionId)}/materials/${segment(materialId)}?startLine=${startLine}&limit=${limit}`, "GET", undefined, signal);
+  }
+  async download(sessionId: string, materialId: string, signal?: AbortSignal) {
+    const response = await this.send(`/sessions/${segment(sessionId)}/materials/${segment(materialId)}/download`, "GET", undefined, signal);
+    if (!response.ok) await errorResponse(response);
+    return response.blob();
+  }
+  chat(input: ChatInput, options: StreamOptions = {}) { const parsed = ChatSchema.parse(input); return this.stream(parsed.sessionId, parsed.requestId, "/chat", parsed, options); }
+  resume(sessionId: string, input: { requestId: string; runId: string }, options: StreamOptions = {}) { return this.stream(sessionId, input.requestId, `/sessions/${segment(sessionId)}/resume`, input, options); }
+  compact(sessionId: string, requestId: string, options: StreamOptions = {}) { return this.stream(sessionId, requestId, `/sessions/${segment(sessionId)}/compact`, { requestId }, options); }
+  events(sessionId: string, requestId?: string, options: StreamOptions = {}) { return this.stream(sessionId, requestId, undefined, undefined, options); }
+  private async *stream(sessionId: string, requestId: string | undefined, path: string | undefined, body: unknown, options: StreamOptions): AsyncGenerator<WebEvent> {
+    let failures = 0;
+    const eventsPath = `/sessions/${segment(sessionId)}/events` + (requestId ? `?requestId=${segment(requestId)}` : "");
+    let initial = path !== undefined;
+    while (true) {
+      options.signal?.throwIfAborted();
+      const submitting = initial; initial = false;
+      try {
+        const response = await this.send(submitting ? path! : eventsPath, submitting ? "POST" : "GET", submitting ? body : undefined, options.signal, true);
+        for await (const event of readEvents(response)) {
+          if (event.sessionId !== sessionId.toLowerCase() || (requestId && event.requestId !== requestId.toLowerCase())) throw new ProtocolError("事件所属会话或请求不一致。");
+          yield event;
+          if (event.body.type === "done") return;
+        }
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        if (error instanceof ProtocolError || (error instanceof ApiError && (submitting || error.status < 500)) || !(error instanceof TypeError || error instanceof ApiError)) throw error;
+      }
+      if (options.reconnect === false || failures >= (options.maxReconnects ?? 8)) throw new ProtocolError("事件连接中断，请重新连接会话查看状态。");
+      // POST 只发送一次。后续请求读取快照，不会因重连再次启动研究。
+      await delay(Math.min(15000, 250 * 2 ** failures++), options.signal);
+    }
+  }
+}
+
+/** 前端状态投影。收到快照时替换显示，实时增量按消息和内容块编号追加。 */
+export class SessionProjection {
+  messages: MessageView[] = []; tools: ToolView[] = []; approvals: ApprovalView[] = [];
+  notices: Record<string, string> = {}; run: RunView | null = null;
+  done?: Extract<WebEvent["body"], { type: "done" }>["data"];
+  private streamId?: string; private sequence = -1;
+  accept(event: WebEvent) {
+    const { body } = event;
+    if (body.type === "snapshot" && body.data.phase === "begin") {
+      this.messages = []; this.tools = []; this.approvals = body.data.approvals ?? []; this.notices = body.data.notices ?? {};
+      this.run = body.data.run ?? null; this.done = undefined; this.streamId = event.streamId; this.sequence = event.sequence;
+    } else if (!event.snapshot) {
+      if (event.streamId !== this.streamId || event.sequence <= this.sequence) return;
+      this.sequence = event.sequence;
+    }
+    if (body.type === "message.start") {
+      const message: MessageView = { id: body.data.messageId, role: body.data.role, blocks: [], finished: false };
+      const index = this.messages.findIndex(value => value.id === message.id);
+      if (index < 0) this.messages.push(message); else this.messages[index] = message;
+    } else if (body.type === "message.delta") {
+      const message = this.messages.find(value => value.id === body.data.messageId); if (!message) return;
+      let block = message.blocks.find(value => value.index === body.data.contentIndex && value.channel === body.data.channel);
+      if (!block) { block = { index: body.data.contentIndex, channel: body.data.channel, text: "" }; message.blocks.push(block); }
+      block.text += body.data.delta;
+    } else if (body.type === "message.end") {
+      const message = this.messages.find(value => value.id === body.data.messageId); if (message) { message.finished = true; message.error = body.data.error; }
+    } else if (body.type === "tool.start" || body.type === "tool.progress" || body.type === "tool.end") {
+      const index = this.tools.findIndex(value => value.id === body.data.id);
+      if (index < 0) this.tools.push(body.data); else this.tools[index] = body.data;
+    } else if (body.type === "approval") {
+      const index = this.approvals.findIndex(value => value.id === body.data.id);
+      if (index < 0) this.approvals.push(body.data); else this.approvals[index] = body.data;
+    } else if (body.type === "notice") {
+      if (body.data.message) this.notices[body.data.name] = body.data.message; else delete this.notices[body.data.name];
+    } else if (body.type === "run") this.run = body.data;
+    else if (body.type === "done") { this.done = body.data; this.run = body.data.run; }
+  }
+}

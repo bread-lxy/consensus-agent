@@ -10,7 +10,15 @@
   },
   "scripts": {
     "dev": "node --env-file-if-exists=.env --import tsx src/main.ts",
-    "build": "tsc",
+    "build:contracts": "pnpm --filter @consensus/web-contracts build",
+    "build:client": "pnpm --filter @consensus/web-client build",
+    "build": "pnpm build:contracts && tsc && pnpm build:client",
+    "pretypecheck": "pnpm build:contracts && pnpm build:client",
+    "pretest": "pnpm build:contracts && pnpm build:client",
+    "pretest:db": "pnpm build:contracts && pnpm build:client",
+    "dev:web": "node --env-file-if-exists=.env --import tsx src/web/main.ts",
+    "start:web": "node --env-file-if-exists=.env dist/web/main.js",
+    "db:migrate:web": "node --env-file-if-exists=.env --import tsx src/web/migrate.ts",
     "start": "node --env-file-if-exists=.env dist/main.js",
     "typecheck": "tsc -p tsconfig.check.json",
     "check": "node --import tsx src/main.ts --check",
@@ -20,6 +28,11 @@
     "db:migrate": "node --env-file-if-exists=.env --import tsx src/models/migrate.ts"
   },
   "dependencies": {
+    "@consensus/web-contracts": "workspace:*",
+    "fastify": "5.12.7",
+    "@fastify/sse": "0.6.3",
+    "@fastify/cors": "11.1.0",
+    "@fastify/rate-limit": "10.3.0",
     "@alibaba-group/opensandbox": "1.3.0",
     "@alibaba-group/opensandbox-code-interpreter": "1.3.0",
     "@aws-sdk/client-s3": "3.1188.0",
@@ -38,6 +51,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@consensus/web-client": "workspace:*",
     "@types/jsdom": "28.0.3",
     "@types/node": "24.0.0",
     "@types/pg": "8.23.1",

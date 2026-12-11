@@ -142,6 +142,12 @@ export class ModelService {
     }
     return this.resolveTrial(ownerId);
   }
+  /** Web 恢复已绑定的体验会话；仍执行原有价格、能力及额度检查。 */
+  async resolveBoundTrial(ownerId: string, modelId: string): Promise<ResolvedConnection> {
+    ownerId = parse(OwnerId, ownerId);
+    if (this.options.trial?.modelId !== modelId) throw new ModelError("MODEL_BINDING_CHANGED", "原会话的平台体验模型已变更，请创建新的会话。");
+    return this.resolveTrial(ownerId);
+  }
   private async resolveTrial(ownerId: string): Promise<ResolvedConnection> {
     const config = this.options.trial;
     if (!config?.apiKey || !config.modelId) {
