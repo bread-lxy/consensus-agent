@@ -1,0 +1,60 @@
+name: deploy-pages
+on:
+  workflow_run:
+    workflows: [pi-checks]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      VITE_API_ORIGIN: ${{ vars.VITE_API_ORIGIN }}
+      RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Deploy verified backend commit
+        run: node scripts/deploy-render.mjs
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      - name: Wait for matching backend
+        run: node scripts/wait-release.mjs
+      - name: Build matching webpage
+        run: pnpm build:contracts && pnpm build:client && pnpm --filter @consensus/web build:pages
+        env:
+          GITHUB_SHA: ${{ env.RELEASE_SHA }}
+          VITE_BASE_PATH: /${{ github.event.repository.name }}/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/web/output/pages
+      - name: Recheck backend before publication
+        run: node scripts/wait-release.mjs
+        env:
+          RELEASE_WAIT_SECONDS: "30"
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,58 @@
+name: pi-checks
+on:
+  push:
+    branches: [main, codex/pi-sdk-foundation]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: consensus_web_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:test-only@localhost:5432/consensus_web_test
+      TEST_S3_ENDPOINT: http://127.0.0.1:28333
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm typecheck && pnpm build && pnpm check && pnpm test
+      - run: pnpm test:db
+      - name: Start isolated S3
+        run: |
+          docker run -d --name pi-test-s3 -p 127.0.0.1:28333:8333 chrislusf/seaweedfs:3.80 server -s3 -ip=127.0.0.1 -ip.bind=0.0.0.0
+          for attempt in {1..30}; do
+            if curl -s -o /dev/null http://127.0.0.1:28333; then exit 0; fi
+            sleep 2
+          done
+          docker logs pi-test-s3
+          exit 1
+      - run: pnpm test:storage
+      - name: Build backend container
+        run: docker build -t consensus-pi:check .
+      - name: Verify packaged resources
+        run: docker run --rm consensus-pi:check node dist/main.js --check
+      - name: Clean up S3
+        if: always()
+        run: docker rm -f pi-test-s3 || true

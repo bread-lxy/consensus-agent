@@ -1,6 +1,16 @@
 import { z } from "zod";
 
 export const protocolVersion = 1 as const;
+export interface Account { id: string; username: string | null; legacy: boolean }
+export interface AccountSession { authenticated: boolean; user: Account | null; setupRequired: boolean; legacyAvailable: boolean }
+export interface ServiceHealth { status: "ok" | "standby" | "unavailable"; ready: boolean; commit: string; protocolVersion: 1; search: boolean; calculations: boolean }
+export interface SessionSummary { sessionId: string; title: string; archived: boolean; updatedAt: string; status: string | null }
+export interface Page<T> { items: T[]; nextOffset: number | null }
+export interface ModelImport { id: string; name: string; draft: ConnectionDraft | null; issue: string | null; importedAt: string | null }
+export interface LegacySummary { id: string; title: string; status: string; createdAt: string }
+export interface LegacyEntity { id: string; kind: string; title: string; content: string; url?: string }
+export interface LegacyDetail extends LegacySummary { question: string; reportMarkdown: string; entities: LegacyEntity[]; nextOffset: number | null }
+export const SessionMetadataSchema = z.strictObject({ title: z.string().trim().min(1).max(160).optional(), archived: z.boolean().optional() });
 export const Id = z.uuid().transform(value => value.toLowerCase());
 export const ModelSelectionSchema = z.discriminatedUnion("mode", [
   z.strictObject({ mode: z.literal("auto") }),

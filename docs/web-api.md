@@ -30,14 +30,21 @@ pnpm start:web
 
 | 变量 | 默认值与要求 |
 |---|---|
-| `WEB_AUTH_MODULE` | 必填；可信服务端模块的绝对路径，导出 `authenticate(request)` |
+| `WEB_AUTH_MODULE` | 可选；未配置时使用内置账户登录。自定义模块使用绝对路径，导出 `authenticate(request)` |
 | `WEB_HOST` | `127.0.0.1`；容器部署时配置 `0.0.0.0` |
 | `WEB_PORT` | `3001` |
 | `WEB_ALLOWED_ORIGINS` | 浏览器来源列表，以英文逗号分隔；例如 `https://research.example.com`，没有路径或末尾斜杠 |
 | `WEB_REQUESTS_PER_MINUTE` | 每个已认证用户 180 次接口请求；与原有模型额度分别计算 |
 | `RESEARCH_MAX_OPEN_SESSIONS` | 原有配置，默认 10；运行结束关闭句柄并释放会话租约 |
+| `WEB_STANDBY` | 默认 false；Render 配置 true，先提供健康检查，再等待数据库执行锁 |
+| `WEB_MIGRATE_ON_START` | 默认 true；启动时串行执行 001 至 004 迁移 |
+| `WEB_TRUST_PROXY_HOPS` | 默认 0；Render 配置 1，只信任相邻反向代理 |
+| `MODEL_SECRET` | 原部署值，用于准备旧模型导入；缺少时跳过准备，后续可重试 |
+| `SEARXNG_API_KEY` | 仅发往配置的 HTTPS 搜索端点 |
 
-认证模块必须验证 Cookie 或 Bearer 凭据，再返回 `{ ownerId: "稳定的用户 UUID" }`；未登录返回 `null`。HTTP 请求不能指定 `ownerId`。没有认证模块时启动失败。认证模块可以导出 `runOptions(ownerId)`，返回 `{ limits, hardLimits }`，配置模型请求、工具调用、计算次数和运行时限。恢复使用原运行已经保存的预算。模块不提供注册、登录或共享演示账号。
+内置账户服务提供 `/api/session`、`/api/auth/register`、`login`、`claim`、`logout` 和 `token`。密码使用主分支的 scrypt 格式，登录令牌经 SHA-256 保存，七天有效。Pages 使用 Bearer，令牌保存在当前浏览器标签页；同源宿主可以使用 HttpOnly Cookie。登录接口按来源 IP 限流，业务接口按账户 UUID 限流。
+
+自定义认证模块必须验证 Cookie 或 Bearer 凭据，再返回 `{ ownerId: "稳定的用户 UUID" }`；未登录返回 `null`。HTTP 请求不能指定 `ownerId`。认证模块可以导出 `runOptions(ownerId)`，返回 `{ limits, hardLimits }`，配置模型请求、工具调用、计算次数和运行时限。恢复使用原运行已经保存的预算。
 
 宿主直接组装时，将其登录服务接入以下位置：
 
@@ -72,10 +79,17 @@ await web.app.listen({ host: "127.0.0.1", port: 3001 });
 
 ## HTTP 接口
 
-除 `/health` 外，所有接口都需要认证。下表中的路径均位于 `/api/v2` 下。
+`/health`、`/api/health`、`/api/ready` 和账户登录入口允许未登录访问。`/api/health` 包含提交号、协议版本、就绪状态与搜索/计算是否配置；它不代表外部资源联调通过。`/api/ready` 在等待执行权时返回 503。下表中的路径均位于需要认证的 `/api/v2` 下。
 
 | 方法和路径 | 输入或结果 |
 |---|---|
+| `GET /sessions?archived=false&offset=0` | 当前账户的会话列表，分页返回 `nextOffset` |
+| `GET /sessions/:sessionId/metadata` | 名称、归档状态和更新时间 |
+| `PUT /sessions/:sessionId/metadata` | 修改 `{ title?, archived? }`，不删除研究与文件 |
+| `GET /models/imports`、`POST /models/imports/:importId` | 查看旧配置、显式验证并导入；密钥不返回浏览器 |
+| `GET /legacy/research`、`GET /legacy/research/:taskId` | 旧研究列表与报告；证据分页 |
+| `GET /legacy/research/:taskId/entities/:entityId` | 当前账户历史研究中的单条证据 |
+| `GET /legacy/research/:taskId/figures/:figureId` | 当前账户历史研究中的 PNG 图表 |
 | `GET /models/presets` | 供应商、地区、内置模型及能力 |
 | `GET /models/connections` | 当前用户的公开连接配置，密钥仅返回 `keyConfigured` |
 | `POST /models/connections` | `ConnectionDraft`；原有流式与工具往返验证通过后保存 |

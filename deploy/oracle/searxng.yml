@@ -1,0 +1,16 @@
+use_default_settings: true
+general:
+  debug: false
+  instance_name: Consensus Search
+search:
+  safe_search: 0
+  formats: [json]
+server:
+  bind_address: 0.0.0.0
+  port: 8080
+  limiter: false
+  image_proxy: false
+  public_instance: false
+outgoing:
+  request_timeout: 10.0
+  max_request_timeout: 20.0

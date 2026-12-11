@@ -84,6 +84,18 @@ export class ModelService {
   async deleteConnection(ownerId: string, connectionId: string) {
     return this.repo.delete(parse(OwnerId, ownerId), parse(OwnerId, connectionId));
   }
+  /** 迁移记录固定连接 UUID；验证后才保存，进程中断后再次导入不会创建第二个连接。 */
+  async importConnection(ownerId: string, draft: ConnectionDraft, importId: string) {
+    ownerId = parse(OwnerId, ownerId);
+    importId = parse(OwnerId, importId);
+    const previous = await this.repo.get(ownerId, importId);
+    if (previous) return publicConnection(previous);
+    const { selected } = await this.prepare(ownerId, draft);
+    selected.connection.id = importId;
+    await verifyConnection(selected, this.options.network);
+    const encrypted = this.cipher.encrypt(selected.apiKey, ownerId, importId);
+    return publicConnection(await this.repo.save(selected.connection, encrypted));
+  }
   async setDefaultConnection(ownerId: string, connectionId: string | null) {
     return this.repo.setDefault(parse(OwnerId, ownerId), connectionId === null ? null : parse(OwnerId, connectionId));
   }

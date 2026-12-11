@@ -1,0 +1,14 @@
+.git
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/.npmrc
+**/output
+.playwright-cli
+deploy/oracle/runtime
+test-results
+playwright-report
+.pi/auth.json
+.pi/models-store.json
+.pi/sessions

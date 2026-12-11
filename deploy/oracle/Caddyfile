@@ -1,0 +1,31 @@
+{
+  admin off
+  auto_https disable_redirects
+}
+https://{$SERVICE_IP}:443 {
+  tls internal
+  @search {
+    path /search
+    header Authorization "Bearer {$SEARXNG_API_KEY}"
+  }
+  handle @search {
+    reverse_proxy 127.0.0.1:8888 {
+      header_up -Authorization
+    }
+  }
+  handle {
+    respond "Forbidden" 403
+  }
+}
+https://{$SERVICE_IP}:8443 {
+  tls internal
+  @sandbox header OPEN-SANDBOX-API-KEY {$OPENSANDBOX_API_KEY}
+  handle @sandbox {
+    reverse_proxy 127.0.0.1:8080 {
+      flush_interval -1
+    }
+  }
+  handle {
+    respond "Forbidden" 403
+  }
+}

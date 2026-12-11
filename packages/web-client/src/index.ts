@@ -55,7 +55,7 @@ export class ConsensusClient {
     if (body !== undefined) headers.set("Content-Type", "application/json");
     return this.transport(this.options.baseUrl.replace(/\/$/, "") + path, {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal,
-      credentials: this.options.credentials ?? "same-origin", cache: "no-store",
+      credentials: this.options.credentials ?? "same-origin", cache: "no-store", redirect: "error",
     });
   }
   private async json<T>(path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -73,6 +73,19 @@ export class ConsensusClient {
   updateConnection(connectionId: string, draft: ConnectionDraft, expectedUpdatedAt: string, signal?: AbortSignal) { return this.json<PublicConnection>(`/models/connections/${segment(connectionId)}`, "PUT", { draft, expectedUpdatedAt }, signal); }
   deleteConnection(connectionId: string, signal?: AbortSignal) { return this.json<void>(`/models/connections/${segment(connectionId)}`, "DELETE", undefined, signal); }
   createSession(input: CreateSessionInput, signal?: AbortSignal) { return this.json<SessionView>("/sessions", "POST", input, signal); }
+  sessions(archived = false, offset = 0, signal?: AbortSignal) { return this.json<import("@consensus/web-contracts").Page<import("@consensus/web-contracts").SessionSummary>>(`/sessions?archived=${archived}&offset=${offset}`, "GET", undefined, signal); }
+  sessionMetadata(sessionId: string) { return this.json<import("@consensus/web-contracts").SessionSummary>(`/sessions/${segment(sessionId)}/metadata`); }
+  updateSession(sessionId: string, input: { title?: string; archived?: boolean }) { return this.json<import("@consensus/web-contracts").SessionSummary>(`/sessions/${segment(sessionId)}/metadata`, "PUT", input); }
+  modelImports() { return this.json<import("@consensus/web-contracts").ModelImport[]>("/models/imports"); }
+  importModel(id: string) { return this.json<PublicConnection>(`/models/imports/${segment(id)}`, "POST", {}); }
+  legacyResearch(offset = 0) { return this.json<import("@consensus/web-contracts").Page<import("@consensus/web-contracts").LegacySummary>>(`/legacy/research?offset=${offset}`); }
+  legacyDetail(id: string, offset = 0) { return this.json<import("@consensus/web-contracts").LegacyDetail>(`/legacy/research/${segment(id)}?offset=${offset}`); }
+  legacyEntity(taskId: string, id: string) { return this.json<import("@consensus/web-contracts").LegacyEntity>(`/legacy/research/${segment(taskId)}/entities/${segment(id)}`); }
+  async legacyFigure(taskId: string, figureId: string) {
+    const response = await this.send(`/legacy/research/${segment(taskId)}/figures/${segment(figureId)}`, "GET");
+    if (!response.ok) await errorResponse(response);
+    return response.blob();
+  }
   session(sessionId: string, signal?: AbortSignal) { return this.json<SessionView>(`/sessions/${segment(sessionId)}`, "GET", undefined, signal); }
   messages(sessionId: string, signal?: AbortSignal) { return this.json<MessageView[]>(`/sessions/${segment(sessionId)}/messages`, "GET", undefined, signal); }
   preferences(signal?: AbortSignal) { return this.json<Preferences>("/preferences", "GET", undefined, signal); }

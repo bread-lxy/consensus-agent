@@ -1,0 +1,20 @@
+{
+  "name": "@consensus/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "vite", "build": "tsc --noEmit && vite build", "build:pages": "tsc --noEmit && vite build --mode pages --outDir output/pages", "typecheck": "tsc --noEmit", "preview": "vite preview" },
+  "dependencies": {
+    "@consensus/web-client": "workspace:*",
+    "@tanstack/react-query": "5.90.12",
+    "lucide-react": "0.468.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "react-markdown": "10.1.0",
+    "react-resizable-panels": "4.24.3",
+    "react-router-dom": "7.9.6",
+    "remark-gfm": "4.0.1",
+    "unist-util-visit": "5.0.0"
+  },
+  "devDependencies": { "@types/mdast": "4.0.4", "@types/node": "24.0.0", "@types/react": "19.2.0", "@types/react-dom": "19.2.0", "@vitejs/plugin-react": "5.1.1", "vite": "7.2.2", "typescript": "5.9.3" }
+}

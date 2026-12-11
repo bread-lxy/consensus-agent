@@ -109,7 +109,7 @@ test("数据库执行锁连接断开会发出关闭信号，其他实例取得�
 });
 
 test("正式启动入口加载可信认证模块、连接独立数据库并完整关闭服务", async () => {
-  await assert.rejects(startWebServer({}), /WEB_AUTH_MODULE/);
+  await assert.rejects(startWebServer({}), /MODEL_ENCRYPTION_KEY/);
   const socket = createServer();
   await new Promise<void>(resolve => socket.listen(0, "127.0.0.1", resolve));
   const address = socket.address(); assert.ok(address && typeof address !== "string");

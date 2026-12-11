@@ -1,4 +1,4 @@
-# Pi SDK 模型配置基础工程
+# Consensus Agent
 
 Node.js 24 · TypeScript ESM · pnpm 11.25.0 · Pi SDK 1.8.0
 
@@ -17,7 +17,7 @@ Node.js 24 · TypeScript ESM · pnpm 11.25.0 · Pi SDK 1.8.0
 | HTTP 流式接口、模型绑定、请求去重、重连与下载 | `src/web/`，`pnpm dev:web` / `pnpm start:web` |
 | 前后端共享契约和浏览器客户端 | `packages/web-contracts`、`packages/web-client` |
 
-本分支提供 Agent、持久服务、Web API 和浏览器客户端。产品网页和实际登录服务尚待接入。Web 入口要求可信认证模块验证登录状态，再取得用户 `ownerId`。
+本分支提供 Pi Agent、持久服务、Web API、账户登录和 React 网页。网页包含研究对话、工具过程、审批、材料、模型设置、偏好与历史研究。部署沿用 GitHub Pages、Render 和 Neon，搜索、计算与文件资源接入 Oracle。资源准备、发布顺序与回退见 [云端部署](docs/cloud-deployment.md)。
 
 ## 安装与检查
 
@@ -61,7 +61,7 @@ pnpm db:migrate
 
 ## 服务端调用
 
-Web API 使用进程内嵌 SDK，接口和启动配置见 [Web 接口与数据契约](docs/web-api.md)。配置数据库、S3、`WEB_AUTH_MODULE` 与 `WEB_ALLOWED_ORIGINS` 后执行：
+Web API 使用进程内嵌 SDK，接口和启动配置见 [Web 接口与数据契约](docs/web-api.md)。配置数据库、S3 与 `WEB_ALLOWED_ORIGINS` 后执行：
 
 ```sh
 pnpm db:migrate
@@ -70,7 +70,7 @@ pnpm build
 pnpm start:web
 ```
 
-认证模块导出 `authenticate(request)`，成功返回 `{ ownerId }`，未登录返回 `null`。`POST /api/v2/chat` 持续发送 SSE 事件；`GET /api/v2/sessions/:sessionId/events` 重新连接。浏览器断开后研究继续，取消通过独立接口完成。后端同时保留以下直接使用 SDK 的调用方式。
+默认登录服务兼容主分支密码和令牌格式，可选 `WEB_AUTH_MODULE` 接入其他认证服务。`POST /api/v2/chat` 持续发送 SSE 事件；`GET /api/v2/sessions/:sessionId/events` 重新连接。浏览器断开后研究继续，取消通过独立接口完成。本地网页运行 `pnpm --filter @consensus/web dev`，访问 `http://127.0.0.1:4310`，后端允许来源配置为该地址。后端同时保留以下直接使用 SDK 的调用方式。
 
 ```ts
 import { openModelService } from "./src/models/index.js";

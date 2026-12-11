@@ -8,3 +8,9 @@ dist/
 .pi/models-store.json
 .pi/sessions/
 .npmrc
+apps/web/output/
+test-results/
+playwright-report/
+deploy/oracle/runtime/
+.playwright-cli/
+**/__pycache__/

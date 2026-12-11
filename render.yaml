@@ -1,0 +1,69 @@
+services:
+  - type: web
+    name: consensus-agent
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: off
+    maxShutdownDelaySeconds: 300
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: "10000"
+      - key: WEB_STANDBY
+        value: "true"
+      - key: WEB_TRUST_PROXY_HOPS
+        value: "1"
+      - key: WEB_ALLOWED_ORIGINS
+        value: https://bread-lxy.github.io
+      - key: WEB_MIGRATE_ON_START
+        value: "true"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: RESEARCH_MAX_OPEN_SESSIONS
+        value: "1"
+      - key: WEB_REQUESTS_PER_MINUTE
+        value: "180"
+      - key: DATABASE_URL
+        sync: false
+      - key: MODEL_ENCRYPTION_KEY
+        sync: false
+      - key: MODEL_SECRET
+        sync: false
+      - key: RESEARCH_S3_BUCKET
+        sync: false
+      - key: RESEARCH_S3_REGION
+        sync: false
+      - key: RESEARCH_S3_ENDPOINT
+        sync: false
+      - key: RESEARCH_S3_ACCESS_KEY_ID
+        sync: false
+      - key: RESEARCH_S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: RESEARCH_S3_FORCE_PATH_STYLE
+        value: "true"
+      - key: RESEARCH_SEARCH_PROVIDER
+        value: searxng
+      - key: SEARXNG_BASE_URL
+        sync: false
+      - key: SEARXNG_API_KEY
+        sync: false
+      - key: OPENSANDBOX_BASE_URL
+        sync: false
+      - key: OPENSANDBOX_API_KEY
+        sync: false
+      - key: OPENSANDBOX_IMAGE
+        sync: false
+      - key: NODE_EXTRA_CA_CERTS
+        value: /etc/secrets/oracle-ca.crt
+      - key: TRIAL_OPENROUTER_API_KEY
+        sync: false
+      - key: TRIAL_MODEL
+        sync: false
+      - key: TRIAL_DAILY_REQUESTS
+        value: "45"
+      - key: TRIAL_REQUESTS_PER_MINUTE
+        value: "18"

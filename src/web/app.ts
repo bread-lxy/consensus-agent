@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import { fastifySSE } from "@fastify/sse";
@@ -19,6 +19,11 @@ export interface WebAppOptions {
   authenticate: Authenticate; models: WebModels; research: ResearchSessionService; store: WebStore;
   allowedOrigins?: string[]; requestsPerMinute?: number;
   runOptions?: (ownerId: string) => RunOptions | Promise<RunOptions>;
+  ready?: () => boolean;
+  health?: () => import("@consensus/web-contracts").ServiceHealth;
+  publicRoutes?: (app: FastifyInstance) => Promise<void>;
+  apiRoutes?: (app: FastifyInstance, identity: (request: FastifyRequest) => Identity) => Promise<void>;
+  trustProxyHops?: number;
 }
 const SessionParams = z.object({ sessionId: Id.transform(value => value.toLowerCase()) });
 const ConnectionParams = z.object({ connectionId: Id });
@@ -58,7 +63,7 @@ export async function createWebApp(options: WebAppOptions) {
     return value;
   }));
   const app = Fastify({ bodyLimit: 512 * 1024, requestTimeout: 30_000, connectionTimeout: 0,
-    logger: false, genReqId: () => randomUUID(), trustProxy: false });
+    logger: false, genReqId: () => randomUUID(), trustProxy: options.trustProxyHops ? (_address, hop) => hop < options.trustProxyHops! : false });
   const users = new WeakMap<FastifyRequest, Identity>();
   const coordinator = new WebCoordinator(options.models, options.research, options.store, options.runOptions);
   const identity = (request: FastifyRequest) => users.get(request)!;
@@ -80,16 +85,27 @@ export async function createWebApp(options: WebAppOptions) {
     const unavailable = options.store.signal?.aborted;
     return reply.code(unavailable ? 503 : 200).send({ status: unavailable ? "unavailable" : "ok" });
   });
+  app.get("/api/health", async (_request, reply) => {
+    const health = options.health?.() ?? { status: "ok", ready: true, commit: "development", protocolVersion: 1, search: false, calculations: false };
+    return reply.code(health.status === "unavailable" ? 503 : 200).send(health);
+  });
+  app.get("/api/ready", async (_request, reply) => reply.code(options.ready?.() === false ? 503 : 200).send({ ready: options.ready?.() ?? true }));
+  await options.publicRoutes?.(app);
   await app.register(async api => {
-    api.addHook("onRequest", async request => {
+    api.addHook("onRequest", async (request, reply) => {
       const result = await options.authenticate(request);
       if (!result || !OwnerId.safeParse(result.ownerId).success) throw new WebError("UNAUTHORIZED", "请登录后访问。", 401);
       users.set(request, { ownerId: OwnerId.parse(result.ownerId) });
+      if (options.ready?.() === false) {
+        reply.header("Retry-After", "3");
+        throw new WebError("WEB_STARTING", "服务正在启动或交接，请稍后重新连接。", 503);
+      }
     });
     await api.register(rateLimit, { max: options.requestsPerMinute ?? 180, timeWindow: 60_000,
       hook: "preHandler", keyGenerator: request => identity(request).ownerId,
       errorResponseBuilder: request => ({ statusCode: 429, code: "WEB_RATE_LIMITED", message: "请求过于频繁，请稍后重试。", requestId: request.id }) });
     const models = options.models;
+    await options.apiRoutes?.(api, identity);
     api.get("/models/presets", async () => models.listPresets());
     api.get("/models/connections", request => models.listConnections(identity(request).ownerId));
     api.get("/models/default", async request => ({ connectionId: await models.getDefaultConnection(identity(request).ownerId) }));
