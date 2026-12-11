@@ -1,10 +1,12 @@
-import { ConnectionConfig, Sandbox, type SandboxCreateOptions, type Execution, type ExecutionHandlers } from "@alibaba-group/opensandbox";
+import { ConnectionConfig, Sandbox, SandboxApiException, type SandboxCreateOptions, type Execution, type ExecutionHandlers } from "@alibaba-group/opensandbox";
 import { CodeInterpreter } from "@alibaba-group/opensandbox-code-interpreter";
 import type { ResearchConfig } from "./config.js";
 import type { Material } from "./workspace.js";
 import { abortable, ResearchError, ResourceCleanupError } from "./errors.js";
 
 import { SandboxLifecycle } from "./sandbox-lifecycle.js";
+import { MAX_LOG_CHARS } from "./limits.js";
+import type { CalculationRecord } from "./calculation.js";
 
 export type PythonPhase = "preparing" | "uploading" | "running" | "collecting" | "cleaning_up";
 
@@ -12,7 +14,15 @@ export interface PythonInput { code: string; materials: Material[]; outputFiles:
 export interface PythonOutput {
   text: string;
   error?: string;
-  files: { name: string; bytes: Uint8Array }[];
+}
+/** 文件回调在删除沙箱前完成；普通文件失败由调用方逐项记录。 */
+export interface PythonObserver {
+  readInput(material: Material, signal: AbortSignal): Promise<Uint8Array>;
+  execution(text: string, error?: string): void;
+  saveFile(name: string, bytes: Uint8Array, signal: AbortSignal): Promise<void>;
+  fileFailed(name: string, error: unknown): void;
+  interrupted(error: unknown, text: string): void;
+  cleanup(status: CalculationRecord["cleanup"], error?: string): void;
 }
 type SandboxHandle = Pick<Sandbox, "kill" | "close"> & {
   files: Pick<Sandbox["files"], "createDirectories" | "writeFiles" | "getFileInfo" | "readBytes">;
@@ -22,11 +32,10 @@ export interface SandboxDependencies {
   interpreter?: (sandbox: SandboxHandle, signal: AbortSignal) => Promise<{ codes: Pick<CodeInterpreter["codes"], "run"> }>;
 }
 
-const MAX_OUTPUT = 200_000;
 const MAX_FILE = 4 * 1024 * 1024;
 
-export function createPythonRunner(config: NonNullable<ResearchConfig["sandbox"]>, dependencies: SandboxDependencies = {}) {
-  return async (input: PythonInput, signal?: AbortSignal, onProgress?: (phase: PythonPhase) => void): Promise<PythonOutput> => {
+export function createPythonRunner(config: NonNullable<ResearchConfig["sandbox"]>, dependencies: SandboxDependencies = {}, maximumFileBytes = MAX_FILE) {
+  return async (input: PythonInput, signal?: AbortSignal, onProgress?: (phase: PythonPhase) => void, observer?: PythonObserver): Promise<PythonOutput> => {
     const outputLimit = new AbortController();
     const finished = new AbortController();
     const deadline = AbortSignal.any([...(signal ? [signal] : []), outputLimit.signal, finished.signal, AbortSignal.timeout(120_000)]);
@@ -47,8 +56,7 @@ export function createPythonRunner(config: NonNullable<ResearchConfig["sandbox"]
       }
       await abortable(lifecycle.remove(), cleanup);
     })();
-    const cancel = () => { if (sandbox) void kill().catch(() => {}); };
-    deadline.addEventListener("abort", cancel, { once: true });
+    const fragments: string[] = [];
     try {
       progress("preparing");
       deadline.throwIfAborted();
@@ -67,24 +75,30 @@ export function createPythonRunner(config: NonNullable<ResearchConfig["sandbox"]
       const manifest = input.materials.map(material => ({
         material_id: material.id, title: material.title, kind: material.kind, url: material.url,
         sha256: material.sha256, text_path: `/work/input/${material.id}.txt`,
-        original_path: material.original ? `/work/input/${material.id}.original` : undefined,
+        text_scope: material.textScope ?? "full",
+        original_path: material.file ? `/work/input/${material.id}.original` : undefined,
         media_type: material.mediaType,
       }));
       await abortable(sandbox.files.writeFiles([
         { path: "/work/input/manifest.json", data: JSON.stringify(manifest, null, 2) },
-        ...input.materials.flatMap(material => [
-          { path: `/work/input/${material.id}.txt`, data: material.text as string | Uint8Array },
-          ...(material.original ? [{ path: `/work/input/${material.id}.original`, data: material.original }] : []),
-        ]),
       ]), deadline);
+      for (const material of input.materials) {
+        deadline.throwIfAborted();
+        await abortable(sandbox.files.writeFiles([{ path: `/work/input/${material.id}.txt`, data: material.text }]), deadline);
+        if (material.file) {
+          if (!observer) throw new ResearchError("FILE_READER_REQUIRED", "计算缺少文件读取接口。", "请管理员配置研究文件存储。");
+          const bytes = await observer.readInput(material, deadline);
+          deadline.throwIfAborted();
+          await abortable(sandbox.files.writeFiles([{ path: `/work/input/${material.id}.original`, data: bytes }]), deadline);
+        }
+      }
       deadline.throwIfAborted();
       const interpreter = await (dependencies.interpreter ?? (async (value, abort) => CodeInterpreter.create(value as Sandbox, { signal: abort, readyTimeoutSeconds: 20 })))(sandbox, deadline);
       let size = 0;
-      const fragments: string[] = [];
       const collect = (text: string) => {
         if (deadline.aborted) return;
-        size += text.length;
-        if (size > MAX_OUTPUT) {
+        size += text.length + (fragments.length ? 1 : 0);
+        if (size > MAX_LOG_CHARS) {
           outputLimit.abort(new ResearchError("OUTPUT_TOO_LARGE", "计算输出超过 20 万字符。", "减少 print 输出或将结果保存为指定输出文件后重新运行。"));
           return;
         }
@@ -99,35 +113,48 @@ export function createPythonRunner(config: NonNullable<ResearchConfig["sandbox"]
       deadline.throwIfAborted();
       progress("running");
       deadline.throwIfAborted();
-      const execution: Execution = await interpreter.codes.run(input.code, { language: "python", signal: deadline, handlers });
+      const execution: Execution = await abortable(interpreter.codes.run(input.code, { language: "python", signal: deadline, handlers }), deadline);
       deadline.throwIfAborted();
-      const files: PythonOutput["files"] = [];
-      if (!execution.error && input.outputFiles.length) {
+      const executionError = execution.error ? `${execution.error.name}: ${execution.error.value}\n${execution.error.traceback.join("\n")}`.slice(0, 6000) : undefined;
+      observer?.execution(fragments.join("\n"), executionError);
+      let serviceFailure: SandboxApiException | undefined;
+      if (input.outputFiles.length) {
         progress("collecting");
         for (const name of input.outputFiles) {
           deadline.throwIfAborted();
-          const path = `/work/output/${name}`;
-          const info = (await abortable(sandbox.files.getFileInfo([path]), deadline))[path];
-          if (!info || info.type !== "file" || typeof info.size !== "number" || info.size > MAX_FILE) {
-            throw new ResearchError("OUTPUT_FILE_INVALID", `输出文件 ${name} 不存在、不是普通文件或超过 4 MiB。`, "在 /work/output 下保存指定文件，缩小文件大小后重新运行。");
+          try {
+            const path = `/work/output/${name}`;
+            const info = (await abortable(sandbox.files.getFileInfo([path]), deadline))[path];
+            if (!info || info.type !== "file" || typeof info.size !== "number" || !Number.isSafeInteger(info.size) || info.size < 0 || info.size > maximumFileBytes) {
+              throw new ResearchError("OUTPUT_FILE_INVALID", `输出文件 ${name} 不存在、不是普通文件或超过 ${maximumFileBytes} 字节。`, "在 /work/output 下保存指定文件，缩小文件大小后重新运行。");
+            }
+            deadline.throwIfAborted();
+            // 范围读取同时限制实际下载大小，防止文件在检查后变大。
+            const bytes = await abortable(sandbox.files.readBytes(path, { offset: 0, limit: maximumFileBytes + 1 }), deadline);
+            if (bytes.length > maximumFileBytes) throw new ResearchError("OUTPUT_FILE_TOO_LARGE", `输出文件 ${name} 超过 ${maximumFileBytes} 字节。`, "减少输出内容后重新运行。");
+            if (bytes.length !== info.size) throw new ResearchError("OUTPUT_FILE_INCOMPLETE", `输出文件 ${name} 未完整读取或大小发生变化。`, "确保代码及子进程完成写入后再结束计算，并重新生成此文件。");
+            deadline.throwIfAborted();
+            if (!observer) throw new ResearchError("FILE_SAVER_REQUIRED", "计算缺少文件转存接口。", "请管理员配置研究文件存储。");
+            await observer.saveFile(name, bytes, deadline);
+          } catch (error) {
+            if (deadline.aborted) throw deadline.reason;
+            if (!observer) throw error;
+            observer.fileFailed(name, error);
+            if (error instanceof SandboxApiException) serviceFailure ??= error;
           }
-          deadline.throwIfAborted();
-          // 范围读取同时限制实际下载大小，防止文件在检查后变大。
-          const bytes = await abortable(sandbox.files.readBytes(path, { offset: 0, limit: MAX_FILE + 1 }), deadline);
-          if (bytes.length > MAX_FILE) throw new ResearchError("OUTPUT_FILE_TOO_LARGE", `输出文件 ${name} 超过 4 MiB。`, "减少输出内容后重新运行。");
-          files.push({ name, bytes });
         }
       }
+      if (serviceFailure) throw serviceFailure;
       deadline.throwIfAborted();
       return {
-        text: fragments.join("\n"), files,
-        error: execution.error ? `${execution.error.name}: ${execution.error.value}\n${execution.error.traceback.join("\n")}`.slice(0, 6000) : undefined,
+        text: fragments.join("\n"),
+        error: executionError,
       };
     } catch (error) {
+      observer?.interrupted(deadline.aborted ? deadline.reason : error, fragments.join("\n"));
       if (deadline.aborted) throw deadline.reason;
       throw error;
     } finally {
-      deadline.removeEventListener("abort", cancel);
       let cleanupFailed = false;
       let cleanupError: unknown;
       try {
@@ -141,10 +168,16 @@ export function createPythonRunner(config: NonNullable<ResearchConfig["sandbox"]
           abortable(Promise.resolve().then(() => sandbox?.close()), cleanup),
           abortable(Promise.resolve().then(() => connectionConfig.closeTransport()), cleanup),
         ]);
-        if (cleanupError instanceof ResourceCleanupError) throw cleanupError;
-        if (cleanupFailed || closed.some(result => result.status === "rejected")) {
-          throw new ResourceCleanupError("SANDBOX_CLEANUP_FAILED", "未能在清理时限内确认沙箱删除请求及客户端关闭完成；远端已设置 300 秒自动到期。", "暂停继续计算并请管理员检查实例状态和服务连接。");
+        if (cleanupError instanceof ResourceCleanupError) {
+          observer?.cleanup(cleanupError.code === "SANDBOX_CLEANUP_UNCONFIRMED" ? "unconfirmed" : "failed", cleanupError.message);
+          throw cleanupError;
         }
+        if (cleanupFailed || closed.some(result => result.status === "rejected")) {
+          const error = new ResourceCleanupError("SANDBOX_CLEANUP_FAILED", "未能在清理时限内确认沙箱删除请求及客户端关闭完成；远端已设置 300 秒自动到期。", "暂停继续计算并请管理员检查实例状态和服务连接。");
+          observer?.cleanup("failed", error.message);
+          throw error;
+        }
+        observer?.cleanup(sandbox || lifecycle.hasKnownSandbox ? "delete_accepted" : "not_created");
       }
     }
   };

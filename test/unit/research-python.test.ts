@@ -1,50 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { SandboxCreateOptions } from "@alibaba-group/opensandbox";
-import { createPythonRunner, type SandboxDependencies } from "../../src/research/python.js";
+import { createPythonRunner } from "../../src/research/python.js";
 import { ResearchWorkspace } from "../../src/research/workspace.js";
 import { createRunPythonTool } from "../../src/tools/run-python.js";
 import type { ResearchToolDetails } from "../../src/tools/index.js";
 import { createSession } from "../../src/agent.js";
 import { modelServer, selection } from "../fixtures/model-server.js";
 
-function sandboxFixture() {
-  let killed = 0, closed = 0;
-  let createOptions: SandboxCreateOptions | undefined;
-  const written: { path: string; data?: unknown }[] = [];
-  const outputs = new Map<string, Uint8Array>();
-  type Handle = Awaited<ReturnType<NonNullable<SandboxDependencies["create"]>>>;
-  const sandbox = {
-    files: {
-      createDirectories: async () => {},
-      writeFiles: async (entries: { path: string; data?: unknown }[]) => { written.push(...entries); },
-      getFileInfo: async (paths: string[]) => Object.fromEntries(paths.filter(path => outputs.has(path)).map(path => [path, { path, type: "file", size: outputs.get(path)!.length }])),
-      readBytes: async (path: string) => outputs.get(path)!,
-    },
-    kill: async () => { killed++; },
-    close: async () => { closed++; },
-  } as Handle;
-  const dependencies: SandboxDependencies = {
-    create: async options => { createOptions = options; return sandbox; },
-    interpreter: async () => ({ codes: { run: async (_code, options) => {
-      await options?.handlers?.onStdout?.({ text: "mean=110", timestamp: 1 });
-      return { logs: { stdout: [], stderr: [] }, result: [], complete: { timestamp: 1, executionTimeMs: 1 } };
-    } } }),
-  };
-  return { dependencies, sandbox, written, outputs, getOptions: () => createOptions!, killed: () => killed, closed: () => closed };
-}
+import { sandboxFixture } from "../fixtures/research-sandbox.js";
 
 const config = { baseUrl: "http://sandbox.internal:8080", image: "test-image:1", apiKey: "sandbox-secret" };
 
 test("沙箱传入明确材料，限制网络与资源，保存结果文件后删除实例", async () => {
   const fixture = sandboxFixture();
   const store = new ResearchWorkspace();
-  const data = store.add({ kind: "source", title: "data", text: "value\n100\n120", original: new TextEncoder().encode("value\n100\n120"), mediaType: "text/csv" });
+  const data = await store.addFile({ kind: "source", title: "data", text: "value\n100\n120", mediaType: "text/csv" }, { name: "data.csv", mediaType: "text/csv", bytes: new TextEncoder().encode("value\n100\n120") }, 1024);
   fixture.outputs.set("/work/output/result.csv", new TextEncoder().encode("mean\n110"));
   const run = createPythonRunner(config, fixture.dependencies);
-  const result = await run({ code: "print('mean=110')", materials: [data], outputFiles: ["result.csv"] });
-  assert.equal(result.text, "mean=110"); assert.equal(result.files[0]?.name, "result.csv");
+  const tool = createRunPythonTool(() => store, run);
+  const ctx = { sessionManager: SessionManager.inMemory() } as unknown as Parameters<ToolDefinition["execute"]>[4];
+  const result = await tool.execute("file-input", { title: "mean", code: "print('mean=110')", material_ids: [data.id], output_files: ["result.csv"] }, undefined, undefined, ctx);
+  assert.match(JSON.stringify(result.content), /mean=110/); assert.equal(store.get("m3").title, "result.csv");
   const options = fixture.getOptions();
   assert.deepEqual(options.networkPolicy, { defaultAction: "deny", egress: [] });
   assert.deepEqual(options.resource, { cpu: "1", memory: "1Gi" });
@@ -63,7 +40,7 @@ test("代码异常保存计算记录后抛出可修正错误，后续调用拥�
   const store = new ResearchWorkspace();
   const tool = createRunPythonTool(() => store, createPythonRunner(config, fixture.dependencies));
   const ctx = { sessionManager: SessionManager.inMemory() } as unknown as Parameters<ToolDefinition["execute"]>[4];
-  await assert.rejects(tool.execute("id", { title: "test", code: "print(missing)" }, undefined, undefined, ctx), /PYTHON_ERROR.*m1.*NameError/s);
+  await assert.rejects(tool.execute("id", { title: "test", code: "print(missing)" }, undefined, undefined, ctx), /PYTHON_ERROR.*NameError.*m1/s);
   assert.equal(store.get("m1").kind, "calculation");
   assert.match(store.get("m1").text, /print\(missing\)/);
   assert.equal(fixture.killed(), 1); assert.equal(fixture.closed(), 1);
@@ -137,7 +114,9 @@ for (const phase of ["uploading", "collecting"] as const) {
     await started; controller.abort(); await rejected;
     finish(); await pending;
     assert.deepEqual(phases, phase === "uploading" ? ["preparing", "uploading"] : ["preparing", "uploading", "running", "collecting"]);
-    assert.throws(() => store.get("m1"), /MATERIAL_NOT_FOUND/);
+    assert.equal(store.get("m1").calculation?.files[0]?.status, "cancelled");
+    assert.equal(store.get("m1").calculation?.cleanup, "delete_accepted");
+    assert.throws(() => store.get("m2"), /MATERIAL_NOT_FOUND/);
     assert.equal(fixture.killed(), 1); assert.equal(fixture.closed(), 1);
   });
 }
@@ -163,7 +142,8 @@ test("取消时保留删除异常，客户端关闭失败也继续关闭连接",
     if ((update.details as ResearchToolDetails).progress?.phase === "running") controller.abort();
   }, ctx), error => error instanceof Error && /SANDBOX_CLEANUP_FAILED/.test(error.message) && !/secret-|操作已取消/.test(error.message));
   assert.equal(transportClosed, true);
-  assert.throws(() => store.get("m1"), /MATERIAL_NOT_FOUND/);
+  assert.equal(store.get("m1").calculation?.execution, "cancelled");
+  assert.equal(store.get("m1").calculation?.cleanup, "failed");
 });
 
 test("真实 Pi：取消计算等待清理结束，期间停止普通进度", async () => {
@@ -184,7 +164,12 @@ test("真实 Pi：取消计算等待清理结束，期间停止普通进度", as
   const phases: string[] = [], ends: boolean[] = [];
   const unsubscribe = session.subscribe(event => {
     if (event.type === "tool_execution_update") phases.push(event.partialResult.details.progress.phase);
-    if (event.type === "tool_execution_end") ends.push(event.isError);
+    if (event.type === "tool_execution_end") {
+      ends.push(event.isError);
+      assert.equal(event.result.details.calculation.execution, "cancelled");
+      assert.equal(event.result.details.calculation.cleanup, "delete_accepted");
+      assert.equal(event.result.details.calculation.finished, true);
+    }
   });
   try {
     const prompt = session.prompt("Run the calculation.");

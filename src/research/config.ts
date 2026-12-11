@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { researchLimitsSchema } from "./limits.js";
 
 // 这些地址只能由服务端管理员配置，不能由工具参数或用户消息覆盖。
 const serviceUrl = z.url().refine(value => {
@@ -7,6 +8,7 @@ const serviceUrl = z.url().refine(value => {
 }, "服务地址必须是没有凭据、查询参数和片段的 HTTP(S) URL");
 
 const configSchema = z.object({
+  limits: researchLimitsSchema.partial().optional(),
   search: z.discriminatedUnion("provider", [
     z.object({ provider: z.literal("searxng"), baseUrl: serviceUrl }).strict(),
     z.object({ provider: z.literal("tavily"), apiKey: z.string().trim().min(1) }).strict(),
@@ -22,7 +24,7 @@ export type ResearchConfig = z.infer<typeof configSchema>;
 
 export function parseResearchConfig(value: ResearchConfig = {}): ResearchConfig {
   const result = configSchema.safeParse(value);
-  if (!result.success) throw new Error("研究工具配置无效。请检查 search 的 provider/地址/密钥和 sandbox 的地址/image；参见 docs/research-tools.md。");
+  if (!result.success) throw new Error("研究工具配置无效。请检查 search 的 provider/地址/密钥、sandbox 的地址/image 及 limits 容量配置；参见 docs/research-tools.md。");
   return result.data;
 }
 

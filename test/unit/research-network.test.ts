@@ -5,7 +5,26 @@ import { searchWeb } from "../../src/research/search.js";
 import { parseDocument } from "../../src/research/parse.js";
 import { fork, type ChildProcess } from "node:child_process";
 import { getEventListeners } from "node:events";
-import { abortable } from "../../src/research/errors.js";
+import { abortable, toolFailure } from "../../src/research/errors.js";
+import { SandboxApiException } from "@alibaba-group/opensandbox";
+
+test("Tavily 套餐与消费限额给出具体处理指引，不泄露上游响应", async () => {
+  for (const [status, guidance] of [[432, /套餐额度/], [433, /消费.*限额/]] as const) {
+    const network = { serviceFetch: (async () => new Response("upstream-secret-key", { status })) as typeof fetch };
+    await assert.rejects(searchWeb({ provider: "tavily", apiKey: "key" }, { query: "query" }, undefined, network), error => {
+      const message = toolFailure("search_web", error).message;
+      assert.match(message, guidance); assert.doesNotMatch(message, /核对网址|upstream-secret-key/); return true;
+    });
+  }
+});
+
+test("OpenSandbox 按官方 HTTP 状态给出凭据、配置、实例、限流和服务处理指引", () => {
+  for (const [status, guidance] of [[401, /密钥/], [403, /权限/], [400, /镜像/], [422, /配置/], [404, /实例状态/], [429, /不要立即重试/], [503, /服务暂时不可用/], [undefined, /服务暂时不可用/]] as const) {
+    const error = new SandboxApiException({ message: "upstream-secret-key", statusCode: status, rawBody: "credential" });
+    const message = toolFailure("run_python", error).message;
+    assert.match(message, guidance); assert.doesNotMatch(message, /upstream-secret-key|credential/);
+  }
+});
 
 const publicAddress = { address: "93.184.216.34", family: 4 };
 

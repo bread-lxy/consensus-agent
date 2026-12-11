@@ -27,6 +27,8 @@ export class SandboxLifecycle extends DefaultAdapterFactory {
 
   constructor(private readonly workSignal: AbortSignal, private readonly cleanupTimeoutMs = 20_000) { super(); }
 
+  get hasKnownSandbox(): boolean { return this.removeKnown !== undefined; }
+
   cleanupDeadline(): AbortSignal {
     return this.cleanupSignal ??= AbortSignal.timeout(this.cleanupTimeoutMs);
   }

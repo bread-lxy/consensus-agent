@@ -1,15 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
-  createAgentSession, createExtensionRuntime, SessionManager, SettingsManager,
-  type AgentSession, type ResourceLoader, type ToolDefinition,
+  createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager,
+  type AgentSession, type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { composeSystemPrompt, type ResearchContext } from "./prompts.js";
 import { catalogModels } from "./models/catalog.js";
 import { ModelError } from "./models/errors.js";
 import { createModelRuntime, type NetworkDependencies } from "./models/runtime.js";
 import type { ResolvedConnection, SupportedApi } from "./models/types.js";
-import { createResearchTools, type ResearchConfig, type ResearchDependencies } from "./tools/index.js";
+import { createResearchToolset, type ResearchConfig, type ResearchDependencies } from "./tools/index.js";
 
 export interface SessionOptions { provider: string; model: string; apiKey: string }
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -60,7 +60,7 @@ export async function createSession(
   dependencies: {
     researchContext?: ResearchContext;
     research?: ResearchConfig;
-    /** Trusted application test injection; never populate from a Web request. */
+    /** 可信后端注入存储与测试依赖；不能采用 Web 请求提交的对象。 */
     researchDependencies?: ResearchDependencies;
     network?: NetworkDependencies;
     verificationTools?: ToolDefinition[];
@@ -71,25 +71,20 @@ export async function createSession(
   const systemPrompt = composeSystemPrompt(
     await readFile(promptUrl, "utf8"), dependencies.researchContext,
   );
-  const extensionRuntime = createExtensionRuntime();
-  const resourceLoader: ResourceLoader = {
-    getExtensions: () => ({ extensions: [], errors: [], runtime: extensionRuntime }),
-    getSkills: () => ({ skills: [], diagnostics: [] }),
-    getPrompts: () => ({ prompts: [], diagnostics: [] }),
-    getThemes: () => ({ themes: [], diagnostics: [] }),
-    getAgentsFiles: () => ({ agentsFiles: [] }),
-    getSystemPrompt: () => systemPrompt,
-    getSystemPromptSource: () => ({ path: fileURLToPath(promptUrl) }),
-    getAppendSystemPrompt: () => [],
-    getAppendSystemPromptSources: () => [],
-    extendResources: () => {},
-    reload: async () => {},
-  };
   const verifying = dependencies.verificationTools !== undefined;
-  const customTools = dependencies.verificationTools ?? createResearchTools(
-    dependencies.research, model.input.includes("image"), dependencies.researchDependencies,
+  const toolset = verifying ? undefined : createResearchToolset(
+    dependencies.research, model.input.includes("image"), dependencies.researchDependencies, selected.connection.ownerId,
   );
+  const customTools = dependencies.verificationTools ?? toolset!.tools;
   const settingsManager = createSettings(model.provider, model.id, model.contextWindow);
+  const resourceLoader = new DefaultResourceLoader({
+    cwd: projectRoot, agentDir: fileURLToPath(new URL("../.pi/", import.meta.url)), settingsManager,
+    noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+    extensionFactories: toolset ? [toolset.extensionFactory] : [],
+    systemPrompt: fileURLToPath(promptUrl), systemPromptOverride: () => systemPrompt, appendSystemPromptOverride: () => [],
+  });
+  await resourceLoader.reload();
+  if (resourceLoader.getExtensions().errors.length) throw new Error("研究结果扩展加载失败，请检查服务端扩展配置。");
   // A failed verification should return promptly, rather than silently repeat a paid probe.
   if (verifying) settingsManager.applyOverrides({ retry: { enabled: false } });
   const { session, modelFallbackMessage } = await createAgentSession({

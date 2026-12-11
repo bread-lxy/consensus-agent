@@ -54,7 +54,7 @@ export async function readBytes(response: Response, signal: AbortSignal, maximum
   }
 }
 
-export function createSourceReader(network: ResearchNetwork = {}) {
+export function createSourceReader(network: ResearchNetwork = {}, maximum = MAX_SOURCE_BYTES) {
   const resolve = network.resolve ?? (async hostname => lookup(hostname, { all: true, verbatim: true }));
   const send = network.send ?? sendPinned;
   return async (value: string, signal?: AbortSignal) => {
@@ -81,7 +81,7 @@ export function createSourceReader(network: ResearchNetwork = {}) {
           continue;
         }
         if (!response.ok) { await response.body?.cancel(); throw httpFailure(response.status); }
-        const bytes = await readBytes(response, deadline, MAX_SOURCE_BYTES);
+        const bytes = await readBytes(response, deadline, maximum);
         deadline.throwIfAborted();
         return { url: url.href, bytes, contentType: response.headers.get("content-type") ?? "application/octet-stream", retrievedAt: new Date().toISOString() };
       }
@@ -94,11 +94,11 @@ export function createSourceReader(network: ResearchNetwork = {}) {
 }
 
 /** 服务端指定的固定服务入口允许内部部署；绝不接受模型给出的服务地址。 */
-export async function serviceJson(url: URL, init: RequestInit, signal: AbortSignal | undefined, network: ResearchNetwork = {}): Promise<unknown> {
+export async function serviceJson(url: URL, init: RequestInit, signal: AbortSignal | undefined, network: ResearchNetwork = {}, service?: "tavily"): Promise<unknown> {
   const deadline = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(30_000)]);
   deadline.throwIfAborted();
   const response = await (network.serviceFetch ?? fetch)(url, { ...init, redirect: "error", signal: deadline });
-  if (!response.ok) { await response.body?.cancel(); throw httpFailure(response.status); }
+  if (!response.ok) { await response.body?.cancel(); throw httpFailure(response.status, service); }
   const bytes = await readBytes(response, deadline, 2 * 1024 * 1024);
   deadline.throwIfAborted();
   try { return JSON.parse(new TextDecoder().decode(bytes)); } catch {

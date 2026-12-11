@@ -33,16 +33,19 @@
 | `src/tools/search-materials.ts`、`read-material.ts` | 检索材料及按行读取 | 服务端编译产物 |
 | `src/tools/view-pdf-page.ts`、`save-note.ts`、`run-python.ts` | 核查 PDF、保存分析笔记、执行隔离计算 | 服务端编译产物 |
 | [src/tools/shared.ts](../src/tools/shared.ts) | 共用参数定义与文本结果格式 | 服务端编译产物 |
+| [src/tools/calculation-results.ts](../src/tools/calculation-results.ts) | 官方 `tool_result` 扩展，为成功或异常结果补充计算元数据 | 服务端编译产物 |
 | [src/tools/progress.ts](../src/tools/progress.ts) | 统一工具进度字段，取消后停止普通阶段更新 | 服务端编译产物 |
 | `src/research/config.ts`、`errors.ts` | 服务端配置和可恢复的错误信息 | 服务端编译产物 |
 | `src/research/http.ts`、`search.ts` | 公开来源请求保护和搜索接口适配 | 服务端编译产物 |
-| [src/research/workspace.ts](../src/research/workspace.ts) | 内存材料、出处、稳定行号与检索 | 服务端编译产物 |
+| [src/research/workspace.ts](../src/research/workspace.ts) | 材料索引、计算预留与完成记录、稳定行号、检索及快照恢复 | 服务端编译产物 |
+| `src/research/file-store.ts`、`state.ts`、`limits.ts`、`calculation.ts` | 文件存储接口与临时内存实现、用户会话范围、容量配置及计算状态 | 服务端编译产物；云端文件存储另行实现 |
 | `src/research/parse.ts`、`parse-worker.ts` | 启动独立解析进程，提取网页/PDF 并渲染原页 | 两个编译文件及解析依赖均需部署 |
 | [src/research/python.ts](../src/research/python.ts) | OpenSandbox 资源、输入、执行与删除 | 服务端编译产物；另需部署沙箱服务 |
 | [src/research/sandbox-lifecycle.ts](../src/research/sandbox-lifecycle.ts) | 官方沙箱适配器的取消传递、删除请求和清理时限 | 服务端编译产物 |
 | [src/vendor.d.ts](../src/vendor.d.ts) | Turndown GFM 插件的类型声明 | 仅构建使用 |
 | `test/unit/research-tools.test.ts`、`research-network.test.ts`、`research-python.test.ts` | 工具往返、隔离、网络、解析和沙箱清理测试 | 开发检查使用 |
 | `test/unit/research-progress.test.ts`、`research-sandbox.test.ts` | Pi 进度事件、会话取消及本机 HTTP 传输取消测试 | 开发检查使用 |
+| `test/unit/research-files.test.ts`、`test/fixtures/research-sandbox.ts` | 部分保存、独立容量、文件恢复、Pi 结果扩展及模拟沙箱 | 仅测试使用 |
 | [test/fixtures/research.pdf](../test/fixtures/research.pdf) | 项目生成的两页 PDF，测试文字、表格和无文字页面 | 仅测试使用 |
 | [docs/research-tools.md](research-tools.md)、[docs/tool-reference.md](tool-reference.md)、[docs/tool-research.ipynb](tool-research.ipynb) | 工具说明、定义字段与选型研究 | 文档查阅 |
 
@@ -102,6 +105,7 @@
 | 提示词资源 | 部署包包含 `.pi/SYSTEM.md`，并保证代码可以读取；编译 TypeScript 不会自动复制该文件 |
 | 自动检查 | 测试文件保留在仓库和自动检查环境；检查工具白名单、真实 Pi 往返和实际文档解析 |
 | 迁移资源 | 将迁移程序与 SQL 一起交给发布迁移任务；Web 请求不负责初始化数据库 |
+| 文件与研究历史 | 接入云端 `FileStore`、材料及计算记录持久化、历史会话恢复、下载鉴权、保留期限及孤立文件清理；当前内存实现不提供这些能力 |
 | 前后端配置 | 将当前依赖、脚本、TypeScript 配置整合到实际 Web 工程；保留现有模型服务逻辑与测试 |
 
 当前文件没有需要仅因改成 Web 应用而从仓库删除的项目。需要从线上运行范围排除的主要是 CLI、自检入口、测试与模拟服务、研究文档；核心模型模块与提示词需要继续使用。文件是否被构建工具自动排除，应以最终部署配置核验。

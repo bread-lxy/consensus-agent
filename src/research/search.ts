@@ -26,7 +26,7 @@ export async function searchWeb(config: NonNullable<ResearchConfig["search"]>, i
       method: "POST", headers: { authorization: `Bearer ${config.apiKey}`, "content-type": "application/json" },
       body: JSON.stringify({ query: input.query, max_results: limit, time_range: input.time_range,
         search_depth: "basic", include_answer: false, include_raw_content: false, auto_parameters: false }),
-    }, signal, network);
+    }, signal, network, "tavily");
   }
   const parsed = searchResponse.safeParse(response);
   if (!parsed.success) throw new ResearchError("SEARCH_RESPONSE_INVALID", "搜索服务返回的字段与接口文档不一致。", "请管理员核查搜索服务版本和接口配置；不要将此错误当作没有资料。");

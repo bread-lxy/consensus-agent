@@ -16,11 +16,13 @@ export function createViewPdfPageTool(workspace: WorkspaceAccess) {
       try {
         signal?.throwIfAborted();
         if (!ctx.model?.input.includes("image")) throw new ResearchError("IMAGE_UNSUPPORTED", "当前模型不支持图像。", "改用 read_material 读取文字，或切换支持图像的模型。");
-        const material = workspace(ctx).get(params.material_id);
-        if (material.mediaType !== "application/pdf" || !material.original || !material.url) {
+        const store = workspace(ctx), material = store.get(params.material_id);
+        if (material.mediaType !== "application/pdf" || !material.file || !material.url) {
           throw new ResearchError("PDF_REQUIRED", "指定材料不是已读取的 PDF。", "先用 read_source 读取 PDF 网址，再使用它返回的 material_id。");
         }
-        const page = await renderPdfPage({ bytes: material.original, url: material.url, contentType: "application/pdf", page: params.page }, signal);
+        const bytes = await store.readFile(material, signal);
+        signal?.throwIfAborted();
+        const page = await renderPdfPage({ bytes, url: material.url, contentType: "application/pdf", page: params.page }, signal);
         signal?.throwIfAborted();
         return { content: [...textResult({ material_id: material.id, url: material.url, page: params.page, width: page.width, height: page.height }).content,
           { type: "image" as const, data: Buffer.from(page.data).toString("base64"), mimeType: "image/png" }], details: {} };

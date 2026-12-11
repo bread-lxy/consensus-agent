@@ -32,7 +32,8 @@ export function createReadSourceTool(workspace: WorkspaceAccess, read: ReturnTyp
         const parsed = await parseDocument(source, signal);
         if (!supportsImages) parsed.warnings = parsed.warnings.map(warning => warning.replaceAll("view_pdf_page", "支持图像输入的模型及 PDF 原页工具"));
         signal?.throwIfAborted();
-        const material = store.add({ ...parsed, kind: "source", url: source.url, requestedUrl: url, original: source.bytes, retrievedAt: source.retrievedAt });
+        const material = await store.addFile({ ...parsed, kind: "source", url: source.url, requestedUrl: url, retrievedAt: source.retrievedAt },
+          { name: new URL(source.url).pathname.split("/").pop()?.slice(0, 200) || "source", mediaType: parsed.mediaType, bytes: source.bytes }, store.limits.maxSourceBytes, signal);
         return textResult({ cached: false, ...store.read(material.id) });
       } catch (error) { throw toolFailure("read_source", error, signal); }
     },

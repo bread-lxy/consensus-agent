@@ -1,7 +1,10 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { randomUUID } from "node:crypto";
 import { parseResearchConfig, type ResearchConfig } from "../research/config.js";
 import { createSourceReader, type ResearchNetwork } from "../research/http.js";
-import { ResearchWorkspace } from "../research/workspace.js";
+import { ResearchState } from "../research/state.js";
+import { researchLimitsSchema } from "../research/limits.js";
+import { calculationResults } from "./calculation-results.js";
 import { searchWeb } from "../research/search.js";
 import { createPythonRunner, type SandboxDependencies } from "../research/python.js";
 import { createSearchWebTool } from "./search-web.js";
@@ -15,19 +18,23 @@ import type { WorkspaceAccess } from "./shared.js";
 
 export { loadResearchConfig, type ResearchConfig } from "../research/config.js";
 export type { ResearchProgress, ResearchToolDetails } from "./progress.js";
-export interface ResearchDependencies { network?: ResearchNetwork; sandbox?: SandboxDependencies }
+export { ResearchState } from "../research/state.js";
+export { MemoryFileStore, type FileStore, type FileScope, type FileRef, type FileWrite, type FileLimits } from "../research/file-store.js";
+export type { WorkspaceSnapshot } from "../research/workspace.js";
+export type { ResearchLimits } from "../research/limits.js";
+export interface ResearchDependencies { network?: ResearchNetwork; sandbox?: SandboxDependencies; state?: ResearchState }
 
 export function createResearchTools(config: ResearchConfig = {}, supportsImages = false, dependencies: ResearchDependencies = {}): ToolDefinition[] {
+  return createResearchToolset(config, supportsImages, dependencies).tools;
+}
+
+export function createResearchToolset(config: ResearchConfig = {}, supportsImages = false, dependencies: ResearchDependencies = {}, ownerId: string = randomUUID()) {
   const snapshot = parseResearchConfig(config);
-  const workspaces = new Map<string, ResearchWorkspace>();
-  const workspace: WorkspaceAccess = ctx => {
-    const id = ctx.sessionManager.getSessionId();
-    let store = workspaces.get(id);
-    if (!store) { store = new ResearchWorkspace(); workspaces.set(id, store); }
-    return store;
-  };
+  const limits = researchLimitsSchema.parse(snapshot.limits ?? {});
+  const state = dependencies.state ?? new ResearchState();
+  const workspace: WorkspaceAccess = ctx => state.workspace({ ownerId, sessionId: ctx.sessionManager.getSessionId() }, limits);
   const tools: ToolDefinition[] = [
-    createReadSourceTool(workspace, createSourceReader(dependencies.network), supportsImages),
+    createReadSourceTool(workspace, createSourceReader(dependencies.network, limits.maxSourceBytes), supportsImages),
     createSearchMaterialsTool(workspace), createReadMaterialTool(workspace), createSaveNoteTool(workspace),
   ];
   if (supportsImages) tools.push(createViewPdfPageTool(workspace));
@@ -35,6 +42,6 @@ export function createResearchTools(config: ResearchConfig = {}, supportsImages 
     const search = snapshot.search;
     tools.unshift(createSearchWebTool(workspace, (input, signal) => searchWeb(search, input, signal, dependencies.network)));
   }
-  if (snapshot.sandbox) tools.push(createRunPythonTool(workspace, createPythonRunner(snapshot.sandbox, dependencies.sandbox)));
-  return tools;
+  if (snapshot.sandbox) tools.push(createRunPythonTool(workspace, createPythonRunner(snapshot.sandbox, dependencies.sandbox, limits.maxOutputBytes)));
+  return { tools, extensionFactory: calculationResults(workspace) };
 }

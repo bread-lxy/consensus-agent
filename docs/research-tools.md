@@ -35,7 +35,7 @@ try {
 }
 ```
 
-`loadResearchConfig()` 读取环境变量并检查服务配置。`createResearchTools()` 按配置创建工具和独立材料空间，未配置的搜索或沙箱工具不进入工具列表。CLI 已调用此配置入口；`createSession(selected)` 默认提供来源读取、材料检索与笔记工具，图像模型另有 PDF 原页工具。
+`loadResearchConfig()` 读取环境变量并检查服务配置。`createResearchToolset()` 按配置创建工具、结果扩展和独立材料空间，未配置的搜索或沙箱工具不进入工具列表。CLI 已调用此配置入口；`createSession(selected)` 默认提供来源读取、材料检索与笔记工具，图像模型另有 PDF 原页工具。
 
 | 配置 | 值与要求 |
 |---|---|
@@ -81,12 +81,12 @@ try {
 
 ## 取消与 Web 进度
 
-工具的 `signal` 由 Pi 提供。Web 服务端调用 `await session.abort()` 后，工具停止请求和计算，等待清理完成或清理超时，然后会话进入空闲状态。材料保存前再次检查取消状态，未完成的来源与计算不会新增材料。
+工具的 `signal` 由 Pi 提供。Web 服务端调用 `await session.abort()` 后，工具停止请求和计算，等待清理完成或清理超时，然后会话进入空闲状态。文件保存前检查取消状态，未完成文件不登记材料 ID。计算记录提前建立；取消时保留已完整保存的文件，记录剩余文件的取消状态，并完成沙箱清理。
 
 | 工具 | 中间阶段 `phase` | 页面文字 |
 |---|---|---|
 | `read_source` | `downloading` → `parsing` | 正在下载原文 → 正在提取原文正文；命中缓存时直接完成 |
-| `run_python` | `preparing` → `uploading` → `running` → `collecting` → `cleaning_up` | 准备计算 → 传入材料 → 执行计算 → 读取结果 → 结束计算；没有结果文件时省略 `collecting` |
+| `run_python` | `preparing` → `uploading` → `running` → `collecting` → `cleaning_up` | 准备计算 → 传入材料 → 执行计算 → 转存文件 → 结束计算；没有结果文件时省略 `collecting` |
 | 其他工具 | 使用 Pi 的开始、结束事件 | 单次请求或内存操作 |
 
 工具通过 `onUpdate` 报告实际阶段。`details.progress` 为 `{ phase: string, message: string }`，`content` 同时包含相同的文字；每次更新表示当前阶段。取消后停止普通进度，完成和错误交给框架的结束事件。进度不进入模型对话和 Pi 会话记录，Python 日志保存在最终计算材料中。
@@ -108,6 +108,7 @@ const unsubscribe = session.subscribe(event => {
     publishToPage({
       type: event.type, toolCallId: event.toolCallId, toolName: event.toolName,
       isError: event.isError,
+      calculation: (event.result.details as ResearchToolDetails).calculation,
       error: event.isError ? event.result.content
         .filter((item: { type: string }) => item.type === "text")
         .map((item: { text: string }) => item.text).join("\n") : undefined,
@@ -147,26 +148,96 @@ OpenSandbox 的删除响应表示请求已被服务接受，资源释放可能�
 
 | 项目 | 实现 |
 |---|---|
-| 材料隔离 | 每次 `createSession` 独立实例，内部按 Pi session ID 区分；工具不接受 `ownerId` 或主机路径 |
-| 保存内容 | 原始字节、正文、URL、获取时间、可取得的日期声明、内容 SHA-256（内容校验值）；搜索、笔记和计算分别标记类型 |
+| 材料隔离 | 由可信 `ownerId` 与 Pi session ID 共同确定范围；工具不接受用户 ID、文件 ID 或主机存储路径 |
+| 保存内容 | `FileStore` 保存原始字节，材料索引保存文件引用、正文、URL、日期及 SHA-256（内容校验值）；搜索、笔记和计算分别标记类型 |
 | 引用位置 | 材料 ID 与显示行号稳定；PDF 保留从 1 开始的物理页码，对外引用仍使用来源 URL |
 | 来源更新 | 相同网址默认复用本会话快照；`refresh: true` 新建快照，旧引用保持原内容 |
 | 长材料 | 单次读取约 14000 字符，返回 `next_line`；检索支持分页，默认只返回匹配附近的内容 |
 | 来源请求 | 公网 HTTP(S)、标准端口；检查全部 DNS 地址并固定连接 IP；最多 5 次跳转，每次重新检查；不携带用户 Cookie。公网域名需要解析为真实公网地址，代理生成的保留地址会被拒绝 |
 | 解析 | Readability + jsdom + Turndown 提取网页并保留链接和表格；pdf-parse 提取 PDF 文字并渲染原页；独立进程解析，取消时终止进程 |
-| 上限 | 下载 12 MiB、正文 200 万字符、PDF 500 页、解析 30 秒；每会话 300 份材料 / 64 MiB 原始内容与正文 |
+| 解析上限 | 默认下载 12 MiB、正文 200 万字符、PDF 500 页、解析 30 秒；文件与正文预算独立，见下表 |
 | 计算 | 每次新建 OpenSandbox，CPU 1 核、内存 1 GiB、网络默认拒绝；不挂载主机目录；计算流程时限 120 秒，清理另有最多 20 秒；远端设置 300 秒自动到期 |
-| 计算输入 | `/work/input/manifest.json` 列出材料、出处和路径；`m1.txt` 为正文，`m1.original` 为原始文件 |
-| 计算结果 | 保存代码、输入材料引用、日志及代码异常；指定文件写入 `/work/output`，支持 txt/csv/json/md/png，最多 4 个，每个 4 MiB |
+| 计算输入 | `/work/input/manifest.json` 列出材料、出处和路径；`m1.txt` 为索引正文（计算文件为摘要），`m1.original` 从 `FileStore` 读取完整文件 |
+| 计算结果 | 代码、输入材料 ID、日志、计算状态、逐文件保存状态与清理状态分别记录；输出支持 txt/csv/json/md/png，最多 4 个，每个默认 4 MiB |
 | 取消与释放 | HTTP 传递取消信号，解析终止子进程，计算请求删除沙箱；删除失败明确报告，并保留服务端自动到期限制 |
 
 材料仅保存在本次服务进程的会话内存中，尚未实现跨会话持久化。切换或新建 Pi 会话不会自动复制另一会话的材料。OpenSandbox 使用服务端代理访问执行端点，外部地址与凭据都由应用管理员配置；部署必须实际启用网络策略及运行隔离。
 
 静态网页读取不执行 JavaScript；交互式页面、登录页面和 Office 文档不在当前解析范围。扫描 PDF 可供图像模型逐页阅读，没有批量 OCR。专用统计或披露来源目前通过网址取得，未添加领域专用 API。上述限制均保留在工具说明或错误中，Agent 可寻找发布方提供的其他格式。
 
+## 文件存储与计算记录
+
+| 内容 | 管理方式 |
+|---|---|
+| 实际文件 | `FileStore.put/read/delete`；范围是 `{ ownerId, sessionId }`，接受 `signal`。单文件完整保存后返回 `{ id, name, mediaType, size, sha256 }` |
+| 材料索引 | 保留统一 `material_id`、出处与文件引用；来源保存提取正文，计算文件仅保存前 2000 字符摘要；PNG 保存文字说明 |
+| 计算记录 | 运行前预留一份材料与 2 MiB 记录空间；保存代码、输入 ID、最多 20 万字符日志、逐项状态。完成后释放未使用的预留空间，记录保持稳定 |
+| 模型内容 | `content` 返回计算摘要、最多 4000 字符日志、成功文件 ID 和失败原因；完整文件与记录由 `read_material` 分页读取 |
+| Web 元数据 | `details.calculation` 返回计算、文件和清理状态；不包含文件字节或完整日志 |
+
+文件保存顺序：预留材料名额和摘要空间 → `await files.put(...)` → 登记材料 ID。失败释放预留空间，继续处理其他独立文件。文件全部取得明确状态后，请求删除沙箱并更新记录。CSV、图片等成功项会保留；文件部分失败返回明确结果，代码、服务和清理异常仍由 `execute` 捕获并抛出，消息附带计算记录 ID。
+
+| 字段 | 值 |
+|---|---|
+| `execution` | `running` / `succeeded` / `failed` / `cancelled`；计算完成后转存取消，计算仍为 `succeeded` |
+| `files_status` | `not_requested` / `all_saved` / `partially_saved` / `none_saved` |
+| `output_files[].status` | `pending` / `saved` / `failed` / `cancelled`；仅 `saved` 带可用 `material_id`，失败或取消带 `reason` |
+| `cleanup` | `pending` / `not_created` / `delete_accepted` / `failed` / `unconfirmed`；删除被服务接受不表示容器已彻底释放 |
+| `finished` | 文件状态和清理状态已经确定；完成记录不再随后续计算改变 |
+
+Pi 的 `tool_result` 扩展按照 `toolCallId` 取得记录摘要，补充 `details.calculation`。这使 `execute` 抛出异常时 Web 仍能显示成功文件及清理结果。扩展没有文件操作，也不修改 `content` 或框架的 `isError`。`DefaultResourceLoader` 只加载明确提供的 `extensionFactories`；`noExtensions/noSkills/noPromptTemplates/noThemes/noContextFiles` 均为 `true`，独立内存设置和系统提示词保持明确配置。
+
+服务端通过 `research.limits` 调整保护限制；这些数值由项目设置：
+
+| 配置字段 | 默认值 | 范围与用途 |
+|---|---|---|
+| `maxMaterials` | 300 | 1–100000；来源、笔记、计算记录和文件索引共同计数 |
+| `maxFileBytes` | 64 MiB | 会话文件总字节容量，与正文预算分别计数 |
+| `maxTextBytes` | 64 MiB | 索引正文及计算记录预算；计算进行时计入 2 MiB 预留空间 |
+| `maxSourceBytes` | 12 MiB | 来源单文件上限，可降低 |
+| `maxOutputBytes` | 4 MiB | 计算输出单文件上限，可降低；每次最多 4 个文件 |
+| `maxReadChars` | 14000 | 400–14000；按稳定显示行分页，`next_line` 指向未返回内容 |
+
+`search_materials` 返回 `search_scope`，各项的 `indexed_text` 表示全文或摘要。计算文件的摘要未命中不代表文件没有相关内容。`read_material` 从文件存储读取完整文本并分页返回，PNG 按模型能力返回图像。
+
+```ts
+import { ResearchState, MemoryFileStore } from "./src/tools/index.js";
+
+// 服务端持有 state；云端接入时向 ResearchState 注入实现 FileStore 的对象。
+const state = new ResearchState(new MemoryFileStore());
+const research = {
+  ...loadResearchConfig(),
+  limits: { maxMaterials: 300, maxFileBytes: 64 * 1024 * 1024,
+    maxTextBytes: 64 * 1024 * 1024, maxReadChars: 14000 },
+};
+const session = await createSession(selected, {
+  research, researchDependencies: { state },
+});
+await session.prompt(question);
+const scope = { ownerId: selected.connection.ownerId, sessionId: session.sessionId };
+// 等待本轮完成（取消时先 await session.abort()），再导出索引和计算记录。
+const snapshot = state.exportState(scope);
+const serialized = JSON.stringify(snapshot);
+// 在同一用户、同一会话的空空间恢复。文件由相同 FileStore 独立提供。
+const restored = new ResearchState(state.files);
+restored.restoreState(scope, JSON.parse(serialized));
+```
+
+`exportState` 拒绝导出仍在执行的记录；`restoreState` 检查版本、范围、材料引用与容量。快照不包含文件字节，恢复索引不会恢复文件或 Pi 对话。当前 `MemoryFileStore` 只保存在进程内；默认每个会话创建独立 `ResearchState`，后端主动共享实例时需要管理其生命周期。代码示例只说明接口，尚未连接历史会话恢复。
+
+| Web 接入待完成事项 | 要求 |
+|---|---|
+| 云端 `FileStore` | 按用户与会话隔离；并发容量检查；单文件完整发布；失败或取消不发布半个文件 |
+| 材料与计算记录持久化 | 保存快照及版本，记录存储失败；协调 Pi 对话、文件引用与材料索引的恢复 |
+| 历史恢复 | 使用原有用户与会话 ID；检查引用文件是否仍存在，缺失文件明确报告 |
+| 文件预览与下载 | 后端验证登录身份和会话归属，模型不能指定对象路径或其他用户文件 |
+| 保留期限与孤立文件清理 | 定义过期和删除规则，清理保存成功但未能登记索引的文件，释放后端内存及远端容量 |
+
+服务错误处理：Tavily `432/433` 分别提示检查套餐额度与消费限额；OpenSandbox `401/403` 提示认证权限，`400/422` 提示镜像与服务配置，`404` 提示接口或实例状态，`429` 提示限流，`5xx` 提示服务异常。未知上游响应不直接公开，取消不覆盖清理失败信息。
+
 ## 验证与依据
 
-自动测试覆盖真实 Pi 的参数拒绝、异常结果和后续工具调用、白名单、会话隔离；执行真实网页/PDF 解析与原页渲染；模拟搜索响应、DNS、重定向和流式大小限制；通过真实 Pi 会话验证并行进度、缓存、取消、清理等待及进度不进入模型对话；通过本机 HTTP 服务验证官方 SDK 的上传、下载、创建取消与删除超时。测试不调用真实模型。本机 HTTP 测试需要允许进程连接 `127.0.0.1`。
+新增测试覆盖独立文件预算、300 份材料边界的部分保存、文件转存失败与取消、生成文件再次作为输入、快照恢复及异常结果的结构化元数据。自动测试覆盖真实 Pi 的参数拒绝、异常结果和后续工具调用、白名单、会话隔离；执行真实网页/PDF 解析与原页渲染；模拟搜索响应、DNS、重定向和流式大小限制；通过真实 Pi 会话验证并行进度、缓存、取消、清理等待及进度不进入模型对话；通过本机 HTTP 服务验证官方 SDK 的上传、下载、创建取消与删除超时。测试不调用真实模型。本机 HTTP 测试需要允许进程连接 `127.0.0.1`。
 
 搜索服务和 OpenSandbox 尚未部署，供应商检索效果、服务实际可用性、沙箱网络隔离及资源策略仍需部署验证。需要用真实研究任务检查独立来源覆盖、原文引用准确性、模型选工具行为和数据复算结果；协议测试不证明研究判断质量。
 

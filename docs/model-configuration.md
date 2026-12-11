@@ -126,7 +126,7 @@ const updated = await service.saveConnection(ownerId, {
 | 组件 | 配置项 |
 |---|---|
 | `ModelRuntime.create` | `credentials: new InMemoryCredentialStore()`、`modelsPath: null`、`allowModelNetwork: false`、`refreshOnCreate: false` |
-| `ResourceLoader` | 项目 `SYSTEM.md` + 可选 `researchContext`；`extensions/skills/prompts/themes/agentsFiles: []` |
+| `DefaultResourceLoader` | 项目 `SYSTEM.md` + 可选 `researchContext`；关闭自动发现，仅通过 `extensionFactories` 加载计算结果元数据扩展（连接验证不加载） |
 | `SessionManager` | `SessionManager.inMemory(projectRoot)` |
 | `createAgentSession` | 显式 `model/modelRuntime/resourceLoader/sessionManager/settingsManager`；研究工具通过 `customTools` 注册，`tools` 使用对应名称白名单 |
 
