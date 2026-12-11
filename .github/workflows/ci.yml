@@ -20,6 +20,9 @@ jobs:
           node-version: 24
       - name: Build Render calculation container
         run: docker build -f deploy/render-compute/Dockerfile -t consensus-python:check .
+      - name: Allow nested user namespaces on the disposable test host
+        # Same test-host prerequisite as main's cloud-runner workflow. No production change.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Check isolation and calculation at 512 MB
         env:
           RENDER_COMPUTE_BASE_URL: http://127.0.0.1:29001

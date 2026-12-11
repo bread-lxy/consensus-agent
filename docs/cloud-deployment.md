@@ -90,7 +90,7 @@ node scripts/check-render-compute.mjs
 
 ## 发布与回退
 
-1. 运行 `pnpm typecheck`、`pnpm build`、`pnpm check`、`pnpm test`，在独立 PostgreSQL/S3 上运行 `pnpm test:db`、`pnpm test:storage`。CI 构建后端与计算镜像，并在 512 MB、0.1 CPU 下运行隔离计算检查。CI 只执行回归，不承担用户研究计算。
+1. 运行 `pnpm typecheck`、`pnpm build`、`pnpm check`、`pnpm test`，在独立 PostgreSQL/S3 上运行 `pnpm test:db`、`pnpm test:storage`。CI 构建后端与计算镜像，并在 512 MB、0.1 CPU 下运行隔离计算检查。临时 CI 主机沿用主分支的嵌套用户命名空间配置；NsJail 仍执行完整隔离自检和允许列表。CI 只执行回归，不承担用户研究计算。
 2. 将两个 Render Deploy Hook 分别保存为 GitHub Secrets `RENDER_DEPLOY_HOOK_URL` 与 `RENDER_COMPUTE_DEPLOY_HOOK_URL`。保存公开变量 `VITE_API_ORIGIN`、`RENDER_COMPUTE_BASE_URL`。两个服务均关闭自动部署。
 3. 资源和数据演练通过后合并 Pi 分支。主分支 `pi-checks` 成功触发发布：计算服务部署已检查提交，健康接口确认同一提交和隔离协议；原后端随后部署同一提交。Deploy Hook 使用 `ref` 指定完整 SHA，参见 [Render 文档](https://render.com/docs/deploy-hooks)。
 4. 后端新实例先启动健康检查，再等待数据库执行锁。旧实例退出时取消运行、保存并释放锁，新实例取得执行权后接受业务请求。Pages 确认后端同一提交、协议和就绪状态后发布对应网页；失败时保留旧 Pages。
