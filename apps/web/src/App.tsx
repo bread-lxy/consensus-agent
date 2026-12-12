@@ -7,7 +7,7 @@ import { AccountContext } from "./account";
 import { AuthPage } from "./AuthPage";
 import { ShellLayout } from "./layout";
 import { ErrorNotice, Loading } from "./components";
-import { messageOf, statusLabels } from "./model";
+import { informationCutoff as cutoffValue, localDateTime, messageOf, statusLabels } from "./model";
 import { ModelSettings, Preferences } from "./settings";
 import { Research } from "./research";
 import { LegacyResearch } from "./legacy";
@@ -57,12 +57,14 @@ function ResearchList({ archived = false }: { archived?: boolean }) {
 }
 export function NewResearch() {
   const models = useQuery({ queryKey: ["models"], queryFn: () => client.connections() });
-  const [selection, setSelection] = useState("auto"), [question, setQuestion] = useState(""), [title, setTitle] = useState(""), [purpose, setPurpose] = useState(""), [scope, setScope] = useState(""), [informationCutoff, setCutoff] = useState("");
+  const [selection, setSelection] = useState("auto"), [question, setQuestion] = useState(""), [title, setTitle] = useState(""), [purpose, setPurpose] = useState(""), [scope, setScope] = useState("");
+  const [informationCutoff, setCutoff] = useState(localDateTime), [language, setLanguage] = useState("");
   const submission = useRef<{ fingerprint: string; requestId: string } | null>(null);
   const navigate = useNavigate(), queries = useQueryClient();
   const create = useMutation({ mutationFn: async () => {
     const input = { selection: selection === "auto" ? { mode: "auto" as const } : { mode: "explicit" as const, connectionId: selection },
-      question: question.trim(), title: title.trim() || undefined, context: { purpose, scope, informationCutoff } };
+      question: question.trim(), title: title.trim() || undefined, context: { purpose, scope, informationCutoff: cutoffValue(informationCutoff),
+        outputPreference: language ? `本次研究的回答和报告使用${language === "zh" ? "中文" : "English"}。` : undefined } };
     const fingerprint = JSON.stringify(input);
     if (submission.current?.fingerprint !== fingerprint) submission.current = { fingerprint, requestId: crypto.randomUUID() };
     return client.startResearch({ ...input, requestId: submission.current.requestId });
@@ -72,7 +74,9 @@ export function NewResearch() {
     <label className="field">研究问题<textarea value={question} onChange={event => setQuestion(event.target.value)} maxLength={120000} required rows={5} placeholder="这项研究要回答什么问题" /></label>
     <label className="field">研究名称（可选）<input value={title} onChange={event => setTitle(event.target.value)} maxLength={160} placeholder="留空时自动生成标题" /></label>
     <label className="field">研究用途<textarea value={purpose} onChange={event => setPurpose(event.target.value)} maxLength={12000} placeholder="希望据此作出什么判断或决策" /></label><label className="field">研究范围<textarea value={scope} onChange={event => setScope(event.target.value)} maxLength={12000} placeholder="时间、对象、地区与需要排除的范围" /></label>
-    <label className="field">信息截止时间（可选）<input type="date" value={informationCutoff} onChange={event => setCutoff(event.target.value)} /></label>
+    <label className="field">信息截止时间（可选）<input type="datetime-local" value={informationCutoff} onChange={event => setCutoff(event.target.value)} /></label>
+    <p className="muted">按本机时区填写，用于限定本次研究可使用的信息。</p>
+    <label className="field">报告语言<select value={language} onChange={event => setLanguage(event.target.value)}><option value="">跟随表达偏好</option><option value="zh">中文</option><option value="en">English</option></select></label>
     <label className="field">模型<select value={selection} onChange={event => setSelection(event.target.value)}><option value="auto">自动选择：默认连接或平台体验模型</option>{models.data?.filter(model => model.enabled).map(model => <option value={model.id} key={model.id}>{model.name} · {model.modelId}</option>)}</select></label>
     {models.isError && <ErrorNotice message={messageOf(models.error)} />}{create.isError && <ErrorNotice message={messageOf(create.error)} />}<button className="button button-primary" disabled={create.isPending || !question.trim()}>{create.isPending ? "正在开始研究…" : "开始研究"}</button></form>
   </section>;

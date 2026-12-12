@@ -65,14 +65,15 @@ test("创建接口失败显示原因，再次提交保留请求编号；手动�
   await user.type(screen.getByLabelText("研究问题"), "核查公开信息");
   await user.type(screen.getByLabelText("研究名称（可选）"), "我的研究名称");
   await user.type(screen.getByLabelText("研究范围"), "近期公开资料");
-  fireEvent.change(screen.getByLabelText("信息截止时间（可选）"), { target: { value: "2026-12-12" } });
+  fireEvent.change(screen.getByLabelText("信息截止时间（可选）"), { target: { value: "2026-12-12T08:30" } });
+  await user.selectOptions(screen.getByLabelText("报告语言"), "en");
   client.startResearch.mockRejectedValueOnce(new Error("模型连接不可用，请检查设置"));
   await user.click(screen.getByRole("button", { name: "开始研究" }));
   expect(await screen.findByText("模型连接不可用，请检查设置")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "开始研究" }));
   await screen.findByText("已经开始研究并取得公开证据。");
   expect(client.startResearch.mock.calls[0][0]).toEqual(client.startResearch.mock.calls[1][0]);
-  expect(client.startResearch.mock.calls[0][0]).toMatchObject({ title: "我的研究名称", context: { scope: "近期公开资料", informationCutoff: "2026-12-12" } });
+  expect(client.startResearch.mock.calls[0][0]).toMatchObject({ title: "我的研究名称", context: { scope: "近期公开资料", informationCutoff: new Date("2026-12-12T08:30").toISOString(), outputPreference: "本次研究的回答和报告使用English。" } });
 });
 
 test("标题完成后页面自动刷新名称，已经创建的空会话可以直接开始", async () => {
