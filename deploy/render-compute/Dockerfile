@@ -17,7 +17,9 @@ RUN pip install --no-cache-dir -r /python-requirements.txt \
     && find / -xdev -type d -perm /022 -exec chmod go-w {} +
 
 FROM base AS service
+ARG RELEASE_SHA
 LABEL org.opencontainers.image.source="https://github.com/bread-lxy/consensus-agent"
+LABEL org.opencontainers.image.revision="${RELEASE_SHA}"
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libprotobuf-dev libnl-route-3-200 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -26,8 +28,11 @@ COPY --from=nsjail /src/LICENSE /licenses/nsjail.LICENSE
 COPY --from=nsjail /src/kafel/LICENSE /licenses/kafel.LICENSE
 COPY --from=python / /sandbox/
 COPY deploy/render-compute/requirements.txt /runner/requirements.txt
-RUN pip install --no-cache-dir -r /runner/requirements.txt
+RUN pip install --no-cache-dir -r /runner/requirements.txt \
+    && mknod -m 666 /sandbox/dev/null c 1 3 \
+    && mknod -m 666 /sandbox/dev/zero c 1 5 \
+    && mknod -m 666 /sandbox/dev/urandom c 1 9
 COPY deploy/render-compute/ /runner/
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 CONSENSUS_COMPUTE_RELEASE=${RELEASE_SHA}
 WORKDIR /runner
 CMD ["python", "server.py"]

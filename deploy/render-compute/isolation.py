@@ -148,15 +148,7 @@ print(json.dumps({'filesystem': True, 'processes': True, 'network': True, 'subpr
 
 async def self_test():
     for name, minor in (('null', 3), ('zero', 5), ('urandom', 9)):
-        path = ROOT / 'dev' / name
-        # Render's image builder cannot create device nodes. Initialize only these
-        # fixed devices before accepting requests; missing permission stops startup.
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            os.mknod(path, stat.S_IFCHR | 0o666, os.makedev(1, minor))
-            path.chmod(0o666)
-            info = path.lstat()
+        info = (ROOT / 'dev' / name).lstat()
         if not stat.S_ISCHR(info.st_mode) or info.st_rdev != os.makedev(1, minor):
             raise RuntimeError('Invalid sandbox device: ' + name)
     reset_workspace()

@@ -8,7 +8,6 @@ services:
     dockerContext: .
     healthCheckPath: /api/health
     autoDeployTrigger: off
-    maxShutdownDelaySeconds: 300
     envVars:
       - key: HOST
         value: 0.0.0.0
@@ -66,14 +65,13 @@ services:
         value: "18"
   - type: web
     name: consensus-python
-    runtime: docker
+    runtime: image
     plan: free
     region: singapore
-    dockerfilePath: ./deploy/render-compute/Dockerfile
-    dockerContext: .
+    image:
+      url: ghcr.io/bread-lxy/consensus-rsi-runner:pi-web
     healthCheckPath: /health
     autoDeployTrigger: off
-    maxShutdownDelaySeconds: 30
     envVars:
       - key: PORT
         value: "10000"

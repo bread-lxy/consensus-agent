@@ -125,7 +125,7 @@ def create_app(key: str):
     async def health(_request):
         return web.json_response({'ok': True, 'protocol': PROTOCOL, 'isolation': 'nsjail',
                                   'memoryMB': 512, 'pythonAddressSpaceMiB': 384,
-                                  'commit': os.environ.get('RENDER_GIT_COMMIT', '')})
+                                  'commit': os.environ.get('CONSENSUS_COMPUTE_RELEASE') or os.environ.get('RENDER_GIT_COMMIT', '')})
 
     async def create(request):
         id = request.match_info['id']

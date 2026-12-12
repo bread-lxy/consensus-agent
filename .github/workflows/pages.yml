@@ -42,13 +42,16 @@ jobs:
       - name: Deploy verified compute commit
         run: node scripts/deploy-render.mjs compute
         env:
-          RENDER_COMPUTE_DEPLOY_HOOK_URL: ${{ secrets.RENDER_COMPUTE_DEPLOY_HOOK_URL }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_WORKSPACE_ID: ${{ vars.RENDER_WORKSPACE_ID }}
+          RENDER_COMPUTE_SERVICE_ID: ${{ vars.RENDER_COMPUTE_SERVICE_ID }}
       - name: Wait for isolated compute service
         run: node scripts/wait-release.mjs compute
       - name: Deploy verified backend commit
         run: node scripts/deploy-render.mjs
         env:
-          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
       - name: Wait for matching backend
         run: node scripts/wait-release.mjs
       - name: Build matching webpage

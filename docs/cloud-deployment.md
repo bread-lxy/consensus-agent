@@ -35,7 +35,9 @@ Neon Object Storage 当前支持 Ohio、N. Virginia、Frankfurt、Singapore 区�
 
 ## 计算服务
 
-构建入口为 `deploy/render-compute/Dockerfile`。Python 基础镜像固定摘要，NsJail 固定主分支已使用的提交 `ec259a3edb34c3b138fbad859c09e0e70259ff8b`，Python 依赖固定版本。服务启动时创建并验证 `/dev/null`、`/dev/zero`、`/dev/urandom` 对应的三个沙箱设备，随后检查进程、文件系统、网络和子进程隔离，检查失败则不监听业务端口。设备初始化需要运行容器允许创建这三个设备，镜像构建阶段不要求此权限。
+构建入口为 `deploy/render-compute/Dockerfile`。Python 基础镜像固定摘要，NsJail 固定主分支已使用的提交 `ec259a3edb34c3b138fbad859c09e0e70259ff8b`，Python 依赖固定版本。沿用主分支的镜像发布方式：GitHub CI 构建并测试镜像，在构建时准备三个固定设备节点，Render 拉取已构建镜像。服务启动时验证设备、进程、文件系统、网络和子进程隔离，检查失败则不监听业务端口。
+
+复用原有 GHCR 容器仓库 `ghcr.io/bread-lxy/consensus-rsi-runner`，Pi 镜像使用独立的 `pi-<完整提交 SHA>` 标签；旧 RSI 镜像标签保持原样。镜像只含当前 Python 计算服务。`pi-web` 标签用于资源初次创建，正式发布和服务配置均保存完整 SHA 标签。健康接口返回镜像构建时记录的提交。Render Free 使用平台默认关闭时限，不支持 `maxShutdownDelaySeconds` 配置。
 
 | 接口 | 行为 |
 |---|---|
@@ -76,7 +78,7 @@ Neon S3 复用现有 `S3FileStore`；上线前验证实际 Bucket 的写入、�
 ## 资源准备与验收
 
 1. 在原 Neon 账户核对 Object Storage 的区域可用性，创建私有 Bucket 和独立 S3 凭据。保留原 PostgreSQL 直接连接。
-2. 在 Render 创建 Free 计算服务，使用 `deploy/render-compute/Dockerfile`、仓库根构建目录、`/health` 检查与 Auto-Deploy Off。资源验收指向当前 Pi 分支；正式发布使用 `main` 和已检查的提交。保存计算密钥并填入后端对应变量。现有后端继续使用原服务。
+2. 在 Render 创建使用 GHCR 已验证镜像的 Free 计算服务，配置 `/health` 检查与 Auto-Deploy Off。镜像使用当前 Pi 分支已经检查的 SHA 标签；正式发布使用 `main` 已检查的 SHA 标签。保存计算密钥并填入后端对应变量。现有后端继续使用原服务。
 3. 使用已确认的 Tavily 免费套餐和项目专用凭据，通过 `/usage` 核对套餐与 Key 上限。基础搜索固定 `search_depth=basic`、`auto_parameters=false`，HTTP 432 返回额度耗尽指引，不自动更换供应商或开启付费消费。参见 [Tavily 积分](https://docs.tavily.com/documentation/api-credits)和[额度接口](https://docs.tavily.com/documentation/api-reference/endpoint/usage)。
 4. 保存原数据库、原后端提交、Pages 发布和环境配置；在独立 Neon 分支或数据库中演练迁移与回退。确认原密码可登录、旧模型可转换、历史研究与图表归属正确。
 5. 在受控环境执行下面两项检查。检查不调用模型；真实计算使用合成数据，产生的对象与计算资源会删除。
@@ -91,8 +93,8 @@ node scripts/check-render-compute.mjs
 ## 发布与回退
 
 1. 运行 `pnpm typecheck`、`pnpm build`、`pnpm check`、`pnpm test`，在独立 PostgreSQL/S3 上运行 `pnpm test:db`、`pnpm test:storage`。CI 构建后端与计算镜像，并在 512 MB、0.1 CPU 下运行隔离计算检查。临时 CI 主机沿用主分支的嵌套用户命名空间配置；NsJail 仍执行完整隔离自检和允许列表。CI 只执行回归，不承担用户研究计算。
-2. 将两个 Render Deploy Hook 分别保存为 GitHub Secrets `RENDER_DEPLOY_HOOK_URL` 与 `RENDER_COMPUTE_DEPLOY_HOOK_URL`。保存公开变量 `VITE_API_ORIGIN`、`RENDER_COMPUTE_BASE_URL`。两个服务均关闭自动部署。
-3. 资源和数据演练通过后合并 Pi 分支。主分支 `pi-checks` 成功触发发布：计算服务部署已检查提交，健康接口确认同一提交和隔离协议；原后端随后部署同一提交。Deploy Hook 使用 `ref` 指定完整 SHA，参见 [Render 文档](https://render.com/docs/deploy-hooks)。
+2. 将 Render 部署 Key 保存为 GitHub Secret `RENDER_API_KEY`。保存公开变量 `RENDER_WORKSPACE_ID`、`RENDER_SERVICE_ID`、`RENDER_COMPUTE_SERVICE_ID`、`VITE_API_ORIGIN`、`RENDER_COMPUTE_BASE_URL`。两个服务均关闭自动部署。Key 只传入发布步骤；不进入网页构建。
+3. 资源和数据演练通过后合并 Pi 分支。主分支 `pi-checks` 成功触发发布：CI 发布检查通过的计算镜像，发布脚本保存其固定 SHA 镜像地址，再调用 Render API 部署；健康接口确认同一提交和隔离协议后，原后端使用 `commitId` 部署同一提交。脚本仍支持已有 Deploy Hook 的 `imgURL` / `ref` 参数。参见 [Render 镜像发布](https://render.com/docs/deploying-an-image)和[部署 API](https://api-docs.render.com/reference/create-deploy)。
 4. 后端新实例先启动健康检查，再等待数据库执行锁。旧实例退出时取消运行、保存并释放锁，新实例取得执行权后接受业务请求。Pages 确认后端同一提交、协议和就绪状态后发布对应网页；失败时保留旧 Pages。
 5. 验收原账户、模型导入、新建研究、流式回答、工具卡片、审批、停止、刷新重连、中断恢复、材料下载与旧图表。完成后停止旧 RSI runner，保留旧数据与回退记录。
 6. 回退时先停止新研究并等待保存，在原后端恢复旧提交及环境，再发布旧 Pages。保留新增 Pi 表与文件，不执行删除数据的逆向迁移。

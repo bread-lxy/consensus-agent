@@ -13,13 +13,16 @@ jobs:
   compute:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - name: Build Render calculation container
-        run: docker build -f deploy/render-compute/Dockerfile -t consensus-python:check .
+        run: docker build --provenance=false --build-arg RELEASE_SHA=${{ github.sha }} -f deploy/render-compute/Dockerfile -t consensus-python:check .
       - name: Allow nested user namespaces on the disposable test host
         # Same test-host prerequisite as main's cloud-runner workflow. No production change.
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -30,6 +33,18 @@ jobs:
         run: |
           docker run -d --name pi-test-compute --memory=512m --memory-swap=512m --cpus=0.1 --pids-limit=128 --security-opt seccomp=unconfined --security-opt apparmor=unconfined -p 127.0.0.1:29001:10000 -e RENDER_COMPUTE_API_KEY consensus-python:check
           node scripts/check-render-compute.mjs
+      - name: Publish verified compute image
+        if: github.event_name != 'pull_request'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image="ghcr.io/${{ github.repository_owner }}/consensus-rsi-runner:pi-${{ github.sha }}"
+          docker tag consensus-python:check "$image"
+          docker push "$image"
+          docker tag consensus-python:check "ghcr.io/${{ github.repository_owner }}/consensus-rsi-runner:pi-web"
+          docker push "ghcr.io/${{ github.repository_owner }}/consensus-rsi-runner:pi-web"
+          echo "Verified compute image: $image" >> "$GITHUB_STEP_SUMMARY"
       - name: Compute diagnostics and cleanup
         if: always()
         run: |
