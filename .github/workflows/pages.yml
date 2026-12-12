@@ -17,7 +17,7 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+      github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment:
@@ -47,6 +47,12 @@ jobs:
           RENDER_COMPUTE_SERVICE_ID: ${{ vars.RENDER_COMPUTE_SERVICE_ID }}
       - name: Wait for isolated compute service
         run: node scripts/wait-release.mjs compute
+      - name: Prepare database with migration credentials
+        run: pnpm build:contracts && pnpm db:prepare:web
+        env:
+          DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          MODEL_ENCRYPTION_KEY: ${{ secrets.MODEL_ENCRYPTION_KEY }}
+          MODEL_SECRET: ${{ secrets.LEGACY_MODEL_SECRET }}
       - name: Deploy verified backend commit
         run: node scripts/deploy-render.mjs
         env:

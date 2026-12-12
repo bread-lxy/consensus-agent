@@ -20,6 +20,7 @@
     "dev:web": "node --env-file-if-exists=.env --import tsx src/web/main.ts",
     "start:web": "node --env-file-if-exists=.env dist/web/main.js",
     "db:migrate:web": "node --env-file-if-exists=.env --import tsx src/web/migrate.ts",
+    "db:prepare:web": "node --env-file-if-exists=.env --import tsx src/web/prepare.ts",
     "check:resources": "node --env-file-if-exists=.env --import tsx src/web/preflight.ts",
     "start": "node --env-file-if-exists=.env dist/main.js",
     "typecheck": "tsc -p tsconfig.check.json",

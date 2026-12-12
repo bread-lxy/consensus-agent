@@ -58,7 +58,8 @@ Neon Object Storage 当前支持 Ohio、N. Virginia、Frankfurt、Singapore 区�
 
 | 配置 | 用途 |
 |---|---|
-| `DATABASE_URL` | 原 Neon 的直接连接；不使用主机名包含 `-pooler` 的地址 |
+| `DATABASE_URL` | 原 Neon 的直接连接，生产使用 `consensus_web` 业务读写账号；不使用主机名包含 `-pooler` 的地址 |
+| `WEB_MIGRATE_ON_START` | 生产为 `false`，发布流程先使用所有者账号执行 `pnpm db:prepare:web` |
 | `MODEL_ENCRYPTION_KEY` | 新生成 32 字节随机值的 Base64，生成后持续保留并单独备份 |
 | `MODEL_SECRET` | 沿用原 Render 值；原部署使用 `MCP_SECRET` 时保留其原值用于模型转换 |
 | `RESEARCH_S3_BUCKET`、`RESEARCH_S3_REGION`、`RESEARCH_S3_ENDPOINT` | Neon Bucket 与控制台提供的区域、S3 endpoint |
@@ -74,6 +75,10 @@ Neon Object Storage 当前支持 Ohio、N. Virginia、Frankfurt、Singapore 区�
 Neon S3 复用现有 `S3FileStore`；上线前验证实际 Bucket 的写入、完整读取和删除。Neon 的删除语义包含分支内软删除，当前分支不可读取与平台实际回收存储容量分别核对。Node 默认 HTTPS 校验适用于 Render 与 Neon，无需私有 CA 证书。
 
 004 迁移只增加账户兼容表、会话显示字段和模型导入记录，保留原 `app_users`、`app_sessions` 和研究表。旧模型在服务端重新加密，用户明确选择“验证并导入”才调用连接验证。迁移和旧连接准备不调用模型。旧报告、证据和图表按原账户只读展示。
+
+生产运行账号只有 `neondb` 的连接权限、`public` 的使用权限、业务表读写权限及序列使用权限，没有管理员或建表权限。所有者 `neondb_owner` 为新建表和序列配置相同的默认授权。发布步骤使用独立的 `MIGRATION_DATABASE_URL`，依次调用现有迁移与旧模型准备入口；失败时不会部署后端。模型加密密钥始终保留，数据库密码轮换不会更换模型加密密钥。
+
+GitHub Secrets 保存 `RENDER_API_KEY`、`MIGRATION_DATABASE_URL`、`PRODUCTION_DATABASE_URL`、`MODEL_ENCRYPTION_KEY`、`LEGACY_MODEL_SECRET`、两项 S3 凭据、`TAVILY_API_KEY` 和 `RENDER_COMPUTE_API_KEY`，仅用于本仓库发布与资源验收。Bucket、区域、endpoint 和服务地址使用同名公开变量。手动触发 `pi-checks` 并设置 `check_live_resources=true` 可检查实际云端资源；这类检查不会触发 Pages 发布。
 
 ## 资源准备与验收
 
@@ -94,7 +99,7 @@ node scripts/check-render-compute.mjs
 
 1. 运行 `pnpm typecheck`、`pnpm build`、`pnpm check`、`pnpm test`，在独立 PostgreSQL/S3 上运行 `pnpm test:db`、`pnpm test:storage`。CI 构建后端与计算镜像，并在 512 MB、0.1 CPU 下运行隔离计算检查。临时 CI 主机沿用主分支的嵌套用户命名空间配置；NsJail 仍执行完整隔离自检和允许列表。CI 只执行回归，不承担用户研究计算。
 2. 将 Render 部署 Key 保存为 GitHub Secret `RENDER_API_KEY`。保存公开变量 `RENDER_WORKSPACE_ID`、`RENDER_SERVICE_ID`、`RENDER_COMPUTE_SERVICE_ID`、`VITE_API_ORIGIN`、`RENDER_COMPUTE_BASE_URL`。两个服务均关闭自动部署。Key 只传入发布步骤；不进入网页构建。
-3. 资源和数据演练通过后合并 Pi 分支。主分支 `pi-checks` 成功触发发布：CI 发布检查通过的计算镜像，发布脚本保存其固定 SHA 镜像地址，再调用 Render API 部署；健康接口确认同一提交和隔离协议后，原后端使用 `commitId` 部署同一提交。脚本仍支持已有 Deploy Hook 的 `imgURL` / `ref` 参数。参见 [Render 镜像发布](https://render.com/docs/deploying-an-image)和[部署 API](https://api-docs.render.com/reference/create-deploy)。
+3. 资源和数据演练通过后合并 Pi 分支。主分支推送对应的 `pi-checks` 成功触发发布：CI 发布检查通过的计算镜像，发布脚本保存其固定 SHA 镜像地址，再调用 Render API 部署；健康接口确认同一提交和隔离协议后，使用迁移凭据执行 `pnpm db:prepare:web`，原后端再使用 `commitId` 部署同一提交。脚本仍支持已有 Deploy Hook 的 `imgURL` / `ref` 参数。参见 [Render 镜像发布](https://render.com/docs/deploying-an-image)和[部署 API](https://api-docs.render.com/reference/create-deploy)。
 4. 后端新实例先启动健康检查，再等待数据库执行锁。旧实例退出时取消运行、保存并释放锁，新实例取得执行权后接受业务请求。Pages 确认后端同一提交、协议和就绪状态后发布对应网页；失败时保留旧 Pages。
 5. 验收原账户、模型导入、新建研究、流式回答、工具卡片、审批、停止、刷新重连、中断恢复、材料下载与旧图表。完成后停止旧 RSI runner，保留旧数据与回退记录。
 6. 回退时先停止新研究并等待保存，在原后端恢复旧提交及环境，再发布旧 Pages。保留新增 Pi 表与文件，不执行删除数据的逆向迁移。
@@ -103,6 +108,8 @@ node scripts/check-render-compute.mjs
 
 工程、自动化检查和云端资源状态记录在 [Web 接入与部署方案](file-inventory.md)。原 Neon 的 Singapore 对象存储已启用，私有 `consensus-research` Bucket 已通过 512 KiB 文件完整读写、匿名访问拒绝和删除后不可读检查。部署前备份分支 `pi-pre-deploy-20261212` 与迁移分支 `pi-migration-check-20261212` 已创建，迁移重复执行后原有 17 张表数据保持完整。
 
-实际生产发布仍需要计算服务的云端隔离验收、部署凭据配置、数据库连接凭据轮换与恢复演练、最终前后端替换。发布记录包含三个服务的提交、镜像摘要、迁移时间、外部资源验收与备份位置。
+2026-12-12 已完成恢复演练：迁移分支从备份恢复后，原有 17 张表的完整行指纹一致；旧模型配置使用原密钥成功转换，未调用模型。计算服务已在 Render 上线，使用已通过 CI 的固定 SHA 镜像；数据库业务账号已验证没有管理员和建表权限。
+
+实际生产发布仍需要计算服务的云端完整验收、数据库连接凭据轮换和最终前后端替换。发布记录包含三个服务的提交、镜像摘要、迁移时间、外部资源验收与备份位置。
 
 监测 Render 内存、重启和共享运行时数，Neon 连接、数据库及对象存储容量。日志不得记录模型 Key、数据库 URL、Bearer 或 Deploy Hook。告警渠道与数据保留期限在生产账户内配置。

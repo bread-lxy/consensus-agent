@@ -20,7 +20,7 @@ services:
       - key: WEB_ALLOWED_ORIGINS
         value: https://bread-lxy.github.io
       - key: WEB_MIGRATE_ON_START
-        value: "true"
+        value: "false"
       - key: COOKIE_SECURE
         value: "true"
       - key: RESEARCH_MAX_OPEN_SESSIONS
