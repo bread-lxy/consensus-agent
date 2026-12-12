@@ -26,10 +26,7 @@ COPY --from=nsjail /src/LICENSE /licenses/nsjail.LICENSE
 COPY --from=nsjail /src/kafel/LICENSE /licenses/kafel.LICENSE
 COPY --from=python / /sandbox/
 COPY deploy/render-compute/requirements.txt /runner/requirements.txt
-RUN pip install --no-cache-dir -r /runner/requirements.txt \
-    && mknod -m 666 /sandbox/dev/null c 1 3 \
-    && mknod -m 666 /sandbox/dev/zero c 1 5 \
-    && mknod -m 666 /sandbox/dev/urandom c 1 9
+RUN pip install --no-cache-dir -r /runner/requirements.txt
 COPY deploy/render-compute/ /runner/
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /runner

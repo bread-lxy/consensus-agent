@@ -126,6 +126,9 @@ assert os.getpid() == 1 and os.getppid() == 0
 assert not os.path.exists('/runner/server.py')
 assert not os.path.exists('/proc/self/environ')
 assert 'RENDER_COMPUTE_API_KEY' not in os.environ
+with open('/dev/null', 'wb') as stream: stream.write(b'discard')
+with open('/dev/zero', 'rb') as stream: assert stream.read(8) == bytes(8)
+with open('/dev/urandom', 'rb') as stream: assert len(stream.read(8)) == 8
 for path in ('/usr/local/bin/python', '/work/input/_check.py'):
     try:
         with open(path, 'a'): pass
@@ -145,7 +148,15 @@ print(json.dumps({'filesystem': True, 'processes': True, 'network': True, 'subpr
 
 async def self_test():
     for name, minor in (('null', 3), ('zero', 5), ('urandom', 9)):
-        info = (ROOT / 'dev' / name).stat()
+        path = ROOT / 'dev' / name
+        # Render's image builder cannot create device nodes. Initialize only these
+        # fixed devices before accepting requests; missing permission stops startup.
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            os.mknod(path, stat.S_IFCHR | 0o666, os.makedev(1, minor))
+            path.chmod(0o666)
+            info = path.lstat()
         if not stat.S_ISCHR(info.st_mode) or info.st_rdev != os.makedev(1, minor):
             raise RuntimeError('Invalid sandbox device: ' + name)
     reset_workspace()

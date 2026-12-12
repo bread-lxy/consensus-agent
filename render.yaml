@@ -3,6 +3,7 @@ services:
     name: consensus-agent
     runtime: docker
     plan: free
+    region: singapore
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /api/health
@@ -46,10 +47,8 @@ services:
       - key: RESEARCH_S3_FORCE_PATH_STYLE
         value: "true"
       - key: RESEARCH_SEARCH_PROVIDER
-        value: searxng
-      - key: SEARXNG_BASE_URL
-        sync: false
-      - key: SEARXNG_API_KEY
+        value: tavily
+      - key: TAVILY_API_KEY
         sync: false
       - key: RESEARCH_COMPUTE_PROVIDER
         value: render
@@ -69,6 +68,7 @@ services:
     name: consensus-python
     runtime: docker
     plan: free
+    region: singapore
     dockerfilePath: ./deploy/render-compute/Dockerfile
     dockerContext: .
     healthCheckPath: /health

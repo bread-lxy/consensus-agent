@@ -25,7 +25,7 @@ flowchart LR
 | Render 计算 | Free，512 MB，0.1 CPU | 服务与 Python 共用容量，一次一个计算；Python 地址空间限制 384 MiB |
 | Neon 数据库 | 原项目直接连接 | 保留账户、旧研究与加密密钥；不能使用事务连接池地址 |
 | Neon Object Storage | 私有 Bucket，S3 凭据 | 官方 Free 配额为每个项目 5 GB；核对当前项目区域和控制台是否已开放 |
-| 搜索 | 已有 SearXNG 或 Tavily 适配器 | 配置管理员授权的服务地址或项目 Key；不提取个人账户 Key 用于全站 |
+| 搜索 | Tavily 免费套餐、项目专用 Key | 每月 1000 积分，基础搜索每次 1 积分；额度耗尽后停止，不启用按量付费 |
 
 用户已接受 Render Free 的计算容量限制。较大数据计算可能超出内存或 120 秒时限。两个 Free 服务共享工作区每月 750 小时，不能按两份 750 小时计算；空闲 15 分钟会休眠，唤醒可能约一分钟。磁盘为临时存储，研究文件在计算结束后写入 S3。详见 [Render Free](https://render.com/docs/free) 与 [计算规格](https://render.com/docs/compute-plans)。
 
@@ -35,7 +35,7 @@ Neon Object Storage 当前支持 Ohio、N. Virginia、Frankfurt、Singapore 区�
 
 ## 计算服务
 
-构建入口为 `deploy/render-compute/Dockerfile`。Python 基础镜像固定摘要，NsJail 固定主分支已使用的提交 `ec259a3edb34c3b138fbad859c09e0e70259ff8b`，Python 依赖固定版本。服务启动时检查进程、文件系统、网络和子进程隔离，检查失败则不监听业务端口。
+构建入口为 `deploy/render-compute/Dockerfile`。Python 基础镜像固定摘要，NsJail 固定主分支已使用的提交 `ec259a3edb34c3b138fbad859c09e0e70259ff8b`，Python 依赖固定版本。服务启动时创建并验证 `/dev/null`、`/dev/zero`、`/dev/urandom` 对应的三个沙箱设备，随后检查进程、文件系统、网络和子进程隔离，检查失败则不监听业务端口。设备初始化需要运行容器允许创建这三个设备，镜像构建阶段不要求此权限。
 
 | 接口 | 行为 |
 |---|---|
@@ -65,7 +65,7 @@ Neon Object Storage 当前支持 Ohio、N. Virginia、Frankfurt、Singapore 区�
 | `RESEARCH_COMPUTE_PROVIDER` | `render` |
 | `RENDER_COMPUTE_BASE_URL` | 新计算服务的 HTTPS 地址 |
 | `RENDER_COMPUTE_API_KEY` | 两个 Render 服务配置相同的 32–256 字符随机 ASCII 密钥 |
-| `RESEARCH_SEARCH_PROVIDER` | 保持已确认的搜索供应商；按其配置填写服务地址或 Key |
+| `RESEARCH_SEARCH_PROVIDER`、`TAVILY_API_KEY` | `tavily` 与本项目 Key；免费套餐、关闭按量付费，Key 月度上限设为 1000 |
 | `WEB_ALLOWED_ORIGINS` | `https://bread-lxy.github.io`，不带仓库路径 |
 | `TRIAL_OPENROUTER_API_KEY`、`TRIAL_MODEL` | 沿用现有平台体验配置和费用限制 |
 
@@ -77,7 +77,7 @@ Neon S3 复用现有 `S3FileStore`；上线前验证实际 Bucket 的写入、�
 
 1. 在原 Neon 账户核对 Object Storage 的区域可用性，创建私有 Bucket 和独立 S3 凭据。保留原 PostgreSQL 直接连接。
 2. 在 Render 创建 Free 计算服务，使用 `deploy/render-compute/Dockerfile`、仓库根构建目录、`/health` 检查与 Auto-Deploy Off。资源验收指向当前 Pi 分支；正式发布使用 `main` 和已检查的提交。保存计算密钥并填入后端对应变量。现有后端继续使用原服务。
-3. 确认搜索供应商及项目凭据。原账户中的个人搜索 Key 保持原账户归属；不将其自动转换为平台 Key，不启用付费消费。
+3. 使用已确认的 Tavily 免费套餐和项目专用凭据，通过 `/usage` 核对套餐与 Key 上限。基础搜索固定 `search_depth=basic`、`auto_parameters=false`，HTTP 432 返回额度耗尽指引，不自动更换供应商或开启付费消费。参见 [Tavily 积分](https://docs.tavily.com/documentation/api-credits)和[额度接口](https://docs.tavily.com/documentation/api-reference/endpoint/usage)。
 4. 保存原数据库、原后端提交、Pages 发布和环境配置；在独立 Neon 分支或数据库中演练迁移与回退。确认原密码可登录、旧模型可转换、历史研究与图表归属正确。
 5. 在受控环境执行下面两项检查。检查不调用模型；真实计算使用合成数据，产生的对象与计算资源会删除。
 
@@ -99,6 +99,8 @@ node scripts/check-render-compute.mjs
 
 ## 当前发布条件
 
-工程、自动化检查和云端资源状态记录在 [Web 接入与部署方案](file-inventory.md)。实际生产发布仍需要 Neon Bucket、两个 Render 服务的配置、搜索服务确认、数据库备份与恢复演练。发布记录包含三个服务的提交、镜像摘要、迁移时间、外部资源验收与备份位置。
+工程、自动化检查和云端资源状态记录在 [Web 接入与部署方案](file-inventory.md)。原 Neon 的 Singapore 对象存储已启用，私有 `consensus-research` Bucket 已通过 512 KiB 文件完整读写、匿名访问拒绝和删除后不可读检查。部署前备份分支 `pi-pre-deploy-20261212` 与迁移分支 `pi-migration-check-20261212` 已创建，迁移重复执行后原有 17 张表数据保持完整。
+
+实际生产发布仍需要计算服务的云端隔离验收、部署凭据配置、数据库连接凭据轮换与恢复演练、最终前后端替换。发布记录包含三个服务的提交、镜像摘要、迁移时间、外部资源验收与备份位置。
 
 监测 Render 内存、重启和共享运行时数，Neon 连接、数据库及对象存储容量。日志不得记录模型 Key、数据库 URL、Bearer 或 Deploy Hook。告警渠道与数据保留期限在生产账户内配置。
