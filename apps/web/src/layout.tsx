@@ -1,4 +1,3 @@
-import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import { accountStorageKey, useAccount } from "./account";
@@ -56,6 +55,7 @@ export function ShellLayout({
   return (
     <Group
       className={`shell-panels ${mobile ? "shell-mobile" : ""}`}
+      style={{ height: "100dvh" }}
       orientation="horizontal"
       disabled={mobile}
       onLayoutChanged={(_layout, meta) => {
@@ -97,123 +97,5 @@ export function ShellLayout({
         {children}
       </Panel>
     </Group>
-  );
-}
-
-export function ResearchLayout({
-  toolbar,
-  details,
-  children,
-  artifact,
-}: {
-  toolbar: (details: ReactNode) => ReactNode;
-  details: ReactNode;
-  children: ReactNode;
-  artifact: ReactNode;
-}) {
-  const narrow = useMedia("(max-width: 1049px)");
-  const splitKey = useSizeKey("conversation-width");
-  const compactHeader = useMedia("(max-width: 900px), (max-height: 760px)");
-  const [expanded, setExpanded] = useState(!compactHeader);
-  useEffect(() => setExpanded(!compactHeader), [compactHeader]);
-  const [initialSplit] = useState(() => readSize(splitKey, 48, 20, 80));
-  const conversationPanel = usePanelRef();
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(entry.contentRect.width);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [element]);
-  const overlay = narrow || (width > 0 && width < 780);
-  const hasSplit = Boolean(artifact) && !overlay;
-  const previousSplit = useRef(hasSplit);
-  useEffect(() => {
-    if (hasSplit && !previousSplit.current)
-      conversationPanel.current?.resize(`${readSize(splitKey, 48, 20, 80)}%`);
-    previousSplit.current = hasSplit;
-  }, [hasSplit, splitKey, conversationPanel]);
-  const detailsSection = (
-    <section className="research-details-section">
-      <button
-        type="button"
-        className="research-details-toggle"
-        aria-expanded={expanded}
-        aria-controls="research-details-content"
-        onClick={() => setExpanded((value) => !value)}
-      >
-        <ChevronDown
-          size={17}
-          aria-hidden="true"
-          className={expanded ? "chevron-expanded" : ""}
-        />
-        <span>研究详情</span>
-        <span className="research-details-summary" aria-hidden="true">
-          研究问题 · 截止时间 · 研究策略
-        </span>
-      </button>
-      <div
-        id="research-details-content"
-        className="research-details-content"
-        aria-hidden={!expanded}
-        hidden={!expanded}
-      >
-        {details}
-      </div>
-    </section>
-  );
-  return (
-    <>
-      {toolbar(detailsSection)}
-      <div className="research-body">
-        <Group
-          className={`collaboration-workspace ${overlay ? "artifact-overlay" : ""}`}
-          elementRef={setElement}
-          onLayoutChanged={(_layout, meta) => {
-            if (hasSplit && meta.isUserInteraction && conversationPanel.current)
-              saveSize(
-                splitKey,
-                conversationPanel.current.getSize().asPercentage,
-              );
-          }}
-        >
-          <Panel
-            id="conversation"
-            panelRef={conversationPanel}
-            className="conversation-region"
-            minSize={hasSplit ? 360 : 0}
-            defaultSize={hasSplit ? `${initialSplit}%` : "100%"}
-          >
-            {children}
-          </Panel>
-          {artifact && (
-            <Separator
-              disabled={overlay}
-              className="resize-handle resize-horizontal artifact-resize"
-              aria-label="调整对话与成果宽度"
-              title="拖动调整宽度；双击恢复默认"
-              onDoubleClick={() => {
-                conversationPanel.current?.resize("48%");
-                saveSize(splitKey, 48);
-              }}
-            />
-          )}
-          {artifact && (
-            <Panel
-              id="artifacts"
-              className="artifact-region"
-              minSize={overlay ? 0 : 400}
-              maxSize={overlay ? 0 : "100%"}
-              defaultSize={overlay ? 0 : `${100 - initialSplit}%`}
-            >
-              {artifact}
-            </Panel>
-          )}
-        </Group>
-      </div>
-    </>
   );
 }

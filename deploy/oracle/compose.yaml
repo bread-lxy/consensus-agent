@@ -1,0 +1,45 @@
+name: consensus-resources
+services:
+  gateway:
+    image: ${CADDY_IMAGE:?Run prepare.py}
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      SERVICE_IP: ${SERVICE_IP:?}
+      SEARXNG_API_KEY: ${SEARXNG_API_KEY:?}
+      OPENSANDBOX_API_KEY: ${OPENSANDBOX_API_KEY:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./runtime/caddy-data:/data
+      - ./runtime/caddy-config:/config
+    mem_limit: 256m
+    pids_limit: 128
+    logging: { driver: local, options: { max-size: "10m", max-file: "3" } }
+  search:
+    image: ${SEARXNG_IMAGE:?Run prepare.py}
+    restart: unless-stopped
+    ports: ["127.0.0.1:8888:8080"]
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?}
+    volumes:
+      - ./searxng.yml:/etc/searxng/settings.yml:ro
+      - ./runtime/search-cache:/var/cache/searxng
+    mem_limit: 768m
+    cpus: 0.5
+    pids_limit: 256
+    logging: { driver: local, options: { max-size: "10m", max-file: "3" } }
+  sandbox:
+    image: ${OPENSANDBOX_SERVER_IMAGE:?Run prepare.py}
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      SANDBOX_CONFIG_PATH: /etc/opensandbox/config.toml
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./runtime/sandbox.toml:/etc/opensandbox/config.toml:ro
+      - ./runtime/sandbox-state:/root/.opensandbox
+    mem_limit: 1g
+    cpus: 0.5
+    pids_limit: 256
+    stop_grace_period: 30s
+    logging: { driver: local, options: { max-size: "10m", max-file: "3" } }

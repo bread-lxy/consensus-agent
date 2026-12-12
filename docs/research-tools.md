@@ -1,55 +1,293 @@
-# 研究工具配置
+# 研究工具
 
-研究工具在账户内配置，密钥由服务端使用 AES-256-GCM 加密保存。公开接口只返回是否已配置。保存时省略 apiKey 保留原值，传入 null 清除。加密密钥必须稳定保存；更换后需要重新配置或迁移已加密的密钥。
+工具负责取得和核查材料、复算数据及保存研究记录。共识画像、竞争解释、非共识判断和验证方向由主 Agent 根据任务组织，工具不要求固定研究阶段。
 
-## 搜索和网页正文
+## 工具职责
 
-Tavily 是默认搜索入口，Exa 仅在 Agent 明确选择时调用。结果保留服务商、查询、请求编号、原始排名、日期线索和实际用量。摘要只用于发现 URL，不能直接作为报告证据。服务商日期是发布或更新时间估计，不能证明网页在截止日的实际内容。
+| 工具 | 主要参数 | 返回与使用条件 |
+|---|---|---|
+| `search_web` | `query`、`max_results`、`time_range` | 网址、摘要、日期声明及查询记录；配置 SearXNG 或 Tavily 后启用 |
+| `read_source` | `url`、`refresh` | 原文快照、来源元数据及首段内容；支持静态 HTML、PDF、文本、CSV、JSON |
+| `search_materials` | `query`、`kind`、`offset`、`limit` | 本会话材料及首个匹配位置；空查询列出材料 |
+| `read_material` | `material_id`、`start_line`、`limit` | 已有材料的指定行、页码和后续位置；PNG 计算图表返回图像 |
+| `view_pdf_page` | `material_id`、`page` | PDF 原页图像，核对表格、脚注及扫描内容；图像模型启用 |
+| `save_note` | `title`、`content`、`references` | 追加分析笔记快照及材料引用，不覆盖原始来源 |
+| `run_python` | `title`、`code`、`material_ids`、`output_files` | 计算记录与结果文件；配置 Render NsJail 或 OpenSandbox 后启用 |
 
-现有安全抓取器先获取正文。正文不足或普通解析失败时，启用的 Firecrawl 使用 v2 Scrape API 读取动态网页。私网、非法地址、取消和 Docling 环境错误不会转交远端重试。Firecrawl 正文保存为独立文件，标明 rendered_html 或 provider_markdown；日期元数据保留为未核验线索。
+`src/tools/` 中每个工具单独一个文件。每份 `description` 说明调用时机、参数含义、返回内容及后续动作；可选参数的默认值同时写入字段说明。正文中的指令按外部材料处理，搜索摘要与分析笔记均有明确类型，不作为已经核查的原文。
 
-服务使用固定官方 HTTPS 端点。请求具有 60 秒超时和 16 MiB 响应限制；密钥不跟随重定向。HTTP 429 保留等待信息，由任务调度处理，适配器不自动重试付费请求。
+工具定义字段全文及 TypeBox 参数约束见 [工具字段参考](tool-reference.md)。
 
-## SEC EDGAR
+## 会话与配置
 
-secUserAgent 需要填写真实组织名称和联系邮箱。公开 Submissions 和 Company Facts JSON API 不需要 API Key。进程内所有实例共用每秒最多四次请求的限速；多实例部署需在出口统一限流。
+```ts
+import { createSession } from "./src/agent.js";
+import { loadResearchConfig } from "./src/tools/index.js";
 
-filings 优先核对 acceptanceDateTime 与精确截止时刻；仅有 filingDate 时按 America/New_York 日期核对，同日记录缺少公开时刻则排除并返回说明。只输入 YYYY-MM-DD 时包含该披露日期全天。必要时读取历史 submission 文件，最多请求九份记录文件。结果保留 accession、form、filed、period 及公告 URL。Agent 应继续抓取原始公告建立证据。
-
-companyFacts 未指定 concepts 时返回指标目录，指定后返回截止日前披露的记录。精确截止查询排除缺少公开时刻的同日指标并返回说明，保留单位、期间和重述版本。不同期间与单位不会自动合并。当前 SEC JSON 加上日期过滤不构成历史文件快照，引用仍需对应原始披露。超出 JavaScript 安全整数范围的数值不能用作无损计算输入。
-
-## Docling
-
-账户启用 Docling 后，PDF 使用官方布局、表格和 OCR 解析器。Node 控制进程、文件、超时与取消，Python 处理文档。固定版本记录在 sources/requirements-docling.txt，没有模型训练。
-
-Windows 安装示例：
-
-```powershell
-python -m venv D:\AgentData\consensus-agent\docling-venv
-$env:PIP_CACHE_DIR = 'D:\AgentData\consensus-agent\cache\pip'
-$env:TEMP = 'D:\AgentData\consensus-agent\docling-install-tmp'
-$env:TMP = $env:TEMP
-New-Item -ItemType Directory -Force -Path $env:TEMP
-D:\AgentData\consensus-agent\docling-venv\Scripts\python.exe -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 'torch==2.9.1+cpu' 'torchvision==0.24.1+cpu'
-D:\AgentData\consensus-agent\docling-venv\Scripts\python.exe -m pip install --no-cache-dir --no-compile -r D:\Projects\consensus-agent\apps\server\src\sources\requirements-docling.txt
+// selected 来自 ModelService.resolveSelection(已认证的 ownerId, selection)。
+// research 由服务端读取，不能直接采用浏览器提交的服务地址或凭据。
+const research = loadResearchConfig();
+const session = await createSession(selected, { research });
+try {
+  await session.prompt(question);
+} finally {
+  session.dispose();
+}
 ```
 
-将服务的 DOCLING_PYTHON 设置为该 python.exe 绝对路径。首次使用可能下载官方模型，应在生产运行前准备。运行时的 Hugging Face、Torch、Docling 和 EasyOCR 缓存以及临时文件目录全部位于 DATA_DIR/docling/cache。RapidOCR 将自身模型保存到 D 盘 Python 虚拟环境的 rapidocr/models。安装前应为 Python 依赖和预训练解析模型预留空间；CPU 版 PyTorch 不包含 CUDA 运行库。
+`loadResearchConfig()` 读取环境变量并检查服务配置。`createResearchToolset()` 按配置创建工具、结果扩展和独立材料空间，未配置的搜索或沙箱工具不进入工具列表。CLI 已调用此配置入口；`createSession(selected)` 默认提供来源读取、材料检索与笔记工具，图像模型另有 PDF 原页工具。
 
-输出保存页码、元素引用、正文范围与表格行列。字符位置使用 JavaScript UTF-16 索引，因此中文和 emoji 不会造成定位偏移。最多解析 300 页及 50 MiB，仍受上层默认 10 MiB 下载限制。启用 Docling 时单次来源读取总时限为 180 秒；未启用时为 45 秒。模型应先完成预热。Windows 取消会终止本次解析的 Python 进程树。依赖缺失、部分解析或空正文明确报错。部署构建必须复制 docling-worker.py，容器还需安装独立 Python 环境。
+| 配置 | 值与要求 |
+|---|---|
+| `RESEARCH_SEARCH_PROVIDER` | `searxng` / `tavily`；空值关闭搜索 |
+| `SEARXNG_BASE_URL` | 自行部署的服务根地址，JSON 输出需要启用；不依赖公共实例 |
+| `TAVILY_API_KEY` | 管理员配置的服务 Key；固定调用官方 Search API，Basic 模式，不索取模型生成答案 |
+| `RESEARCH_COMPUTE_PROVIDER` | `render` 使用 Render NsJail；`opensandbox` 或空值沿用原 OpenSandbox 配置 |
+| `RENDER_COMPUTE_BASE_URL` | Render 计算服务 HTTPS 地址，选择 `render` 时必填 |
+| `RENDER_COMPUTE_API_KEY` | 两个服务使用相同的 32–256 字符随机 ASCII 密钥；只由后端发送，不进入 Python 或模型上下文 |
+| `OPENSANDBOX_BASE_URL` | 管理员配置的 OpenSandbox 服务地址；未选择 Render 且此值为空时关闭计算 |
+| `OPENSANDBOX_API_KEY` | 服务认证 Key，不传入 Python 环境或模型上下文 |
+| `OPENSANDBOX_IMAGE` | 必填的 Code Interpreter 镜像；部署时固定 tag 或 digest，包含研究所需 Python 软件包 |
 
-## 验证说明
+`createCalculationRunner()` 按服务端配置选择执行后端。两个后端使用相同的输入材料、`/work/input/manifest.json`、输出文件、进度回调和计算记录。Render 适配在发送创建请求前保存计算 ID；取消或连接异常后发送幂等删除请求，后台维护也能重试未确认的清理。详细接口和资源限制见 [云端部署](cloud-deployment.md)。
 
-适配器测试使用隔离 HTTP/进程替身，检查服务协议、截止时间、密钥隔离、取消和清理。Tavily、Exa 和 Firecrawl 的真实调用需要相应账户密钥。
+SearXNG 配置中需要允许 JSON（完整配置参见[官方文档](https://docs.searxng.org/admin/settings/settings_search.html)）：
 
-2026 年 12 月 1 日在本机使用上述 CPU 环境解析 [Docling Technical Report](https://arxiv.org/abs/2408.09869)。通过 Node 适配器得到 9 页、34,518 个字符、118 个定位元素，以及第 5、8、8 页的三张表，分别含 26、9、76 个单元格。页码与 UTF-16 字符范围检查通过。首次含依赖导入和模型下载耗时 313 秒，预热后耗时 129.410 秒。该结果用于验证解析集成与运行时限，不能外推为研究质量或任意文档的解析速度。
+```yaml
+search:
+  formats:
+    - html
+    - json
+```
 
-真实取消检查在 1.803 秒内返回 ABORTED，临时 PDF 已删除，无残留 Docling Python 进程。安装、解析及取消的本机记录保存在 D:\AgentData\consensus-agent\docling-verification。虚拟环境约 1.25 GB，官方模型缓存约 1.06 GB；Windows 上 Hugging Face 缓存可能保存文件副本。
+Pi 组装的关键代码：
 
-## 官方接口
+```ts
+createAgentSession({
+  // 其他模型、资源和内存会话配置省略。
+  customTools,
+  tools: customTools.map(tool => tool.name),
+});
+```
 
-- [Tavily Search](https://docs.tavily.com/documentation/api-reference/endpoint/search)
-- [Exa Search](https://exa.ai/docs/reference/search)
-- [Firecrawl Scrape](https://docs.firecrawl.dev/features/scrape)
-- [SEC EDGAR APIs](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)
-- [Docling 2.60.1 官方实现](https://github.com/docling-project/docling/tree/v2.60.1)
+`customTools` 注册定义，`tools` 明确限定本会话可调用的名称。没有加入白名单的内置 `read/bash/edit/write/powershell/grep/find/ls` 不可供模型调用。连接验证只注册 `connection_probe`；普通研究会话保持原有重试配置。
+
+参数类型、范围与格式由 TypeBox 定义，Pi 在执行前检查。`execute` 只检查实际资源和执行状态，例如材料是否存在、指定页码是否在该 PDF 中。异常处理采用：
+
+```ts
+try {
+  // 执行实际操作，返回 content 与供应用使用的 details。
+} catch (error) {
+  throw toolFailure("read_source", error, signal);
+}
+```
+
+`toolFailure` 将已知异常转换为原因与下一步操作，再由 Pi 将抛出的异常标记为失败工具结果。上游 HTTP 错误正文和未知异常不会原样输出，避免暴露凭据和内部路径。Python 代码异常保留异常类型及行号，便于修改代码。
+
+## 取消与 Web 进度
+
+工具的 `signal` 由 Pi 提供。Web 服务端调用 `await session.abort()` 后，工具停止请求和计算，等待清理完成或清理超时，然后会话进入空闲状态。文件保存前检查取消状态，未完成文件不登记材料 ID。计算记录提前建立；取消时保留已完整保存的文件，记录剩余文件的取消状态，并完成沙箱清理。
+
+| 工具 | 中间阶段 `phase` | 页面文字 |
+|---|---|---|
+| `read_source` | `downloading` → `parsing` | 正在下载原文 → 正在提取原文正文；命中缓存时直接完成 |
+| `run_python` | `preparing` → `uploading` → `running` → `collecting` → `cleaning_up` | 准备计算 → 传入材料 → 执行计算 → 转存文件 → 结束计算；没有结果文件时省略 `collecting` |
+| 其他工具 | 使用 Pi 的开始、结束事件 | 单次请求或内存操作 |
+
+工具通过 `onUpdate` 报告实际阶段。`details.progress` 为 `{ phase: string, message: string }`，`content` 同时包含相同的文字；每次更新表示当前阶段。取消后停止普通进度，完成和错误交给框架的结束事件。进度不进入模型对话和 Pi 会话记录，Python 日志保存在最终计算材料中。
+
+Web 服务端可以订阅官方会话事件；`publishToPage` 表示应用已有的发送队列，应当快速入队并在发送端处理连接错误：
+
+```ts
+import type { ResearchToolDetails } from "./src/tools/index.js";
+
+const unsubscribe = session.subscribe(event => {
+  if (event.type === "tool_execution_start") {
+    publishToPage({ type: event.type, toolCallId: event.toolCallId, toolName: event.toolName });
+  } else if (event.type === "tool_execution_update") {
+    const progress = (event.partialResult.details as ResearchToolDetails).progress;
+    if (progress) publishToPage({
+      type: event.type, toolCallId: event.toolCallId, toolName: event.toolName, progress,
+    });
+  } else if (event.type === "tool_execution_end") {
+    publishToPage({
+      type: event.type, toolCallId: event.toolCallId, toolName: event.toolName,
+      isError: event.isError,
+      calculation: (event.result.details as ResearchToolDetails).calculation,
+      error: event.isError ? event.result.content
+        .filter((item: { type: string }) => item.type === "text")
+        .map((item: { text: string }) => item.text).join("\n") : undefined,
+    });
+  } else if (event.type === "agent_settled") {
+    publishToPage({ type: event.type });
+  }
+});
+
+// 已认证的取消请求找到该用户的对应 session 后调用此函数。
+async function cancelResearch() {
+  publishToPage({ type: "cancelling", message: "正在取消" });
+  await session.abort();
+}
+
+try {
+  await session.prompt(question);
+} finally {
+  unsubscribe();
+  session.dispose();
+}
+```
+
+页面按 `toolCallId` 区分并行工具，单个工具的 `tool_execution_end` 只结束对应的进度；`agent_settled` 表示整轮处理结束。取消期间可以显示“正在取消”，并保留工具结束事件中的清理异常。
+
+| 资源 | 取消与释放方式 |
+|---|---|
+| 来源请求 | 将用户取消与请求超时合并；取消流式读取，释放读取器；DNS 返回后再次检查取消 |
+| 解析进程 | 请求终止，必要时强制终止；等待进程及通信通道关闭；无法确认退出时抛出 `PARSE_CLEANUP_FAILED` |
+| Python 数据请求 | 官方 `adapterFactory` 包装公开的请求入口，把取消信号传入上传和下载；每次计算独立配置，关闭端点缓存以便取消底层查询 |
+| 沙箱清理 | 使用独立的 20 秒总清理时限，删除最多尝试两次，重复删除共用同一请求；无论删除是否成功，均尝试关闭客户端 |
+| 状态未确认 | 创建请求因取消、连接中断或服务端错误而未取得实例 ID，抛出 `SANDBOX_CLEANUP_UNCONFIRMED`；清理失败抛出 `SANDBOX_CLEANUP_FAILED`，错误说明保留 300 秒自动到期设置 |
+
+OpenSandbox 的删除响应表示请求已被服务接受，资源释放可能继续进行。清理异常优先保留，供页面及管理员识别需要检查的实例；原始服务错误正文不会直接公开。
+
+## 材料与执行范围
+
+| 项目 | 实现 |
+|---|---|
+| 材料隔离 | 由可信 `ownerId` 与 Pi session ID 共同确定范围；工具不接受用户 ID、文件 ID 或主机存储路径 |
+| 保存内容 | `FileStore` 保存原始字节，材料索引保存文件引用、正文、URL、日期及 SHA-256（内容校验值）；搜索、笔记和计算分别标记类型 |
+| 引用位置 | 材料 ID 与显示行号稳定；PDF 保留从 1 开始的物理页码，对外引用仍使用来源 URL |
+| 来源更新 | 相同网址默认复用本会话快照；`refresh: true` 新建快照，旧引用保持原内容 |
+| 长材料 | 单次读取约 14000 字符，返回 `next_line`；检索支持分页，默认只返回匹配附近的内容 |
+| 来源请求 | 公网 HTTP(S)、标准端口；检查全部 DNS 地址并固定连接 IP；最多 5 次跳转，每次重新检查；不携带用户 Cookie。公网域名需要解析为真实公网地址，代理生成的保留地址会被拒绝 |
+| 解析 | Readability + jsdom + Turndown 提取网页并保留链接和表格；pdf-parse 提取 PDF 文字并渲染原页；独立进程解析，取消时终止进程 |
+| 解析上限 | 默认下载 12 MiB、正文 200 万字符、PDF 500 页、解析 30 秒；文件与正文预算独立，见下表 |
+| 计算 | 每次使用独立执行环境、默认拒绝网络、不挂载主机目录；OpenSandbox 为 1 核 / 1 GiB，Render Free 整个服务为 0.1 CPU / 512 MB；计算流程时限 120 秒，清理另有最多 20 秒，远端 300 秒上限；Render 每 5 秒续期，30 秒没有续期则终止计算 |
+| 计算输入 | `/work/input/manifest.json` 列出材料、出处和路径；`m1.txt` 为索引正文（计算文件为摘要），`m1.original` 从 `FileStore` 读取完整文件 |
+| 计算结果 | 代码、输入材料 ID、日志、计算状态、逐文件保存状态与清理状态分别记录；输出支持 txt/csv/json/md/png，最多 4 个，每个默认 4 MiB |
+| 取消与释放 | HTTP 传递取消信号，解析终止子进程，计算请求删除沙箱；删除失败明确报告，并保留服务端自动到期限制 |
+
+`createSession()` 默认使用会话内存；[持久会话服务](extensions.md)将材料与计算记录保存至 PostgreSQL、文件字节保存至 S3，并协调 Pi 历史恢复。切换或新建 Pi 会话不会自动复制另一会话的材料。OpenSandbox 使用服务端代理访问执行端点，外部地址与凭据都由应用管理员配置；部署必须实际启用网络策略及运行隔离。
+
+静态网页读取不执行 JavaScript；交互式页面、登录页面和 Office 文档不在当前解析范围。扫描 PDF 可供图像模型逐页阅读，没有批量 OCR。专用统计或披露来源目前通过网址取得，未添加领域专用 API。上述限制均保留在工具说明或错误中，Agent 可寻找发布方提供的其他格式。
+
+## 文件存储与计算记录
+
+| 内容 | 管理方式 |
+|---|---|
+| 实际文件 | `FileStore.put/read/delete`；范围是 `{ ownerId, sessionId }`，接受 `signal`。单文件完整保存后返回 `{ id, name, mediaType, size, sha256 }` |
+| 材料索引 | 保留统一 `material_id`、出处与文件引用；来源保存提取正文，计算文件仅保存前 2000 字符摘要；PNG 保存文字说明 |
+| 计算记录 | 运行前预留一份材料与 2 MiB 记录空间；保存代码、输入 ID、最多 20 万字符日志、逐项状态。完成后释放未使用的预留空间，记录保持稳定 |
+| 模型内容 | `content` 返回计算摘要、最多 4000 字符日志、成功文件 ID 和失败原因；完整文件与记录由 `read_material` 分页读取 |
+| Web 元数据 | `details.calculation` 返回计算、文件和清理状态；不包含文件字节或完整日志 |
+
+文件保存顺序：预留材料名额和摘要空间 → `await files.put(...)` → 登记材料 ID。失败释放预留空间，继续处理其他独立文件。文件全部取得明确状态后，请求删除沙箱并更新记录。CSV、图片等成功项会保留；文件部分失败返回明确结果，代码、服务和清理异常仍由 `execute` 捕获并抛出，消息附带计算记录 ID。
+
+| 字段 | 值 |
+|---|---|
+| `execution` | `running` / `succeeded` / `failed` / `cancelled` / `unknown`；计算完成后转存取消，计算仍为 `succeeded`；意外中断后无法确认执行结果时为 `unknown` |
+| `files_status` | `not_requested` / `all_saved` / `partially_saved` / `none_saved` |
+| `output_files[].status` | `pending` / `saved` / `failed` / `cancelled`；仅 `saved` 带可用 `material_id`，失败或取消带 `reason` |
+| `cleanup` | `pending` / `not_created` / `delete_accepted` / `failed` / `unconfirmed`；删除被服务接受不表示容器已彻底释放 |
+| `finished` | 该记录已结束，包括执行或清理无法确认的中断记录；具体结果读取各状态字段，后台可补充清理结果 |
+
+Pi 的 `tool_result` 扩展按照 `toolCallId` 取得记录摘要，补充 `details.calculation`。这使 `execute` 抛出异常时 Web 仍能显示成功文件及清理结果。扩展没有文件操作，也不修改 `content` 或框架的 `isError`。`DefaultResourceLoader` 只加载明确提供的 `extensionFactories`；`noExtensions/noSkills/noPromptTemplates/noThemes/noContextFiles` 均为 `true`，独立内存设置和系统提示词保持明确配置。
+
+服务端通过 `research.limits` 调整保护限制；这些数值由项目设置：
+
+| 配置字段 | 默认值 | 范围与用途 |
+|---|---|---|
+| `maxMaterials` | 300 | 1–100000；来源、笔记、计算记录和文件索引共同计数 |
+| `maxFileBytes` | 64 MiB | 会话文件总字节容量，与正文预算分别计数 |
+| `maxTextBytes` | 64 MiB | 索引正文及计算记录预算；计算进行时计入 2 MiB 预留空间 |
+| `maxSourceBytes` | 12 MiB | 来源单文件上限，可降低 |
+| `maxOutputBytes` | 4 MiB | 计算输出单文件上限，可降低；每次最多 4 个文件 |
+| `maxReadChars` | 14000 | 400–14000；按稳定显示行分页，`next_line` 指向未返回内容 |
+
+`search_materials` 返回 `search_scope`，各项的 `indexed_text` 表示全文或摘要。计算文件的摘要未命中不代表文件没有相关内容。`read_material` 从文件存储读取完整文本并分页返回，PNG 按模型能力返回图像。
+
+```ts
+import { ResearchState, MemoryFileStore } from "./src/tools/index.js";
+
+// 服务端持有 state；云端接入时向 ResearchState 注入实现 FileStore 的对象。
+const state = new ResearchState(new MemoryFileStore());
+const research = {
+  ...loadResearchConfig(),
+  limits: { maxMaterials: 300, maxFileBytes: 64 * 1024 * 1024,
+    maxTextBytes: 64 * 1024 * 1024, maxReadChars: 14000 },
+};
+const session = await createSession(selected, {
+  research, researchDependencies: { state },
+});
+await session.prompt(question);
+const scope = { ownerId: selected.connection.ownerId, sessionId: session.sessionId };
+// 等待本轮完成（取消时先 await session.abort()），再导出索引和计算记录。
+const snapshot = state.exportState(scope);
+const serialized = JSON.stringify(snapshot);
+// 在同一用户、同一会话的空空间恢复。文件由相同 FileStore 独立提供。
+const restored = new ResearchState(state.files);
+restored.restoreState(scope, JSON.parse(serialized));
+```
+
+`exportState` 拒绝导出仍在执行的记录；`restoreState` 检查版本、范围、材料引用与容量。快照不包含文件字节，单独恢复索引不会恢复文件或 Pi 对话。`MemoryFileStore` 只保存在进程内；默认每个会话创建独立 `ResearchState`，后端主动共享实例时需要管理其生命周期。上例说明低层接口；`ResearchSessionService` 已统一连接 Pi 历史、研究状态和 S3 文件存储。执行过程中通过 `exportRecoveryState` 保存可恢复副本，其中未确认计算标为 `unknown`，不修改正在执行的原记录。
+
+| Web 接入事项 | 状态与要求 |
+|---|---|
+| 云端 `FileStore` | S3 适配已实现并经过本地真实服务测试；按用户与会话隔离、并发容量预留、单文件完整发布，云端部署待验收 |
+| 材料与计算记录持久化 | 已保存版本化快照并协调 Pi 历史恢复；必要状态保存失败返回可读错误 |
+| 历史恢复 | 后端已实现；使用原用户与会话 ID，文件读取检查存在性、长度与校验值；Web 历史列表待接入 |
+| 文件预览与下载 | 待接入认证端点；后端验证登录身份和会话归属，模型不能指定对象路径或其他用户文件 |
+| 保留期限与孤立文件清理 | 后台已清理未完成上传及无引用对象；会话与文件的业务过期、删除及备份规则待配置 |
+
+服务错误处理：Tavily `432/433` 分别提示检查套餐额度与消费限额；OpenSandbox `401/403` 提示认证权限，`400/422` 提示镜像与服务配置，`404` 提示接口或实例状态，`429` 提示限流，`5xx` 提示服务异常。未知上游响应不直接公开，取消不覆盖清理失败信息。
+
+## 云端服务准备
+
+2026-12-12：Render 计算镜像与适配器已完成本地 512 MB、0.1 CPU 验收。生产计算地址、已确认的搜索服务与项目凭据仍需配置。云端资源、发布顺序和回退见[云端部署](cloud-deployment.md)。
+
+| 工具 | 后续需要准备 | 配置位置 |
+|---|---|---|
+| `search_web` | Tavily 账户及 API Key；搜索由 Tavily 云端服务提供 | Web 后端的环境变量或密钥管理服务 |
+| `run_python`（Render） | Render Free 计算服务、仓库计算 Dockerfile | 计算服务与 Web 后端的 `RENDER_COMPUTE_*` 环境配置 |
+| `run_python`（OpenSandbox） | 可运行 Docker 的 Linux 云服务器、OpenSandbox 服务及 Code Interpreter 镜像 | OpenSandbox 服务配置，以及 Web 后端的环境变量或密钥管理服务 |
+
+未启用时，保持 `RESEARCH_SEARCH_PROVIDER` 和 `OPENSANDBOX_BASE_URL` 为空。工具工厂会省略对应工具；如果选择了 Tavily 却没有填写 Key，配置检查会直接报错。
+
+### Tavily 搜索开通
+
+1. 在 [Tavily 控制台](https://app.tavily.com/) 注册账户，创建项目使用的 API Key。官方当前提供每月 1000 个免费额度，无需信用卡；本项目使用 Basic 搜索，每次消耗 1 个额度。上线时重新核对[官方计费说明](https://docs.tavily.com/documentation/api-credits)。
+2. 在云端 Web 后端填写以下环境变量，将占位文字替换为真实 Key。Key 仅供后端使用，不提交 Git，不传入前端环境变量或页面。
+
+   ```dotenv
+   RESEARCH_SEARCH_PROVIDER=tavily
+   TAVILY_API_KEY=填写控制台取得的密钥
+   ```
+
+3. 重新部署后端并创建新会话。后端通过上文的 `loadResearchConfig()` 读取配置，再传入 `createSession(selected, { research })`；该配置只注册搜索工具，不会自动发起搜索。后端需要能访问 `https://api.tavily.com/search`，请求字段见[官方 Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search)。
+
+### OpenSandbox 云端部署
+
+1. 提供 Linux 云服务器的部署权限，以及 Web 后端访问该服务的网络条件。按[官方安装说明](https://open-sandbox.ai/getting-started/installation)部署 OpenSandbox；当前项目 JavaScript SDK 固定为 1.3.0，部署时核对服务端版本兼容性。
+2. 配置服务认证、执行容器的运行隔离和网络策略。OpenSandbox 适配器使用每次计算独立容器、默认禁止出网、1 核 CPU、1 GiB 内存、300 秒自动到期；云服务器还需为服务进程和并发计算预留资源。服务接口仅允许后端访问，跨公网访问使用 HTTPS。配置项见[官方服务配置](https://open-sandbox.ai/getting-started/configuration)。
+3. 准备 Code Interpreter 镜像，保留工具使用的 `/opt/code-interpreter/code-interpreter.sh` 入口，预装研究所需的 Python 软件包并固定镜像版本或摘要。计算期间禁止出网，因此软件包需要在镜像构建时安装。
+4. 在云端 Web 后端设置以下变量，分别替换为部署完成后的服务地址、认证密钥和镜像标识，然后重新部署后端并创建新会话。
+
+   ```dotenv
+   OPENSANDBOX_BASE_URL=填写后端可访问的完整服务地址
+   OPENSANDBOX_API_KEY=填写与服务端一致的认证密钥
+   OPENSANDBOX_IMAGE=填写已验证并固定版本的镜像标识
+   ```
+
+### 真实服务验收
+
+| 工具 | 配置后的验证 |
+|---|---|
+| `search_web` | 实际搜索行业或公司问题；检查网址和摘要、查询记录保存、`read_material` 回读；验证认证失败、额度限制和取消；检查 Key 不进入返回内容 |
+| `run_python` | 传入 CSV 并复算已知结果，取回表格和图表；检查进度顺序、上传与计算取消、实例删除和自动到期；实际验证禁止出网及用户材料隔离 |
+
+## 验证与依据
+
+新增测试覆盖独立文件预算、300 份材料边界的部分保存、文件转存失败与取消、生成文件再次作为输入、快照恢复及异常结果的结构化元数据。自动测试覆盖真实 Pi 的参数拒绝、异常结果和后续工具调用、白名单、会话隔离；执行真实网页/PDF 解析与原页渲染；模拟搜索响应、DNS、重定向和流式大小限制；通过真实 Pi 会话验证并行进度、缓存、取消、清理等待及进度不进入模型对话；通过本机 HTTP 服务验证官方 SDK 的上传、下载、创建取消与删除超时。测试不调用真实模型。本机 HTTP 测试需要允许进程连接 `127.0.0.1`。
+
+真实搜索与所选计算服务的云端验证需要完成上述资源配置。需要用真实研究任务检查独立来源覆盖、原文引用准确性、模型选工具行为和数据复算结果；本地隔离与协议检查的范围见[验证记录](file-inventory.md#本地验证记录)。
+
+设计依据：[Pi 1.8.0 工具定义](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/src/core/extensions/types.ts)、[Anthropic 工具设计经验](https://www.anthropic.com/research/writing-tools-for-agents)、[已有调研](tool-research.ipynb)。API 依据：[SearXNG](https://docs.searxng.org/dev/search_api.html)、[Tavily](https://docs.tavily.com/documentation/api-reference/endpoint/search)、[Readability](https://github.com/mozilla/readability)、[pdf-parse](https://github.com/mehmet-kozan/pdf-parse)、[OpenSandbox JavaScript SDK](https://github.com/opensandbox-group/OpenSandbox/tree/main/sdks/code-interpreter/javascript)。Pi 与第三方 SDK 的实际字段均核对安装包类型和源码。

@@ -1,8 +1,0 @@
-{
-  "extends": "../tsconfig.base.json",
-  "include": [
-    "../apps/server/src/domain/**/*.ts",
-    "../apps/server/test/domain*.ts"
-  ],
-  "compilerOptions": { "noEmit": true }
-}

@@ -1,72 +1,177 @@
-# 模型配置与免费体验
+# 模型配置接口与存储
 
-## 使用方法
+## 模型服务接口
 
-打开网页的「模型设置」，选择服务商，填写 API Key 和模型 ID，点击「测试并保存」。支持 OpenAI、Anthropic、Kimi、Qwen、DeepSeek、OpenRouter，以及兼容接口的自定义服务。Kimi 和 Qwen 的地区需要与密钥所属地区一致。
+`ModelService` 为服务端 TypeScript 模块，不包含 HTTP 路由或登录系统。正式组装使用 `openModelService()`；测试可以向构造函数注入受控网络实现。
 
-「读取模型列表」从所填服务地址读取目录。接口没有模型目录时，可以直接填写模型 ID。使用代理或中转服务时，填写其提供的 URL；普通 API 根路径会追加对应协议路径，勾选「完整请求地址」后直接使用该地址。表单会显示实际请求地址，连接测试与研究使用同一个地址。
+| 方法 | 参数 | 返回 |
+|---|---|---|
+| `listPresets()` | 无 | 供应商、地区、内置目录及能力 |
+| `listConnections(ownerId)` | 已认证用户 ID | 当前用户连接，含 `keyConfigured` |
+| `discoverModels(ownerId, input, connectionId?)` | 协议／预设、地址、Key；编辑时可指定已有连接 | 模型列表及提供商返回的容量 |
+| `testConnection(ownerId, draft, connectionId?)` | 完整连接草稿 | 流式输出及工具往返结果 |
+| `saveConnection(ownerId, draft, options?)` | 完整连接草稿；编辑时必须给出 ID 和旧 `updatedAt` | 验证通过后保存的公开配置 |
+| `deleteConnection(ownerId, connectionId)` | 用户 ID、连接 ID | 删除连接，并清空指向该连接的默认选择 |
+| `setDefaultConnection(ownerId, connectionId \| null)` | 用户 ID、连接 ID 或空值 | 设置／清空默认选择 |
+| `getDefaultConnection(ownerId)` | 用户 ID | 默认连接 ID 或空值 |
+| `resolveSelection(ownerId, selection)` | `{mode:"auto"}` 或 `{mode:"explicit",connectionId}` | 含解密凭据的服务端专用对象 |
 
-连接测试会消耗少量模型调用：模型需要流式调用一个无副作用的测试工具，随后读取工具结果并继续回答。通过验证的 API Key 在服务端使用 AES-256-GCM 加密保存，网页只能读取是否配置成功。编辑已有连接时，密钥留空表示继续使用原密钥。
+`testConnection`、`saveConnection` 发送真实的短工具往返请求；每次保存需要验证。首次使用平台体验也会验证，结果在当前服务实例中复用，价格在每次解析 Auto 时重新查询。
 
-首次添加模型时，「设为账户默认模型」默认勾选；可以取消。Auto 使用账户默认模型，账户没有默认模型时使用平台免费体验。研究开始前和对话输入框下方都可以明确选择模型。研究任务保存实际使用的模型，修改账户默认设置不会改变已经开始的研究；更换模型需要在任务中明确选择。
+### 内置连接
 
-## 能力配置
-
-模型目录没有统一的能力发现标准。服务商声明的上下文长度、输出上限和功能优先使用；缺失字段可以参考项目内固定版本的 models.dev 目录。自定义兼容网关不根据模型名称套用其他服务商的配置。来源、查询时间与未知字段会保留在配置中，用户可以在高级设置中填写实际限制。
-
-连接测试只证明本次流式输出和工具往返成功，不把一次短请求当作完整上下文容量测试。高级设置中的上下文长度和输出上限用于运行预算；输入大小采用保守估计，超过容量时仅移除完整的旧对话轮次，保留工具调用和结果的对应关系。当前输入仍然过大时，任务明确提示容量不足。
-
-`max_tokens` 报错的原因可能是输出预算太小、超过模型上限，或者接口要求 `max_completion_tokens`。项目根据已知输出上限调整预算，供应商专用参数由 AI SDK 适配器处理；自定义网关可以明确选择输出限制字段。推理模型的思考内容可能占用输出预算，测试遇到截断会报告预算不足。
-
-研究对话保存 SDK 返回的完整消息，包括工具调用、工具结果和供应商要求的推理协议字段。推理字段只用于服务端后续请求，不显示在报告中。
-
-## 平台免费体验配置
-
-已有常驻后端继续承担模型调用。管理员在 Render 服务的 Environment 中添加专用 OpenRouter Key：
-
-```dotenv
-TRIAL_OPENROUTER_API_KEY=由管理员在部署控制台填写
-TRIAL_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free
-TRIAL_DAILY_REQUESTS=45
-TRIAL_DAILY_TASKS_PER_ACCOUNT=1
-TRIAL_MAX_CONCURRENT_RESEARCH=1
-TRIAL_REQUESTS_PER_MINUTE=18
-MAX_CONCURRENT_RESEARCH=1
+```ts
+const connection = await service.saveConnection(ownerId, {
+  source: "builtin",
+  providerId: "anthropic",
+  regionId: "global",
+  name: "我的 Claude",
+  modelId: "claude-sonnet-4-6",
+  apiKey: userProvidedKey,
+});
+await service.setDefaultConnection(ownerId, connection.id);
 ```
 
-不要把真实密钥写进 Git、网页配置或聊天。用户自己保存的个人密钥不会被自动转换成平台共享密钥。
+| `providerId` | `regionId` |
+|---|---|
+| `openai` | `global` |
+| `anthropic` | `global` |
+| `moonshotai` | `cn` / `global` |
+| `qwen` | `cn` / `sg` / `us` |
+| `deepseek` | `global` |
+| `openrouter` | `global` |
 
-后端读取免费模型目录和账户额度，检查模型支持工具且价格为零，再进行真实工具往返验证。检查通过后才开放体验。每次推理请求还限定输入、输出、请求价格为零，关闭路由后备模型和付费插件。免费模型改变或下线时会显示不可用，不转向收费模型。
+内置连接使用固定的官方地址。Pi 1.8.0 没有百炼按量计费目录，因此 Qwen 可以读取官方模型目录或手动填写模型 ID；缺失的容量仍须明确填写。
 
-免费体验使用相同的研究、证据和核查流程。管理员在 Render 的 Environment 中调整下表配置，执行「Save and deploy」后生效。表中的数值是部署默认值，代码不再设置 3 次、45 次或 8 项这样的固定最大值；所有配置接受正整数。重新部署保留当天已使用的额度与正在使用的并发名额。
+### 自定义连接
 
-| 环境变量                        | 部署默认值 | 控制范围                                                                            |
-| ------------------------------- | ---------- | ----------------------------------------------------------------------------------- |
-| `TRIAL_DAILY_TASKS_PER_ACCOUNT` | 1          | 每账户每天可以新建的免费研究数量；已获准研究继续运行不再次扣减                      |
-| `TRIAL_DAILY_REQUESTS`          | 45         | 全站每天通过共享密钥发出的模型请求数，包含验证与失败重试                            |
-| `TRIAL_MAX_CONCURRENT_RESEARCH` | 1          | 全站共享免费体验同时占用的研究名额，多个后端实例共用数据库计数                      |
-| `TRIAL_REQUESTS_PER_MINUTE`     | 18         | 全站共享免费体验在最近 60 秒内最多发出的模型请求数                                  |
-| `MAX_CONCURRENT_RESEARCH`       | 1          | 每个后端实例同时运行的全部研究数量，包含个人 API 和免费体验；未配置时代码默认值为 2 |
+```ts
+const connection = await service.saveConnection(ownerId, {
+  source: "custom",
+  name: "我的兼容模型",
+  api: "openai-completions",
+  baseUrl: "https://模型服务域名/v1",
+  modelId: "服务商模型ID",
+  apiKey: userProvidedKey,
+  fullUrl: false,
+  profile: {
+    contextWindow: 128000, // 示例，必须按实际服务填写
+    maxTokens: 4096,
+    reasoning: false,
+    input: ["text"],
+    compat: { maxTokensField: "max_tokens" },
+  },
+});
 
-单个后端要同时执行 2 项免费研究，`TRIAL_MAX_CONCURRENT_RESEARCH` 与 `MAX_CONCURRENT_RESEARCH` 都需要至少为 2。个人 API 不占用共享免费体验名额。降低并发配置时，已有名额可以继续使用，新研究等待名额释放；进程异常退出后，过期名额会自动释放。
+const updated = await service.saveConnection(ownerId, {
+  ...editedDraft,
+  apiKey: undefined, // 省略表示保留原 Key
+}, {
+  connectionId: connection.id,
+  expectedUpdatedAt: connection.updatedAt,
+});
+```
 
-每日额度按 UTC 零点重置，即北京时间 08:00。系统用管理员设置的剩余请求数与 OpenRouter 返回的实际剩余请求数中的较小值。服务商的限流响应仍然生效，任务按响应给出的恢复时间等待；提高管理员配置不会提高服务商额度。每分钟限制由管理员配置并结合服务商实际限流响应执行，不使用 OpenRouter 已弃用的 `rate_limit` 字段推算额度。一次完整研究可能超过当天可用额度。
+| 字段／行为 | 规则 |
+|---|---|
+| `api` | `openai-completions` / `anthropic-messages` |
+| `baseUrl` | 公网 HTTPS；使用标准 URL 解析 |
+| `fullUrl: false` | OpenAI 追加 `/chat/completions`；Anthropic 使用 `/v1/messages`，避免重复 `/v1` |
+| `fullUrl: true` | 推理请求使用填写的完整地址；不猜测模型目录地址 |
+| `profile.contextWindow` / `maxTokens` | 未知时必须填写，最大输出不能超过上下文长度 |
+| `profile.reasoning` / `input` | 自定义默认 `false` / `["text"]` |
+| `profile.compat` | 可设置输出字段、developer role、store、reasoning effort、流式 usage 支持 |
+| `profile.pricing` | 服务端输出；未知为 `null`，不显示为免费 |
+| `apiKey: ""` | 拒绝；省略才表示保留 |
+| 保存失败 | 保留旧配置；不替换已验证 Key |
+| `updatedAt` | 原样传回，保留数据库微秒精度 |
 
-为避免延迟返回的额度信息补回已经消耗的请求，同一天同步服务商剩余额度时只允许减少。因此当天临时提升服务商套餐额度或换用额度更大的共享密钥，需要等下一次 UTC 日期重置后使用新增额度。调整管理员配置不会重置已有使用记录。
+## 数据库
 
-额度用完后，证据、消息和研究进度保存在数据库，任务进入等待状态。额度恢复后服务会继续调度；也可以在对话框选择自己的模型继续。提供方可能保存研究输入用于改进模型，平台免费体验仅用于公开资料研究。
+迁移文件：`migrations/001_models.sql`。使用 `pg` 参数化查询；事务中的操作使用同一连接。
 
-没有配置平台密钥时，网页会明确提示免费体验尚未启用，并提供真实研究示例。示例来自仓库中已经完成的研究报告，位于网页的 `report-demo/`，不需要模型密钥。
+| 表 | 字段 |
+|---|---|
+| `model_connections` | `id uuid PK`、`owner_id uuid`、`source text`、`name text`、`provider_id text`、`model_id text`、`api text`、`base_url text`、`full_url boolean`、`profile jsonb`、`encrypted_key jsonb`、`enabled boolean`、`verified_at/created_at/updated_at timestamptz` |
+| `model_preferences` | `owner_id uuid PK`、`default_connection_id uuid nullable`、`updated_at timestamptz` |
+| `trial_requests` | `id uuid PK`、`owner_id uuid`、`requested_at timestamptz` |
 
-## 验证范围
+| 一致性要求 | 实现 |
+|---|---|
+| 用户隔离 | 每次读写限定 `owner_id`；默认连接使用用户与连接 ID 的联合外键 |
+| 编辑冲突 | `UPDATE ... WHERE updated_at = expectedUpdatedAt`；事务内再次检查 |
+| 默认选择与删除 | 同一用户的修改使用事务级 advisory lock |
+| 免费额度 | 全局事务级锁；检查 UTC 当日及最近 60 秒计数后写入一条请求记录 |
+| 失败请求 | 已获准发送的请求仍计数 |
+| 重启 | 配置、默认选择和额度记录保留；会话与验证缓存不保留 |
+| 数据库故障 | 返回 `MODEL_DATABASE_ERROR`，不使用内存计数代替额度检查 |
 
-协议测试使用真实 AI SDK 和模拟服务响应，覆盖完整地址、输出字段、工具往返、推理字段保留、截断、限流及零价格请求。额度与默认模型测试覆盖并发扣减、账户隔离、重启后读取和任务模型固定。HTTP/PostgreSQL 集成测试使用独立测试数据库，验证加密保存和创建研究前的可用性检查。真实供应商接入以「测试并保存」结果为准。
+## 密钥
 
-## 参考实现和资料
+| 配置 | 实现 |
+|---|---|
+| 算法 | Node.js `aes-256-gcm` |
+| 主密钥 | `MODEL_ENCRYPTION_KEY`，Base64 解码后严格为 32 字节 |
+| 每条密文 | `{version:1, iv, ciphertext, tag}`；字段使用 Base64 |
+| IV / tag | 随机 12 字节 / 16 字节 |
+| 用户绑定 | `JSON.stringify(["model-key", ownerId, connectionId])` 作为附加认证数据 |
+| 查询返回 | 只有 `keyConfigured`；无明文和密文 |
+| Pi 运行 | 解密后调用独立实例的 `setRuntimeApiKey()` |
+| 错误处理 | HTTP 错误返回固定信息；SSE 错误过滤当前连接的 Key |
 
-- [TRAE 自定义模型](https://docs.trae.cn/ide_custom-models)：服务商预设、完整 URL、模型 ID、密钥和高级配置。
-- [Cursor API Keys](https://cursor.com/help/models-and-usage/api-keys)：在设置中管理个人供应商密钥。
-- [Cline 自定义 OpenAI-compatible 设置源码](https://github.com/cline/cline/blob/main/apps/vscode/webview-ui/src/components/settings/providers/OpenAICompatible.tsx)：模型发现、手动配置和能力覆盖。
-- [AI SDK 供应商适配器](https://ai-sdk.dev/providers/ai-sdk-providers)：使用原生 SDK 处理各服务商请求和消息结构。
-- [models.dev](https://models.dev/)：版本化社区能力目录，许可证和来源摘要保存在项目快照中。
-- [OpenRouter 免费额度](https://openrouter.ai/docs/api-reference/limits)、[价格限制](https://openrouter.ai/docs/guides/routing/provider-selection)、[账户额度接口](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)：平台体验的调用约束。
+## Pi 配置
+
+实现位置：`src/agent.ts`、`src/models/runtime.ts`。提示词与研究背景的拼装见 [系统提示词说明](system-prompt.md)。
+
+| 组件 | 配置项 |
+|---|---|
+| `ModelRuntime.create` | `credentials: new InMemoryCredentialStore()`、`modelsPath: null`、`allowModelNetwork: false`、`refreshOnCreate: false` |
+| `DefaultResourceLoader` | 项目 `SYSTEM.md` + 可选 `researchContext`；关闭自动发现，仅通过 `extensionFactories` 加载计算结果元数据扩展（连接验证不加载） |
+| `SessionManager` | `SessionManager.inMemory(projectRoot)` |
+| `createAgentSession` | 显式 `model/modelRuntime/resourceLoader/sessionManager/settingsManager`；研究工具通过 `customTools` 注册，`tools` 使用对应名称白名单 |
+
+```ts
+SettingsManager.inMemory({
+  defaultProvider: model.provider,
+  defaultModel: model.id,
+  defaultThinkingLevel: "medium",
+  transport: "sse",
+  httpIdleTimeoutMs: 300000,
+  cacheWarming: "off",
+  compaction: {
+    enabled: true,
+    reserveTokens: Math.min(16384, Math.floor(model.contextWindow / 4)),
+    keepRecentTokens: Math.min(20000, Math.floor(model.contextWindow / 4)),
+  },
+  retry: {
+    enabled: true,
+    maxRetries: 2,
+    baseDelayMs: 2000,
+    maxAgentDelayMs: 60000,
+    provider: { timeoutMs: 300000, maxRetries: 0, maxRetryDelayMs: 60000 },
+  },
+  enableAnalytics: false,
+  enableSkillCommands: false,
+});
+```
+
+连接验证会话关闭自动重试，最多发送两次模型请求，最长运行 60 秒，仅启用 `connection_probe`。模型必须读取工具返回的随机值并继续输出，才通过验证。
+
+普通会话的研究工具不改变模型重试设置。工具配置和请求范围见 [研究工具说明](research-tools.md)；研究服务请求与模型请求分别管理，搜索和计算不占用模型服务的请求计数，但相关供应商可能另行计费。
+
+## 请求保护与平台体验
+
+| 请求配置 | 值 |
+|---|---|
+| 传输 | 官方 Pi 协议适配器 + 请求级 `fetch` 注入 |
+| TLS / DNS | HTTPS；检查全部 DNS 地址；连接已检查的 IP，保留原域名的 TLS 校验 |
+| 重定向 | 拒绝 |
+| 响应大小 | 16 MiB |
+| 请求超时 | 300000 毫秒 |
+| 完整地址 | 仅在推理入口改写；限制同一 origin |
+| 平台模型 | 固定 `TRIAL_MODEL`，目录价格必须全部为零且支持工具 |
+| 平台请求体 | `plugins: []`、`provider.allow_fallbacks: false`、`provider.max_price: {prompt:0,completion:0,request:0}` |
+| 平台请求计数 | 验证、正常推理、失败、重试和压缩均在发送前检查并记录 |
+| 个人模型 | 不占用平台额度 |
+
+参考：[Pi SDK v1.8.0](https://github.com/earendil-works/pi/tree/v1.8.0/packages/coding-agent)、[OpenRouter 价格与路由限制](https://openrouter.ai/docs/guides/routing/provider-selection)。

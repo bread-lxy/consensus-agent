@@ -1,136 +1,131 @@
 # Consensus Agent
 
-Consensus Agent 是一个面向行业与公司研究的生产级 Agent。它从公开网页、公告、报告和其他可访问资料中保存可核验的证据，提取带样本边界的共识画像，并生成可以被后续事实验证的非共识假设。
+Node.js 24 · TypeScript ESM · pnpm 11.25.0 · Pi SDK 1.8.0
 
-Agent 使用现有模型进行推理，不包含模型训练。模型负责选择检索方向和研究工具；服务端负责证据保存、数据完整性、共识统计、复核隔离、任务恢复和交付物版本管理。
+| 已实现 | 使用入口 |
+|---|---|
+| Auto、内置供应商、自定义模型 | `ModelService` |
+| 按用户保存模型配置、加密 Key | PostgreSQL，三张数据表 |
+| 流式输出、工具往返连接验证 | `testConnection` / `saveConnection` |
+| 独立 Pi 会话、统一请求保护 | `createSession` |
+| 共识与非共识研究人设、可选研究背景 | `.pi/SYSTEM.md`、`createSession` |
+| 来源读取、PDF 原页、材料检索与笔记 | `src/tools/`，按模型能力启用 |
+| 搜索与隔离 Python 计算 | 配置 SearXNG / Tavily、Render NsJail / OpenSandbox 后启用 |
+| 工具授权、用户偏好、审计与限流通知 | `src/extensions/`、`ResearchSessionService` |
+| 持久会话、材料与文件、意外中断恢复 | PostgreSQL、S3 兼容存储，`openResearchSessionService` |
+| 命令行运行与离线环境检查 | `pnpm dev` / `pnpm check` |
+| HTTP 流式接口、模型绑定、请求去重、重连与下载 | `src/web/`，`pnpm dev:web` / `pnpm start:web` |
+| 前后端共享契约和浏览器客户端 | `packages/web-contracts`、`packages/web-client` |
 
-## 产品能力
+本分支提供 Pi Agent、持久服务、Web API、账户登录和 React 网页。网页包含研究对话、工具过程、审批、材料、模型设置、偏好与历史研究。部署沿用 GitHub Pages、Render Free 和 Neon；Python 使用独立 Render 计算服务，文件接入 Neon 的 S3 兼容对象存储。资源准备、发布顺序与回退见 [云端部署](docs/cloud-deployment.md)。
 
-- 多源公开资料检索、网页和 PDF 解析、原文指纹与来源元数据保存。
-- 论断、数值口径、观点主体、指标、地区和时间范围的结构化记录。
-- 按具体命题统计共识，合并同一主体的重复观点，并展示样本边界和冲突观点。
-- 生成非共识假设，记录偏离的共识、证据、作用机制、最强反证、失败条件和验证日期。
-- 程序完整性检查与独立复核会话。复核只能读取已保存证据，不能修改研究记录。
-- 研究计划、用户追问、任务恢复、交付物快照和历史版本。
-- 研究质量评估：对证据覆盖、引用正确性、共识边界、假设可证伪性和报告完整性进行评分，并通过固定任务集评估候选研究策略。
-- Agent RSI：持久保存研究与改进器代码，在隔离容器内生成后代，进行固定预算对照，并由用户审核正式启用。
-- 账号隔离、模型提供商配置、REST API、SSE 事件流和 Markdown、JSON、CSV、PDF 导出。
+## 安装与检查
 
-## 快速开始
-
-打开[云端工作区](https://bread-lxy.github.io/consensus-agent/)，注册或登录账户，在「模型设置」与「研究工具」中配置已有服务，然后创建研究。电脑与手机使用同一个入口，任务、证据和配置按账户保存在云端。
-
-部署者使用 Render Web Service 和 Neon PostgreSQL，GitHub Pages 提供网页入口。配置步骤见[云端部署说明](docs/cloud-deployment.md)和[Pages 说明](docs/github-pages.md)。RSI 由独立云端服务执行，使用与功能检查见[RSI 使用与验证](docs/rsi-usage.md)。
-
-## 开发环境
-
-开发环境需要 Node.js 24、pnpm 11.25 和 PostgreSQL 17。容器集成测试另外需要 Docker，可通过仓库 CI 执行。复制 `.env.example` 为 `.env`，至少设置：
-
-```dotenv
-DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/consensus_agent
-MCP_SECRET=设置一个随机长字符串
-MODEL_SECRET=设置一个随机长字符串
-```
-
-安装依赖并启动开发服务：
-
-```powershell
-pnpm install
-pnpm build
-pnpm dev
-```
-
-服务端默认监听 `http://127.0.0.1:4311`，网页默认监听 `http://127.0.0.1:4310`。首次打开网页时创建工作区账号，再在“模型设置”中填写模型提供商和 API Key。密钥只在服务端加密保存，不会返回浏览器。
-
-在自行管理的云服务器部署时，可以使用 Docker Compose：
-
-```powershell
-Copy-Item .env.example .env
-docker compose --env-file .env -f docker-compose.prod.yml up -d --build
-```
-
-开发服务由开发者手动启动和停止。项目已移除 Windows 登录自启、后台守护和自动启动 Docker 的功能；保留 `pnpm ops uninstall-startup` 用于清理旧安装。
-
-## 研究任务
-
-创建任务时写明研究问题、指标、地区、时间范围、信息截止时间和需要支持的决策。任务页面会显示研究计划、执行事件、已保存来源、论断、共识、非共识假设、复核问题和报告版本。
-
-共识只表示实际观察到的公开观点样本。每个命题分别计算主体数量和支持分布，转载媒体不会自动计作新的观点主体。非共识假设必须写清可验证条件；证据不足或主体无法确认时，系统保留该限制。
-
-研究完成后可以导出 Markdown、PDF、完整 JSON 和来源 CSV。JSON 保留来源、论断、实体关系、共识快照、假设和复核记录，适合审计与后续研究。
-
-完整操作步骤见[使用说明](docs/usage.md)，研究评估规则见[评估说明](docs/evaluation.md)。
-
-## Agent RSI
-
-侧栏「RSI 自进化」管理候选版本、实际修改、经验、实验用量和审核操作。当前实现固定模型权重，支持 Task 与 Meta 程序共同演化；新任务在人工启用后使用对应代码版本。实验使用账户模型和搜索服务，在独立的 Render 免费服务中执行。点击「检查云端执行」可验证代码修改与后代继承，该检查不调用模型、不改变当前 Agent 版本。部署结构与免费额度限制见[云端 RSI](docs/cloud-rsi.md)。
-
-[使用与验证](docs/rsi-usage.md) · [实现与验收](docs/rsi-implementation.md) · [研究依据](docs/rsi-research.md) · [官方复现记录](docs/rsi-reproduction.md)。软件验证已通过，真实行业多代能力实验尚未完成，当前没有质量提升或 SOTA 成绩。
-
-## API
-
-网页登录后，可以调用 `POST /api/auth/token` 获取当前账号的访问令牌。后续请求使用 `Authorization: Bearer <token>`。
-
-| 接口                                         | 作用                               |
-| -------------------------------------------- | ---------------------------------- |
-| `POST /api/research`                         | 创建研究任务                       |
-| `GET /api/research/:id`                      | 读取任务和结构化研究记录           |
-| `GET /api/research/:id/evidence/:evidenceId` | 读取保存的来源原文                 |
-| `GET /api/research/:id/events`               | 订阅执行事件，支持 `Last-Event-ID` |
-| `POST /api/research/:id/messages`            | 发送补充问题或研究指令             |
-| `POST /api/research/:id/cancel`              | 取消任务                           |
-| `POST /api/research/:id/resume`              | 恢复任务                           |
-| `GET /api/research/:id/export?format=pdf`    | 导出报告                           |
-| `POST /api/strategies/propose`               | 生成候选研究策略                   |
-| `POST /api/strategies/:id/evaluate`          | 执行固定任务集评估                 |
-| `GET /api/evolution`                         | 当前账户的演化版本、实验与经验     |
-| `POST /api/evolution/runs`                   | 创建固定预算演化实验               |
-| `POST /api/evolution/revisions/:id/approve`  | 审核具体内容指纹的候选版本         |
-| `POST /api/evolution/revisions/:id/activate` | 启用已审核版本                     |
-| `POST /api/evolution/rollback`               | 恢复历史版本                       |
-| `GET /api/evaluations/:id`                   | 查看评估进度和结果                 |
-| `POST /api/strategies/:id/activate`          | 启用通过评估的策略                 |
-
-## 工程结构
-
-```text
-apps/server/src/runtime/       模型协议、线程、回合和工具适配
-apps/server/src/sources/       公开来源下载、网络边界和文档解析
-apps/server/src/domain/        论断、共识、假设、评估和完整性规则
-apps/server/src/db/            PostgreSQL 持久化和迁移
-apps/server/src/engine.ts      持久任务、取消恢复、复核和修订
-apps/server/src/tools.ts       Agent 可调用的研究工具
-apps/server/src/strategies.ts  候选策略和固定任务集评估
-apps/server/src/app.ts         认证、REST、SSE 和导出接口
-apps/web/                      React 研究工作区
-packages/contracts/            前后端共享数据结构
-apps/server/src/evolution/    Agent 版本、经验、实验、隔离执行及发布控制
-experiments/hyperagents/       官方基座、执行器与复现工具
-evals/                         研究任务定义和评估规范
-```
-
-## 检查与维护
-
-```powershell
-pnpm lint
+```sh
+pnpm install --frozen-lockfile
 pnpm typecheck
-pnpm test
 pnpm build
-pnpm build:pages
-pnpm ops doctor
-pnpm ops backup
+pnpm check
+pnpm test
 ```
 
-运维、备份和恢复方法见[运维说明](docs/operations.md)。设计边界见[架构说明](docs/architecture.md)，验证方法和当前结果见[验证说明](docs/verification.md)。
+`pnpm check` 创建并释放真实 Pi 内存会话，检查研究工具白名单；`pnpm test` 使用真实 Pi 协议适配器、模拟 SSE 响应以及实际网页/PDF 解析。两者均不调用真实模型。
 
-## 数据与凭据
+## 数据库与环境配置
 
-源码仓库不包含模型 API Key、数据库文件、原始来源文件、浏览器缓存或运行日志。生产环境必须使用独立的随机 `MCP_SECRET`、`MODEL_SECRET` 和数据库密码，并限制数据库和管理端口的公网访问。
+复制 `.env.example` 为 `.env`，填写独立 PostgreSQL 数据库和加密主密钥：
 
-## 研究工具与调查记录
+| 环境变量 | 内容 |
+|---|---|
+| `DATABASE_URL` | 独立数据库连接字符串 |
+| `MODEL_ENCRYPTION_KEY` | 32 字节随机值的 Base64 编码；必须与数据库分开保管 |
+| `TRIAL_OPENROUTER_API_KEY` | 可选，管理员的平台体验 Key |
+| `TRIAL_MODEL` | 可选，明确指定的 OpenRouter 免费模型 ID |
+| `TRIAL_DAILY_REQUESTS` | 全站 UTC 当日模型请求数，默认 45 |
+| `TRIAL_REQUESTS_PER_MINUTE` | 全站最近 60 秒模型请求数，默认 18 |
 
-账户登录后，在“模型设置”配置模型连接，在“研究工具”配置 Tavily、Exa、Firecrawl、SEC 联系标识和单次研究上限。Tavily 为默认资料发现入口；Docling 需要服务主机安装官方解析组件。密钥由服务端加密保存。
+生成加密主密钥的命令：
 
-研究任务的“证据与来源”提供调查记录、采样覆盖和查询结果；“核查结果”提供关键论断的证据位置与独立检查。报告图表引用保存的计算记录，网页与导出使用相同图表。
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+pnpm db:migrate
+```
 
-配置说明见 [研究工具配置](docs/research-tools.md)，实现机制见 [架构说明](docs/architecture.md)。`/api/health` 与 Pages 的 `release.json` 可用于核对部署提交。
+主密钥缺失、格式错误、密文被篡改或所属用户不匹配时，模块返回错误。更换主密钥会使旧密文无法解密；需要保留原主密钥才能继续读取原配置。
+
+数据库字段、配置接口和组件参数见 [模型配置说明](docs/model-configuration.md)。研究人设、动态背景字段和拼装方式见 [系统提示词说明](docs/system-prompt.md)。
+
+目标部署形态、当前缺口、主分支网页复用范围和执行步骤见 [Web 接入与部署方案](docs/file-inventory.md)。
+
+工具职责、材料管理及执行范围见 [研究工具说明](docs/research-tools.md)。Render 与 Neon 的准备、发布及验收见[云端部署](docs/cloud-deployment.md)；搜索与可选 OpenSandbox 配置见[云端服务准备](docs/research-tools.md#云端服务准备)。搜索与计算未配置时，来源读取与材料管理仍可使用。文件字节、材料索引和计算记录分别管理，独立文件逐项保存；文件存储注入、容量配置及快照恢复接口见[文件存储与计算记录](docs/research-tools.md#文件存储与计算记录)。`createSession` 与 CLI 默认使用内存；Web 后端通过[扩展与持久会话服务](docs/extensions.md)接入 PostgreSQL、S3、审批和审计。
+
+## 服务端调用
+
+Web API 使用进程内嵌 SDK，接口和启动配置见 [Web 接口与数据契约](docs/web-api.md)。配置数据库、S3 与 `WEB_ALLOWED_ORIGINS` 后执行：
+
+```sh
+pnpm db:migrate
+pnpm db:migrate:web
+pnpm build
+pnpm start:web
+```
+
+默认登录服务兼容主分支密码和令牌格式，可选 `WEB_AUTH_MODULE` 接入其他认证服务。`POST /api/v2/chat` 持续发送 SSE 事件；`GET /api/v2/sessions/:sessionId/events` 重新连接。浏览器断开后研究继续，取消通过独立接口完成。本地网页运行 `pnpm --filter @consensus/web dev`，访问 `http://127.0.0.1:4310`，后端允许来源配置为该地址。后端同时保留以下直接使用 SDK 的调用方式。
+
+```ts
+import { openModelService } from "./src/models/index.js";
+import { createSession } from "./src/agent.js";
+import { loadResearchConfig } from "./src/tools/index.js";
+
+const { service, close } = openModelService();
+
+// ownerId 来自应用的登录校验。resolveSelection 的结果包含明文 Key，
+// 只能传给服务端 createSession，不能返回浏览器或写入日志。
+const selected = await service.resolveSelection(ownerId, { mode: "auto" });
+const session = await createSession(selected, { research: loadResearchConfig() });
+try {
+  await session.prompt("你的问题");
+} finally {
+  session.dispose();
+  await close();
+}
+```
+
+| Auto 条件 | 结果 |
+|---|---|
+| 已设置账户默认模型 | 使用该连接 |
+| 默认模型禁用、失效 | 返回错误 |
+| 未设置默认模型 | 检查平台体验配置、免费价格、工具能力与额度 |
+| 平台未配置／不可用 | 返回错误，用户需要配置个人模型 |
+
+修改账户默认模型不会改变已经创建的会话。平台体验首次验证会调用两次模型，这些调用以及失败、重试、压缩请求均计入额度。模型目录 GET 请求不属于模型推理请求。
+
+## 数据库测试
+
+显式设置 `TEST_DATABASE_URL`，数据库名必须以 `_test` 结尾：
+
+```powershell
+$env:TEST_DATABASE_URL = "postgres://用户:密码@127.0.0.1:5432/pi_models_test"
+pnpm test:db
+```
+
+测试在指定数据库中新建随机命名的 schema，完成后删除该 schema。不会读取 `DATABASE_URL` 或迁移旧项目数据。
+
+S3 兼容存储的集成测试另外要求 `TEST_S3_ENDPOINT`，可选 `TEST_S3_ACCESS_KEY_ID`、`TEST_S3_SECRET_ACCESS_KEY`，然后执行 `pnpm test:storage`。测试创建并删除自己的随机 Bucket 和数据库 schema。环境配置与恢复测试范围见[扩展说明](docs/extensions.md)。
+
+## 命令行入口
+
+`.env` 中填写 `PI_PROVIDER`、`PI_MODEL`、`PI_API_KEY`：
+
+```sh
+pnpm dev "你好"
+pnpm start "你好"
+```
+
+`pnpm start` 运行构建结果。命令行直接使用填写的供应商 Key，不经过账户默认模型或平台体验。真实运行会调用模型；退出后不保存对话。
+
+## 开发参考
+
+- [Pi SDK v1.8.0](https://github.com/earendil-works/pi/tree/v1.8.0/packages/coding-agent)
+- [dg-piagent skill](https://github.com/buchidonggua/dg-ai-notes/tree/5f4abd34d3d4d756e016b78bfbfe90d97cd9c7cf/skills/dg-piagent)：基线 0.83.0，接口以本地 1.8.0 类型为准。
+- 旧产品保留在其他分支与 Git 历史中；许可证副本见 `licenses/` 和 `THIRD_PARTY_NOTICES.md`。

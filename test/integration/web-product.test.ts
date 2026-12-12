@@ -1,0 +1,92 @@
+import { before, after, test } from "node:test";
+import assert from "node:assert/strict";
+import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { productFixture } from "../fixtures/web-product.js";
+import { draft } from "../fixtures/model-server.js";
+import { migrateWeb } from "../../src/web/migrations.js";
+import { acquireExecution } from "../../src/web/lifecycle.js";
+import { PostgresWebStore } from "../../src/web/store.js";
+
+let fixture: Awaited<ReturnType<typeof productFixture>>;
+let owner: string, other: string, token: string;
+const password = "web-test-password-only";
+const headers = () => ({ authorization: "Bearer " + token });
+before(async () => { fixture = await productFixture(); });
+after(async () => { await fixture?.close(); });
+
+test("账户兼容：注册、原密码/令牌、重复迁移、Cookie、退出与跨用户访问", async () => {
+  const { app, pool, accounts } = fixture;
+  const registered = await app.inject({ method: "POST", url: "/api/auth/register", payload: { username: "Ａlice", password, transport: "bearer" } });
+  assert.equal(registered.statusCode, 200); ({ token, user: { id: owner } } = registered.json());
+  other = (await accounts.register("Other", password)).id;
+  const old = (await pool.query("SELECT password_salt,password_hash FROM app_users WHERE id=$1", [owner])).rows[0];
+  await migrateWeb(pool); await migrateWeb(pool);
+  assert.deepEqual((await pool.query("SELECT password_salt,password_hash FROM app_users WHERE id=$1", [owner])).rows[0], old);
+  assert.equal((await app.inject({ url: "/api/session", headers: headers() })).json().user.id, owner);
+  assert.equal((await app.inject({ method: "POST", url: "/api/auth/login", payload: { username: "alice", password: "incorrect-password" } })).statusCode, 401);
+  const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { username: "alice", password } });
+  assert.equal(login.statusCode, 200);
+  const cookie = login.cookies[0]!;
+  assert.equal((await app.inject({ url: "/api/session", cookies: { [cookie.name]: cookie.value } })).json().user.id, owner);
+  await app.inject({ method: "POST", url: "/api/auth/logout", cookies: { [cookie.name]: cookie.value }, payload: {} });
+  assert.equal((await app.inject({ url: "/api/session", cookies: { [cookie.name]: cookie.value } })).json().authenticated, false);
+  await pool.query("UPDATE app_sessions SET expires_at=now()-interval '1 second' WHERE hash=$1", [createHash("sha256").update(token).digest("hex")]);
+  assert.equal((await app.inject({ url: "/api/v2/preferences", headers: headers() })).statusCode, 401);
+  token = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { username: "alice", password, transport: "bearer" } })).json().token;
+});
+
+test("旧模型转换不调用模型；显式验证幂等、所有权隔离且密钥不返回浏览器", async () => {
+  const { product, pool, server, models } = fixture;
+  const secret = "old-deployment-test-secret", iv = randomBytes(12);
+  const encrypt = createCipheriv("aes-256-gcm", createHash("sha256").update(secret).update("\0model-provider").digest(), iv);
+  const data = Buffer.concat([encrypt.update("old-test-key"), encrypt.final()]);
+  const encrypted = [iv, encrypt.getAuthTag(), data].map(value => value.toString("base64url")).join(".");
+  await pool.query(`INSERT INTO model_providers VALUES($1,$2,$3,$4,$5,false,$6,true,$7,$8)`, ["custom_old", owner, "原有模型", "openai_compatible", draft.baseUrl, draft.modelId, { adapter: "generic", profile: { contextWindow: 128000, maxOutputTokens: 4096 } }, encrypted]);
+  const before = server.requests.length;
+  await product.stageLegacyModels(); assert.equal((await product.imports(owner)).length, 0);
+  await product.stageLegacyModels("incorrect-old-key"); assert.ok((await product.imports(owner))[0]!.issue);
+  await product.stageLegacyModels(secret); await product.stageLegacyModels(secret);
+  assert.equal(server.requests.length, before);
+  const imports = await product.imports(owner); assert.equal(imports.length, 1); assert.equal(imports[0]!.issue, null);
+  assert.equal(JSON.stringify(imports).includes("old-test-key"), false);
+  await assert.rejects(product.importModel(other, imports[0]!.id), { code: "NOT_FOUND" });
+  const result = await product.importModel(owner, imports[0]!.id);
+  const after = server.requests.length; assert.ok(after > before);
+  assert.equal((await product.importModel(owner, imports[0]!.id)).id, result.id); assert.equal(server.requests.length, after);
+  assert.equal(JSON.stringify(result).includes("old-test-key"), false);
+  await models.setDefaultConnection(owner, result.id);
+  assert.equal((await pool.query("SELECT encrypted_api_key FROM model_providers WHERE id='custom_old'")).rows[0].encrypted_api_key, encrypted);
+});
+
+test("会话列表、名称与归档；旧研究、证据、图表只读且按账户隔离", async () => {
+  const { app, pool, product } = fixture;
+  const created = await app.inject({ method: "POST", url: "/api/v2/sessions", headers: headers(), payload: { selection: { mode: "auto" } } });
+  assert.equal(created.statusCode, 200);
+  const id = created.json().sessionId;
+  await product.metadata(owner, id, { title: "完整研究", archived: true });
+  assert.equal((await product.list(owner, true, 0, 30)).items[0]!.title, "完整研究");
+  assert.equal((await product.list(other, true, 0, 30)).items.length, 0);
+  await assert.rejects(product.metadata(other, id, { title: "跨账户" }), { code: "NOT_FOUND" });
+  const task = randomUUID(), evidence = randomUUID(), figure = randomUUID(), foreign = randomUUID();
+  await pool.query("INSERT INTO research_tasks(id,owner_id,payload) VALUES($1,$2,$3),($4,$5,$6)", [task, owner, { title: "旧研究", status: "completed", reportMarkdown: "报告正文" }, foreign, other, { title: "其他账户" }]);
+  await pool.query("INSERT INTO research_entities VALUES($1,$2,'evidence',$3)", [evidence, task, { title: "证据", quote: "可核查原文", url: "javascript:alert(1)", secret: "private-metadata" }]);
+  await pool.query("INSERT INTO research_figure_images VALUES($1,$2,$3)", [figure, task, Buffer.from("png-test")]);
+  const get = (url: string) => app.inject({ url, headers: headers() });
+  const detail = await get(`/api/v2/legacy/research/${task}`);
+  assert.equal(detail.json().reportMarkdown, "报告正文"); assert.equal(detail.body.includes("private-metadata"), false); assert.equal(detail.body.includes("javascript:"), false);
+  assert.equal((await get(`/api/v2/legacy/research/${task}/entities/${evidence}`)).json().content, "可核查原文");
+  assert.equal((await get(`/api/v2/legacy/research/${foreign}`)).statusCode, 404);
+  assert.equal((await get(`/api/v2/legacy/research/${foreign}/entities/${evidence}`)).statusCode, 404);
+  assert.equal((await get(`/api/v2/legacy/research/${task}/figures/${figure}`)).body, "png-test");
+  assert.equal((await get(`/api/v2/legacy/research/${foreign}/figures/${figure}`)).statusCode, 404);
+  assert.equal((await app.inject({ method: "DELETE", url: `/api/v2/legacy/research/${task}`, headers: headers() })).statusCode, 404);
+});
+
+test("真实数据库发布交接：新实例等待，旧实例释放后独占执行权", async () => {
+  const next = new PostgresWebStore(fixture.pool), stop = new AbortController(); let ready = false;
+  const waiting = acquireExecution(next, stop.signal, () => { ready = true; }, 10);
+  await new Promise(resolve => setTimeout(resolve, 35)); assert.equal(ready, false);
+  await fixture.store.close(); await waiting;
+  try { assert.equal(ready, true); const third = new PostgresWebStore(fixture.pool); try { await assert.rejects(third.start(), { code: "WEB_INSTANCE_BUSY" }); } finally { await third.close(); } }
+  finally { await next.close(); }
+});
