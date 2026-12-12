@@ -67,13 +67,15 @@ print('calculation-ok')`);
   } finally { await remove(id); }
   console.log("隔离、NumPy/Pandas/SciPy/Matplotlib、CSV/PNG、子进程退出与文件路径检查通过");
 
-  for (const mode of ["delete", "disconnect"]) {
+  for (const mode of ["delete", "disconnect", "delete_disconnect"]) {
     const job = randomUUID(), abort = new AbortController();
     try {
       await create(job);
-      const running = run(job, "import time\nwhile True: time.sleep(0.1)", abort.signal).then(async response => { await response.body?.cancel(); }).catch(() => {});
+      // 收到响应头后继续读取；直到 DELETE 或断开信号结束这次计算。
+      const running = run(job, "import time\nwhile True: time.sleep(0.1)", abort.signal).then(response => response.arrayBuffer()).catch(() => {});
       await delay(750);
-      if (mode === "delete") await remove(job); else abort.abort();
+      if (mode === "delete") await remove(job);
+      else { abort.abort(); if (mode === "delete_disconnect") await remove(job); }
       await running;
       const next = randomUUID(); let admitted = false;
       for (let attempt = 0; attempt < 40; attempt++) {
@@ -81,9 +83,10 @@ print('calculation-ok')`);
         if (response.status === 201) { admitted = true; break; }
         assert.equal(response.status, 429); await delay(250);
       }
-      assert.ok(admitted, "取消或断线后没有释放计算名额");
+      assert.ok(admitted, `${mode} 后没有释放计算名额`);
       await remove(next);
       assert.equal((await request(`/v1/jobs/${job}`, { method: "PUT" })).status, 410);
+      console.log(`${mode} 释放计算名额并拒绝迟到请求`);
     } finally { abort.abort(); await remove(job); }
   }
   const stale = randomUUID(); await remove(stale);

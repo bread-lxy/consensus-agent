@@ -5,6 +5,7 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hmac
+import json
 import os
 import re
 import stat
@@ -64,7 +65,9 @@ class Manager:
                 return
             job.phase = 'closing'
             if job.operation and job.operation is not asyncio.current_task():
-                job.operation.cancel()
+                # 同时收到断线与 DELETE 时，不重复打断进程清理的 finally。
+                if not job.operation.cancelling():
+                    job.operation.cancel()
                 await asyncio.gather(job.operation, return_exceptions=True)
             if job.timer and job.timer is not asyncio.current_task():
                 job.timer.cancel()
@@ -100,7 +103,7 @@ def create_app(key: str):
                 raise web.HTTPBadRequest()
         try:
             return await handler(request)
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, ConnectionError):
             id = request.match_info.get('id')
             if id and JOB_ID.fullmatch(id):
                 # Do not await here: DELETE may already be waiting for this handler.
@@ -178,15 +181,42 @@ def create_app(key: str):
             raise web.HTTPConflict()
         job.phase = 'running'
         job.operation = asyncio.current_task()
+        heartbeat = None
         try:
             async with asyncio.timeout(30):
                 payload = await request.json()
             if not isinstance(payload, dict) or set(payload) != {'code'} or not isinstance(payload['code'], str) or not 1 <= len(payload['code']) <= 30_000:
                 raise web.HTTPBadRequest()
+            response = web.StreamResponse(headers={
+                'Content-Type': 'application/json', 'Cache-Control': 'no-store, no-transform',
+                'X-Accel-Buffering': 'no',
+            })
+            await response.prepare(request)
+            handler = asyncio.current_task()
+
+            async def keep_connection():
+                try:
+                    while True:
+                        # JSON 允许前导空白；持续写入让代理及时发现下游连接中断。
+                        await response.write(b'\n')
+                        await asyncio.sleep(1)
+                except OSError:
+                    if not handler.cancelling():
+                        handler.cancel()
+
+            heartbeat = asyncio.create_task(keep_connection())
             result = await isolation.execute(payload['code'])
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
+            heartbeat = None
             job.phase = 'finished'
-            return web.json_response(result)
+            await response.write(json.dumps(result).encode('utf-8'))
+            await response.write_eof()
+            return response
         finally:
+            if heartbeat:
+                heartbeat.cancel()
+                await asyncio.gather(heartbeat, return_exceptions=True)
             job.operation = None
             if job.phase == 'running':
                 # A dropped backend connection stops NsJail in execute's finally block.

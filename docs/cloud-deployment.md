@@ -52,6 +52,8 @@ Neon Object Storage 当前支持 Ohio、N. Virginia、Frankfurt、Singapore 区�
 
 适配器在创建请求前把计算 ID 保存到会话记录。创建响应丢失、用户取消或后端连接中断时，仍能清理明确的远端任务。已删除 ID 会暂时拒绝迟到的创建请求。进程中断后，后台维护使用同一接口重试未确认的删除。浏览器 SSE 断开仍只停止订阅，不会触发上述计算连接中断。
 
+计算过程中，服务每秒写入 JSON 允许的前导空白，计算结束后发送结果对象。持续写入用于让反向代理检测连接中断；写入失败后取消执行、等待 NsJail 和子进程退出，再释放计算名额。客户端持续读取整个响应，保留原有 JSON 结果结构与容量检查。
+
 原 OpenSandbox 使用 `RESEARCH_COMPUTE_PROVIDER=opensandbox` 与原有 `OPENSANDBOX_*` 配置，接口和资源设置保持原样。`deploy/oracle/` 保留为可选自建配置，当前部署不需要 Oracle 账户。
 
 ## 数据与密钥
