@@ -9,14 +9,18 @@ from pathlib import Path
 import shutil
 import signal
 import stat
+import sys
 
 ROOT = Path('/sandbox')
 CONFIG = Path(__file__).with_name('sandbox.cfg')
 POLICY = Path(__file__).with_name('syscalls.policy')
 MAX_LOG = 200_000
+active_process: asyncio.subprocess.Process | None = None
 
 
 def reset_workspace():
+    if active_process is not None:
+        raise RuntimeError('Sandbox process cleanup has not been confirmed')
     # These roots are owned by the service, outside the jail; never follow links.
     for name in ('work/input', 'work/output', 'tmp'):
         directory = ROOT / name
@@ -46,7 +50,10 @@ def check_workspace_size():
 
 
 async def launch(seconds: int, *command: str):
-    return await asyncio.create_subprocess_exec(
+    global active_process
+    if active_process is not None:
+        raise RuntimeError('A sandbox process is still active')
+    active_process = await asyncio.create_subprocess_exec(
         'nsjail', '--config', str(CONFIG), '--chroot', str(ROOT),
         '--seccomp_policy', str(POLICY), '--time_limit', str(seconds), '--',
         *(command or ('/usr/local/bin/python', '-B', '/work/input/_code.py')),
@@ -54,22 +61,61 @@ async def launch(seconds: int, *command: str):
         stderr=asyncio.subprocess.PIPE, user=65532, group=65532, extra_groups=[],
         start_new_session=True, env={'PATH': '/usr/local/bin:/usr/bin:/bin'},
     )
+    return active_process
+
+
+async def send_signal(process, sig, *, group=False):
+    try:
+        if group:
+            os.killpg(process.pid, sig)
+        else:
+            process.send_signal(sig)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        # Render removes CAP_KILL. A short-lived process with NsJail's UID can
+        # signal it without changing the HTTP server's identity or privileges.
+        helper = await asyncio.create_subprocess_exec(
+            sys.executable, '-I', '-c',
+            'import os,sys\ntry: os.kill(int(sys.argv[1]), int(sys.argv[2]))\nexcept ProcessLookupError: pass',
+            str(-process.pid if group else process.pid), str(int(sig)),
+            user=65532, group=65532, extra_groups=[], env={},
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        if await helper.wait() != 0:
+            raise RuntimeError('Cannot signal sandbox process') from None
 
 
 async def stop(process):
-    if process.returncode is None:
-        try:
-            process.send_signal(signal.SIGTERM)
-        except ProcessLookupError:
+    global active_process
+
+    async def discard(stream):
+        while await stream.read(65536):
             pass
-        try:
-            await asyncio.wait_for(process.wait(), 5)
-        except TimeoutError:
+
+    # Output-limit failures stop the collectors. Drain without retaining bytes
+    # so a full pipe cannot prevent process.wait() from completing.
+    drains = [asyncio.create_task(discard(stream)) for stream in (process.stdout, process.stderr)]
+    try:
+        if process.returncode is None:
+            await send_signal(process, signal.SIGTERM)
             try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            await process.wait()
+                await asyncio.wait_for(process.wait(), 5)
+            except TimeoutError:
+                await send_signal(process, signal.SIGKILL, group=True)
+                await asyncio.wait_for(process.wait(), 5)
+        if active_process is process:
+            active_process = None
+    finally:
+        for task in drains:
+            task.cancel()
+        await asyncio.gather(*drains, return_exceptions=True)
+
+
+async def stop_active():
+    if active_process is not None:
+        await stop(active_process)
 
 
 async def execute(code: str):

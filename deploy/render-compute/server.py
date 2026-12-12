@@ -76,6 +76,8 @@ class Manager:
             if job.timer and job.timer is not asyncio.current_task():
                 job.timer.cancel()
                 await asyncio.gather(job.timer, return_exceptions=True)
+            # A failed handler cleanup must not release capacity while Python is alive.
+            await isolation.stop_active()
             isolation.reset_workspace()
             self.job = None
 

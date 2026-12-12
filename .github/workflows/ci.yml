@@ -37,7 +37,7 @@ jobs:
           RENDER_COMPUTE_BASE_URL: http://127.0.0.1:29001
           RENDER_COMPUTE_API_KEY: isolated-ci-only-key-never-use-in-production
         run: |
-          docker run -d --name pi-test-compute --memory=512m --memory-swap=512m --cpus=0.1 --pids-limit=128 --security-opt seccomp=unconfined --security-opt apparmor=unconfined -p 127.0.0.1:29001:10000 -e RENDER_COMPUTE_API_KEY consensus-python:check
+          docker run -d --name pi-test-compute --memory=512m --memory-swap=512m --cpus=0.1 --pids-limit=128 --cap-drop=KILL --security-opt seccomp=unconfined --security-opt apparmor=unconfined -p 127.0.0.1:29001:10000 -e RENDER_COMPUTE_API_KEY consensus-python:check
           node scripts/check-render-compute.mjs
       - name: Publish verified compute image
         if: github.event_name != 'pull_request'

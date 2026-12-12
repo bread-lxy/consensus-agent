@@ -93,7 +93,7 @@ print('calculation-ok')`);
     try {
       await create(job, abort.signal);
       // 收到响应头后继续读取；直到 DELETE 或断开信号结束这次计算。
-      const running = run(job, "import time\nwhile True: time.sleep(0.1)", abort.signal).then(response => response.arrayBuffer()).catch(() => {});
+      const running = run(job, "import time\nwhile True:\n    open('/work/output/cancelled.txt', 'w').write('still running')\n    time.sleep(0.1)", abort.signal).then(response => response.arrayBuffer()).catch(() => {});
       await delay(750);
       if (mode === "delete") await remove(job);
       else if (mode === "lease_lost") renewals.get(job).stop.abort();
@@ -107,7 +107,13 @@ print('calculation-ok')`);
       }
       assert.ok(admitted, `${mode} 后没有释放计算名额`);
       abort.abort(); await running;
-      await remove(next);
+      try {
+        const response = await run(next, "import os, time\ntime.sleep(1)\nassert not os.path.exists('/work/output/cancelled.txt')\nprint('previous-process-stopped')");
+        assert.equal(response.status, 200);
+        const result = await response.json();
+        assert.equal(result.error, undefined, JSON.stringify(result));
+        assert.match(result.text, /previous-process-stopped/);
+      } finally { await remove(next); }
       assert.equal((await request(`/v1/jobs/${job}`, { method: "PUT" })).status, 410);
       console.log(`${mode} 释放计算名额并拒绝迟到请求`);
     } finally { abort.abort(); await remove(job); }
@@ -120,6 +126,7 @@ print('calculation-ok')`);
   try {
     await create(overflow);
     const response = await run(overflow, "print('x' * 210000)");
+    assert.equal(response.status, 200);
     const result = await response.json();
     assert.ok(result.error); assert.ok(result.text.length <= 200_000);
   } finally { await remove(overflow); }
