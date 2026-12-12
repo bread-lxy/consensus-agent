@@ -85,6 +85,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm typecheck && pnpm build && pnpm check && pnpm test
+      - run: pnpm test:web
       - run: pnpm test:db
       - name: Start isolated S3
         run: |

@@ -14,7 +14,8 @@ function ResearchSession({ id }: { id: string }) {
   const projection = useRef(new SessionProjection());
   const [, render] = useState(0), [streamBusy, setBusy] = useState(true), [error, setError] = useState(""), [message, setMessage] = useState(""), [notice, setNotice] = useState("");
   const [tokens, setTokens] = useState(0), [materialId, setMaterialId] = useState<string | null>(null), [showMaterials, setShowMaterials] = useState(false);
-  const meta = useQuery({ queryKey: ["session-metadata", id], queryFn: () => client.sessionMetadata(id) });
+  const meta = useQuery({ queryKey: ["session-metadata", id], queryFn: () => client.sessionMetadata(id),
+    refetchInterval: query => query.state.data?.titleStatus === "pending" ? 2000 : false });
   const metadata = useMutation({ mutationFn: (input: { title?: string; archived?: boolean }) => client.updateSession(id, input), onSuccess: data => { queries.setQueryData(["session-metadata", id], data); void queries.invalidateQueries({ queryKey: ["sessions"] }); } });
   const stream = useCallback(async (events: (signal: AbortSignal) => AsyncGenerator<WebEvent>, sending = false) => {
     controller.current?.abort();
@@ -36,7 +37,7 @@ function ResearchSession({ id }: { id: string }) {
     } catch (failure) { if (!active.signal.aborted) setError(messageOf(failure)); }
     finally {
       if (controller.current === active && !active.signal.aborted) {
-        setBusy(false); void queries.invalidateQueries({ queryKey: ["materials", id] }); void queries.invalidateQueries({ queryKey: ["sessions"] });
+        setBusy(false); void queries.invalidateQueries({ queryKey: ["materials", id] }); void queries.invalidateQueries({ queryKey: ["sessions"] }); void queries.invalidateQueries({ queryKey: ["session-metadata", id] });
       }
     }
   }, [id, queries]);
@@ -45,16 +46,18 @@ function ResearchSession({ id }: { id: string }) {
   const visibleMessages = state.messages.filter(item => item.error || item.blocks.some(block => block.text));
   const busy = streamBusy || state.run?.status === "running";
   const cancel = useMutation({ mutationFn: () => client.cancel(id, requestId.current!, state.run?.id), onError: error => setError(messageOf(error)) });
-  const send = () => {
+  const send = (text = message) => {
     const current = crypto.randomUUID(); requestId.current = current;
-    void stream(signal => client.chat({ sessionId: id, requestId: current, message }, { signal, maxReconnects: 32 }), true);
+    void stream(signal => client.chat({ sessionId: id, requestId: current, message: text }, { signal, maxReconnects: 32 }), true);
   };
   return <section className="pi-research"><header className="pi-research-header"><div><span className="eyebrow">研究会话</span><h1>{meta.data?.title ?? "研究"}</h1><span className="muted">{busy ? "正在处理" : statusLabels[state.run?.status ?? ""] ?? "可以开始研究"}{tokens > 0 ? ` · 本次收到 ${tokens.toLocaleString()} Token` : ""}</span></div><div className="pi-actions">
     <button className="button" onClick={() => { const title = window.prompt("研究名称", meta.data?.title ?? ""); if (title?.trim()) metadata.mutate({ title }); }}>重命名</button>
     <button className="button" disabled={metadata.isPending} onClick={() => metadata.mutate({ archived: !meta.data?.archived })}><Archive size={15} />{meta.data?.archived ? "恢复归档" : "归档"}</button><button className="button" onClick={() => setShowMaterials(value => !value)}><FileText size={15} />材料</button></div></header>
     {(meta.isError || metadata.isError) && <ErrorNotice message={messageOf(meta.error ?? metadata.error)} />}
+    {meta.data?.titleStatus === "pending" && <p className="pi-notice" role="status">正在生成研究标题…</p>}
+    {meta.data?.titleStatus === "failed" && <p className="pi-notice">标题生成未完成，当前显示问题摘要；可以随时重命名。</p>}
     <div className={`pi-research-grid ${showMaterials ? "show-materials" : ""}`}><div className="pi-conversation"><div className="pi-messages">
-      {!state.messages.length && <div className="pi-empty"><h2>提出研究问题</h2><p>说明需要检验的判断、资料范围，以及希望获得的结果。</p></div>}
+      {!state.messages.length && <div className="pi-empty"><h2>{busy ? "正在开始研究" : "提出研究问题"}</h2><p>说明需要检验的判断、资料范围，以及希望获得的结果。</p>{!busy && !state.run && meta.data?.title && meta.data.title !== "新研究" && <button className="button button-primary" onClick={() => send(meta.data!.title)}>以当前名称作为问题开始研究</button>}</div>}
       {visibleMessages.map(item => <article className={`pi-message pi-message-${item.role}`} key={item.id}><div className="eyebrow">{item.role === "user" ? "你" : "Consensus"}</div>{[...item.blocks].sort((a, b) => a.index - b.index).map(block => block.channel === "thinking" ? <details className="pi-thinking" key={`${block.index}-${block.channel}`}><summary>思考内容</summary><Markdown text={block.text} /></details> : <Markdown key={`${block.index}-${block.channel}`} text={block.text} />)}{item.error && <ErrorNotice message={item.error} />}</article>)}
       {!!state.tools.length && <section className="pi-tools" aria-label="工具执行过程"><h2>处理过程</h2>{state.tools.map(tool => <details key={tool.id} open={tool.status === "running"} className="pi-tool"><summary><span>{toolLabels[tool.name] ?? tool.name}</span><span>{tool.progress?.message ?? statusLabels[tool.status] ?? tool.status}</span></summary>{tool.result && <pre>{tool.result}</pre>}{tool.calculation?.output_files.map(file => <p key={file.name}>{file.name} · {file.status === "saved" ? "已保存" : file.reason ?? file.status}{file.material_id && <button className="text-button" onClick={() => { setMaterialId(file.material_id!); setShowMaterials(true); }}>查看文件</button>}</p>)}{tool.durationMs !== undefined && <small>{(tool.durationMs / 1000).toFixed(1)} 秒</small>}</details>)}</section>}
       {state.approvals.filter(item => item.status === "pending").map(item => <Approval key={item.id} value={item} sessionId={id} />)}

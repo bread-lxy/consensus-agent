@@ -10,6 +10,7 @@
 | `src/web/coordinator.ts` | 会话模型绑定、请求去重、运行生命周期、只读历史与材料 |
 | `src/web/events.ts` | 将订阅事件转换成公开字段，保存当前显示状态，隔离慢连接 |
 | `src/web/store.ts` | Web 请求记录、模型绑定和实例执行锁 |
+| `src/web/titles.ts` | 独立 Pi 内存会话生成标题，保留手动名称和问题摘要 |
 | `src/web/index.ts`、`main.ts` | 配置检查、单例服务、启动和资源释放 |
 | `packages/web-contracts` | 前后端共用的输入校验、事件结构和响应类型；不导入服务端代码 |
 | `packages/web-client` | Fetch 客户端、SSE 解析、重新连接和 `SessionProjection` 显示状态 |
@@ -37,7 +38,7 @@ pnpm start:web
 | `WEB_REQUESTS_PER_MINUTE` | 每个已认证用户 180 次接口请求；与原有模型额度分别计算 |
 | `RESEARCH_MAX_OPEN_SESSIONS` | 原有配置，默认 10；运行结束关闭句柄并释放会话租约 |
 | `WEB_STANDBY` | 默认 false；Render 配置 true，先提供健康检查，再等待数据库执行锁 |
-| `WEB_MIGRATE_ON_START` | 默认 true；启动时串行执行 001 至 004 迁移 |
+| `WEB_MIGRATE_ON_START` | 默认 true；启动时串行执行 001 至 005 迁移 |
 | `WEB_TRUST_PROXY_HOPS` | 默认 0；Render 配置 1，只信任相邻反向代理 |
 | `MODEL_SECRET` | 原部署值，用于准备旧模型导入；缺少时跳过准备，后续可重试 |
 | `SEARXNG_API_KEY` | 仅发往配置的 HTTPS 搜索端点 |
@@ -83,8 +84,9 @@ await web.app.listen({ host: "127.0.0.1", port: 3001 });
 
 | 方法和路径 | 输入或结果 |
 |---|---|
+| `POST /research` | `{ requestId, question, title?, selection, context? }`；创建会话并提交首条问题，返回 `201 { sessionId, requestId }` |
 | `GET /sessions?archived=false&offset=0` | 当前账户的会话列表，分页返回 `nextOffset` |
-| `GET /sessions/:sessionId/metadata` | 名称、归档状态和更新时间 |
+| `GET /sessions/:sessionId/metadata` | 名称、`titleStatus`（pending/ready/failed）、归档状态和更新时间 |
 | `PUT /sessions/:sessionId/metadata` | 修改 `{ title?, archived? }`，不删除研究与文件 |
 | `GET /models/imports`、`POST /models/imports/:importId` | 查看旧配置、显式验证并导入；密钥不返回浏览器 |
 | `GET /legacy/research`、`GET /legacy/research/:taskId` | 旧研究列表与报告；证据分页 |

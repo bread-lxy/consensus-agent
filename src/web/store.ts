@@ -4,6 +4,8 @@ import type { FileScope } from "../research/file-store.js";
 import { WebError } from "./errors.js";
 
 export interface ModelBinding { source: "personal" | "trial"; connectionId: string; providerId: string; modelId: string; identity: string }
+export interface ResearchCreation { requestId: string; fingerprint: string; question: string; title?: string }
+export interface CreatedResearch { sessionId: string; fingerprint: string }
 export interface WebRequest extends FileScope {
   requestId: string; fingerprint: string; kind: "chat" | "resume" | "compact";
   status: "active" | "completed" | "failed" | "cancelled" | "interrupted";
@@ -12,7 +14,10 @@ export interface WebRequest extends FileScope {
 export interface WebStore {
   start(): Promise<void>;
   readonly signal?: AbortSignal;
-  bind(scope: FileScope, binding: ModelBinding): Promise<void>;
+  bind(scope: FileScope, binding: ModelBinding, creation?: ResearchCreation): Promise<void>;
+  createdResearch(ownerId: string, requestId: string): Promise<CreatedResearch | undefined>;
+  pendingTitle(scope: FileScope): Promise<string | undefined>;
+  finishTitle(scope: FileScope, question: string, title?: string): Promise<void>;
   binding(scope: FileScope): Promise<ModelBinding | undefined>;
   request(scope: FileScope, requestId: string): Promise<WebRequest | undefined>;
   claim(request: WebRequest): Promise<{ created: boolean; request: WebRequest }>;
@@ -45,8 +50,25 @@ export class PostgresWebStore implements WebStore {
     // 所有 Web 写入都使用持锁连接。该连接消失后，旧进程不能借其他连接继续写入。
     return this.lease;
   }
-  async bind(scope: FileScope, binding: ModelBinding) {
-    await this.writer().query("INSERT INTO web_sessions(owner_id,session_id,binding) VALUES($1,$2,$3)", [scope.ownerId, scope.sessionId, binding]);
+  async bind(scope: FileScope, binding: ModelBinding, creation?: ResearchCreation) {
+    await this.writer().query(`INSERT INTO web_sessions(owner_id,session_id,binding,title,creation_request_id,creation_fingerprint,initial_question,title_source,title_status)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [scope.ownerId, scope.sessionId, binding,
+      creation?.title ?? (creation ? provisionalTitle(creation.question) : "新研究"), creation?.requestId ?? null, creation?.fingerprint ?? null,
+      creation?.question ?? null, creation && !creation.title ? "automatic" : "manual", creation && !creation.title ? "pending" : "ready"]);
+  }
+  async createdResearch(ownerId: string, requestId: string): Promise<CreatedResearch | undefined> {
+    const row = (await this.pool.query("SELECT session_id,creation_fingerprint FROM web_sessions WHERE owner_id=$1 AND creation_request_id=$2", [ownerId, requestId])).rows[0];
+    return row ? { sessionId: row.session_id, fingerprint: row.creation_fingerprint } : undefined;
+  }
+  async pendingTitle(scope: FileScope): Promise<string | undefined> {
+    const row = (await this.pool.query("SELECT initial_question FROM web_sessions WHERE owner_id=$1 AND session_id=$2 AND title_source='automatic' AND title_status='pending'", [scope.ownerId, scope.sessionId])).rows[0];
+    return row?.initial_question ?? undefined;
+  }
+  async finishTitle(scope: FileScope, question: string, title?: string) {
+    // 用户在生成期间重命名后，条件更新不会覆盖手动名称。
+    await this.writer().query(`UPDATE web_sessions SET title=COALESCE($4,title),title_status=$5,updated_at=clock_timestamp()
+      WHERE owner_id=$1 AND session_id=$2 AND initial_question=$3 AND title_source='automatic' AND title_status='pending'`,
+    [scope.ownerId, scope.sessionId, question, title ?? null, title ? "ready" : "failed"]);
   }
   async binding(scope: FileScope) {
     const result = await this.pool.query("SELECT binding FROM web_sessions WHERE owner_id=$1 AND session_id=$2", [scope.ownerId, scope.sessionId]);
@@ -81,3 +103,5 @@ export class PostgresWebStore implements WebStore {
     finally { client.release(this.signal.aborted); }
   }
 }
+
+export function provisionalTitle(question: string) { return question.trim().replace(/\s+/g, " ").slice(0, 80); }

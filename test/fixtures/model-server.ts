@@ -76,7 +76,7 @@ function responses(body: Wire, tool: boolean, answer: string) {
 
 export function modelServer() {
   const requests: { url: string; headers: Headers; body: Wire }[] = [];
-  const state = { failures: 0, status: 503, noTools: false, discoveryStatus: 200, price: "0", streamError: false, invalidTool: false };
+  const state = { failures: 0, status: 503, noTools: false, discoveryStatus: 200, price: "0", streamError: false, invalidTool: false, title: "Agent 最新发展与公开证据", titleError: false };
   const toolCalls: { name: string; args: Wire }[] = [];
   const toolBatches: { name: string; args: Wire }[][] = [];
   const network: NetworkDependencies = {
@@ -84,6 +84,13 @@ export function modelServer() {
     send: async request => {
       const body = request.method === "GET" ? {} : JSON.parse(await request.text()) as Wire;
       requests.push({ url: request.url, headers: request.headers, body });
+      const titleRequest = JSON.stringify(body.system ?? body.instructions ?? (body.messages ?? body.input)?.filter((message: Wire) => ["system", "developer"].includes(message.role)) ?? "").includes("Generate a concise, neutral research topic title");
+      if (titleRequest) {
+        const answer = state.titleError ? "invalid title JSON" : JSON.stringify({ title: state.title });
+        if (new URL(request.url).pathname.endsWith("/messages")) return anthropic(body, false, answer);
+        if (new URL(request.url).pathname.endsWith("/responses")) return responses(body, false, answer);
+        return completions(body, false, answer);
+      }
       if (request.method === "GET") return Response.json({ data: [{
         id: "mock:free", name: "Mock free", context_length: 128_000,
         top_provider: { max_completion_tokens: 4096 },

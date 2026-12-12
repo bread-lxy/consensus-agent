@@ -73,6 +73,9 @@ export class ConsensusClient {
   updateConnection(connectionId: string, draft: ConnectionDraft, expectedUpdatedAt: string, signal?: AbortSignal) { return this.json<PublicConnection>(`/models/connections/${segment(connectionId)}`, "PUT", { draft, expectedUpdatedAt }, signal); }
   deleteConnection(connectionId: string, signal?: AbortSignal) { return this.json<void>(`/models/connections/${segment(connectionId)}`, "DELETE", undefined, signal); }
   createSession(input: CreateSessionInput, signal?: AbortSignal) { return this.json<SessionView>("/sessions", "POST", input, signal); }
+  startResearch(input: import("@consensus/web-contracts").StartResearchInput, signal?: AbortSignal) {
+    return this.json<import("@consensus/web-contracts").StartedResearch>("/research", "POST", input, signal);
+  }
   sessions(archived = false, offset = 0, signal?: AbortSignal) { return this.json<import("@consensus/web-contracts").Page<import("@consensus/web-contracts").SessionSummary>>(`/sessions?archived=${archived}&offset=${offset}`, "GET", undefined, signal); }
   sessionMetadata(sessionId: string) { return this.json<import("@consensus/web-contracts").SessionSummary>(`/sessions/${segment(sessionId)}/metadata`); }
   updateSession(sessionId: string, input: { title?: string; archived?: boolean }) { return this.json<import("@consensus/web-contracts").SessionSummary>(`/sessions/${segment(sessionId)}/metadata`, "PUT", input); }

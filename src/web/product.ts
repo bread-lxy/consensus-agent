@@ -28,18 +28,19 @@ export class ProductService {
     return Boolean((await this.pool.query("SELECT to_regclass($1) AS relation", [table])).rows[0].relation);
   }
   async list(ownerId: string, archived: boolean, offset: number, limit: number) {
-    const rows = (await this.pool.query(`SELECT w.session_id,w.title,w.archived,GREATEST(w.updated_at,s.updated_at) AS updated_at,
+    const rows = (await this.pool.query(`SELECT w.session_id,w.title,w.title_status,w.archived,GREATEST(w.updated_at,s.updated_at) AS updated_at,
       CASE WHEN s.run->>'status'='running' AND NOT EXISTS(SELECT 1 FROM web_requests r WHERE r.owner_id=w.owner_id AND r.session_id=w.session_id AND r.status='active')
         THEN 'interrupted' ELSE s.run->>'status' END AS status
       FROM web_sessions w JOIN research_sessions s ON s.owner_id=w.owner_id AND s.id=w.session_id
       WHERE w.owner_id=$1 AND w.archived=$2 ORDER BY GREATEST(w.updated_at,s.updated_at) DESC,w.session_id DESC LIMIT $3 OFFSET $4`, [ownerId, archived, limit + 1, offset])).rows;
-    return { items: rows.slice(0, limit).map((row): SessionSummary => ({ sessionId: row.session_id, title: row.title, archived: row.archived, updatedAt: date(row.updated_at), status: row.status })), nextOffset: rows.length > limit ? offset + limit : null };
+    return { items: rows.slice(0, limit).map((row): SessionSummary => ({ sessionId: row.session_id, title: row.title, titleStatus: row.title_status, archived: row.archived, updatedAt: date(row.updated_at), status: row.status })), nextOffset: rows.length > limit ? offset + limit : null };
   }
   async metadata(ownerId: string, sessionId: string, input: z.infer<typeof SessionMetadataSchema>) {
-    const row = (await this.pool.query(`UPDATE web_sessions SET title=COALESCE($3,title),archived=COALESCE($4,archived),updated_at=clock_timestamp()
-      WHERE owner_id=$1 AND session_id=$2 RETURNING session_id,title,archived,updated_at`, [ownerId, sessionId, input.title ?? null, input.archived ?? null])).rows[0];
+    const row = (await this.pool.query(`UPDATE web_sessions SET title=COALESCE($3,title),archived=COALESCE($4,archived),updated_at=clock_timestamp(),
+      title_source=CASE WHEN $3 IS NOT NULL THEN 'manual' ELSE title_source END,title_status=CASE WHEN $3 IS NOT NULL THEN 'ready' ELSE title_status END
+      WHERE owner_id=$1 AND session_id=$2 RETURNING session_id,title,title_status,archived,updated_at`, [ownerId, sessionId, input.title ?? null, input.archived ?? null])).rows[0];
     if (!row) throw missing();
-    return { sessionId: row.session_id, title: row.title, archived: row.archived, updatedAt: date(row.updated_at), status: null } satisfies SessionSummary;
+    return { sessionId: row.session_id, title: row.title, titleStatus: row.title_status, archived: row.archived, updatedAt: date(row.updated_at), status: null } satisfies SessionSummary;
   }
   async imports(ownerId: string): Promise<ModelImport[]> {
     return (await this.pool.query("SELECT id,name,draft,issue,imported_at FROM web_model_imports WHERE owner_id=$1 ORDER BY created_at,id", [ownerId])).rows
@@ -102,9 +103,9 @@ export class ProductService {
   async routes(api: FastifyInstance, identity: (request: FastifyRequest) => Identity) {
     api.get("/sessions/:sessionId/metadata", async request => {
       const { sessionId } = z.object({ sessionId: Id }).parse(request.params);
-      const row = (await this.pool.query("SELECT session_id,title,archived,updated_at FROM web_sessions WHERE owner_id=$1 AND session_id=$2", [identity(request).ownerId, sessionId])).rows[0];
+      const row = (await this.pool.query("SELECT session_id,title,title_status,archived,updated_at FROM web_sessions WHERE owner_id=$1 AND session_id=$2", [identity(request).ownerId, sessionId])).rows[0];
       if (!row) throw missing();
-      return { sessionId: row.session_id, title: row.title, archived: row.archived, updatedAt: date(row.updated_at), status: null } satisfies SessionSummary;
+      return { sessionId: row.session_id, title: row.title, titleStatus: row.title_status, archived: row.archived, updatedAt: date(row.updated_at), status: null } satisfies SessionSummary;
     });
     api.get("/sessions", request => {
       const input = PageQuery.extend({ archived: z.enum(["true", "false"]).default("false") }).parse(request.query);

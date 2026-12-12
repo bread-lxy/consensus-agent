@@ -1,5 +1,5 @@
 import { createWebApp, type WebAppOptions } from "../../src/web/app.js";
-import type { ModelBinding, WebRequest, WebStore } from "../../src/web/store.js";
+import { provisionalTitle, type ModelBinding, type WebRequest, type WebStore, type ResearchCreation } from "../../src/web/store.js";
 import { WebError } from "../../src/web/errors.js";
 import type { FileScope } from "../../src/research/file-store.js";
 import { MemoryFileStore } from "../../src/research/file-store.js";
@@ -13,9 +13,22 @@ import { listPresets } from "../../src/models/catalog.js";
 
 export class MemoryWebStore implements WebStore {
   readonly bindings = new Map<string, ModelBinding>(); readonly requests = new Map<string, WebRequest>();
+  readonly creations = new Map<string, { sessionId: string; fingerprint: string }>();
+  readonly titles = new Map<string, { question?: string; title: string; status: string; manual: boolean }>();
   key(scope: FileScope) { return JSON.stringify([scope.ownerId, scope.sessionId]); }
   async start() { for (const request of this.requests.values()) if (request.status === "active") request.status = "interrupted"; }
-  async bind(scope: FileScope, binding: ModelBinding) { this.bindings.set(this.key(scope), structuredClone(binding)); }
+  async bind(scope: FileScope, binding: ModelBinding, creation?: ResearchCreation) {
+    this.bindings.set(this.key(scope), structuredClone(binding));
+    if (creation) this.creations.set(scope.ownerId + creation.requestId, { sessionId: scope.sessionId, fingerprint: creation.fingerprint });
+    this.titles.set(this.key(scope), { question: creation?.question, title: creation?.title ?? (creation ? provisionalTitle(creation.question) : "新研究"),
+      status: creation && !creation.title ? "pending" : "ready", manual: !creation || Boolean(creation.title) });
+  }
+  async createdResearch(ownerId: string, requestId: string) { return this.creations.get(ownerId + requestId); }
+  async pendingTitle(scope: FileScope) { const title = this.titles.get(this.key(scope)); return title?.status === "pending" && !title.manual ? title.question : undefined; }
+  async finishTitle(scope: FileScope, question: string, value?: string) {
+    const title = this.titles.get(this.key(scope));
+    if (title && !title.manual && title.status === "pending" && title.question === question) { title.status = value ? "ready" : "failed"; if (value) title.title = value; }
+  }
   async binding(scope: FileScope) { return this.bindings.get(this.key(scope)); }
   async request(scope: FileScope, requestId: string) { return structuredClone(this.requests.get(this.key(scope) + requestId)); }
   async claim(request: WebRequest) {

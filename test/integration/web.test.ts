@@ -26,7 +26,7 @@ const sessions = new PostgresSessionStore(pool), server = modelServer(), cipher 
 const models = new ModelService(new ModelRepository(pool), cipher, { network: server.network });
 before(async () => {
   await admin.query("CREATE SCHEMA " + schema);
-  for (const file of ["001_models.sql", "002_research_sessions.sql", "003_web.sql", "003_web.sql"]) await pool.query(await readFile(new URL("../../migrations/" + file, import.meta.url), "utf8"));
+  for (const file of ["001_models.sql", "002_research_sessions.sql", "003_web.sql", "003_web.sql", "004_web_product.sql", "005_web_research_start.sql"]) await pool.query(await readFile(new URL("../../migrations/" + file, import.meta.url), "utf8"));
 });
 after(async () => { await pool.end(); await admin.query("DROP SCHEMA " + schema + " CASCADE"); await admin.end(); });
 

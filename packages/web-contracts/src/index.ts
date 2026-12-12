@@ -4,7 +4,7 @@ export const protocolVersion = 1 as const;
 export interface Account { id: string; username: string | null; legacy: boolean }
 export interface AccountSession { authenticated: boolean; user: Account | null; setupRequired: boolean; legacyAvailable: boolean }
 export interface ServiceHealth { status: "ok" | "standby" | "unavailable"; ready: boolean; commit: string; protocolVersion: 1; search: boolean; calculations: boolean }
-export interface SessionSummary { sessionId: string; title: string; archived: boolean; updatedAt: string; status: string | null }
+export interface SessionSummary { sessionId: string; title: string; archived: boolean; updatedAt: string; status: string | null; titleStatus?: "pending" | "ready" | "failed" }
 export interface Page<T> { items: T[]; nextOffset: number | null }
 export interface ModelImport { id: string; name: string; draft: ConnectionDraft | null; issue: string | null; importedAt: string | null }
 export interface LegacySummary { id: string; title: string; status: string; createdAt: string }
@@ -40,6 +40,11 @@ export const ResearchContextSchema = z.strictObject({
 });
 export const CreateSessionSchema = z.strictObject({ selection: ModelSelectionSchema, context: ResearchContextSchema.optional() });
 export type CreateSessionInput = z.infer<typeof CreateSessionSchema>;
+export const StartResearchSchema = CreateSessionSchema.extend({
+  requestId: Id, question: z.string().trim().min(1).max(120000), title: z.string().trim().min(1).max(160).optional(),
+});
+export type StartResearchInput = z.infer<typeof StartResearchSchema>;
+export interface StartedResearch { sessionId: string; requestId: string }
 export const ChatSchema = z.strictObject({ sessionId: Id, requestId: Id, message: z.string().trim().min(1).max(120000) });
 export type ChatInput = z.infer<typeof ChatSchema>;
 export const ResumeSchema = z.strictObject({ requestId: Id, runId: z.string().min(1) });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, Plus, Settings, LogOut, Archive, History, ArrowUpRight } from "lucide-react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
@@ -7,7 +7,7 @@ import { AccountContext } from "./account";
 import { AuthPage } from "./AuthPage";
 import { ShellLayout } from "./layout";
 import { ErrorNotice, Loading } from "./components";
-import { messageOf, statusLabels } from "./model";
+import { informationCutoff as cutoffValue, localDateTime, messageOf, statusLabels } from "./model";
 import { ModelSettings, Preferences } from "./settings";
 import { Research } from "./research";
 import { LegacyResearch } from "./legacy";
@@ -48,25 +48,37 @@ export function App() {
 }
 function ResearchList({ archived = false }: { archived?: boolean }) {
   const [offset, setOffset] = useState(0);
-  const rows = useQuery({ queryKey: ["sessions", archived, offset], queryFn: () => client.sessions(archived, offset) });
+  const rows = useQuery({ queryKey: ["sessions", archived, offset], queryFn: () => client.sessions(archived, offset),
+    refetchInterval: query => query.state.data?.items.some(item => item.titleStatus === "pending" || item.status === "running") ? 3000 : false });
   return <section className="pi-page"><header className="pi-heading"><div><span className="eyebrow">研究工作台</span><h1>{archived ? "已归档研究" : "研究会话"}</h1><p>从公开证据出发，检查共识、分歧与验证方向。</p></div><Link className="button" to="/new"><Plus size={16} />新建研究</Link></header>
     {rows.isPending ? <Loading /> : rows.isError ? <ErrorNotice message={messageOf(rows.error)} retry={() => void rows.refetch()} /> : <>{rows.data.items.length ? <div className="pi-list">{rows.data.items.map(row => <Link className="pi-list-item" to={`/research/${row.sessionId}`} key={row.sessionId}><div><h2>{row.title}</h2><span className="muted">{statusLabels[row.status ?? ""] ?? "尚未开始"} · {new Date(row.updatedAt).toLocaleString()}</span></div><ArrowUpRight size={18} /></Link>)}</div> : <div className="pi-empty"><BookOpen size={32} /><h2>{archived ? "没有已归档的研究" : "开始一项研究"}</h2><p>写下问题、范围和决策用途，研究过程中可以检查证据与计算结果。</p></div>}
     <div className="pi-actions"><button disabled={!offset} onClick={() => setOffset(Math.max(0, offset - 30))}>上一页</button><button disabled={rows.data.nextOffset === null} onClick={() => setOffset(rows.data.nextOffset!)}>下一页</button></div></>}
   </section>;
 }
-function NewResearch() {
+export function NewResearch() {
   const models = useQuery({ queryKey: ["models"], queryFn: () => client.connections() });
-  const [selection, setSelection] = useState("auto"), [title, setTitle] = useState(""), [purpose, setPurpose] = useState(""), [scope, setScope] = useState("");
+  const [selection, setSelection] = useState("auto"), [question, setQuestion] = useState(""), [title, setTitle] = useState(""), [purpose, setPurpose] = useState(""), [scope, setScope] = useState("");
+  const [informationCutoff, setCutoff] = useState(localDateTime), [language, setLanguage] = useState("");
+  const submission = useRef<{ fingerprint: string; requestId: string } | null>(null);
   const navigate = useNavigate(), queries = useQueryClient();
   const create = useMutation({ mutationFn: async () => {
-    const session = await client.createSession({ selection: selection === "auto" ? { mode: "auto" } : { mode: "explicit", connectionId: selection }, context: { purpose, scope } });
-    await client.updateSession(session.sessionId, { title: title.trim() || "新研究" }); return session;
+    const input = { selection: selection === "auto" ? { mode: "auto" as const } : { mode: "explicit" as const, connectionId: selection },
+      question: question.trim(), title: title.trim() || undefined, context: { purpose, scope, informationCutoff: cutoffValue(informationCutoff),
+        outputPreference: language ? `本次研究的回答和报告使用${language === "zh" ? "中文" : "English"}。` : undefined } };
+    const fingerprint = JSON.stringify(input);
+    if (submission.current?.fingerprint !== fingerprint) submission.current = { fingerprint, requestId: crypto.randomUUID() };
+    return client.startResearch({ ...input, requestId: submission.current.requestId });
   }, onSuccess: session => { void queries.invalidateQueries({ queryKey: ["sessions"] }); navigate(`/research/${session.sessionId}`); } });
-  return <section className="pi-page pi-form-page"><span className="eyebrow">新的研究任务</span><h1>明确研究问题</h1><p className="muted">研究内容与决策用途由你决定。创建会话后，在对话中发送具体问题。</p>
-    <form className="form-stack" onSubmit={event => { event.preventDefault(); create.mutate(); }}><label className="field">研究名称<input value={title} onChange={event => setTitle(event.target.value)} maxLength={160} required placeholder="这项研究要回答什么问题" /></label>
+  return <section className="pi-page pi-form-page"><span className="eyebrow">新的研究任务</span><h1>明确研究问题</h1><p className="muted">写下问题后即可开始研究。研究过程中可以查看进度、补充要求与检查材料。</p>
+    <form className="form-stack" onSubmit={event => { event.preventDefault(); if (!create.isPending && question.trim()) create.mutate(); }}>
+    <label className="field">研究问题<textarea value={question} onChange={event => setQuestion(event.target.value)} maxLength={120000} required rows={5} placeholder="这项研究要回答什么问题" /></label>
+    <label className="field">研究名称（可选）<input value={title} onChange={event => setTitle(event.target.value)} maxLength={160} placeholder="留空时自动生成标题" /></label>
     <label className="field">研究用途<textarea value={purpose} onChange={event => setPurpose(event.target.value)} maxLength={12000} placeholder="希望据此作出什么判断或决策" /></label><label className="field">研究范围<textarea value={scope} onChange={event => setScope(event.target.value)} maxLength={12000} placeholder="时间、对象、地区与需要排除的范围" /></label>
+    <label className="field">信息截止时间（可选）<input type="datetime-local" value={informationCutoff} onChange={event => setCutoff(event.target.value)} /></label>
+    <p className="muted">按本机时区填写，用于限定本次研究可使用的信息。</p>
+    <label className="field">报告语言<select value={language} onChange={event => setLanguage(event.target.value)}><option value="">跟随表达偏好</option><option value="zh">中文</option><option value="en">English</option></select></label>
     <label className="field">模型<select value={selection} onChange={event => setSelection(event.target.value)}><option value="auto">自动选择：默认连接或平台体验模型</option>{models.data?.filter(model => model.enabled).map(model => <option value={model.id} key={model.id}>{model.name} · {model.modelId}</option>)}</select></label>
-    {models.isError && <ErrorNotice message={messageOf(models.error)} />}{create.isError && <ErrorNotice message={messageOf(create.error)} />}<button className="button button-primary" disabled={create.isPending}>{create.isPending ? "正在创建…" : "创建研究会话"}</button></form>
+    {models.isError && <ErrorNotice message={messageOf(models.error)} />}{create.isError && <ErrorNotice message={messageOf(create.error)} />}<button className="button button-primary" disabled={create.isPending || !question.trim()}>{create.isPending ? "正在开始研究…" : "开始研究"}</button></form>
   </section>;
 }
-function Guide() { return <article className="pi-page pi-form-page"><span className="eyebrow">使用说明</span><h1>研究与证据</h1><p>在模型设置中配置并验证模型连接，然后创建研究会话，填写研究范围和用途。对话支持持续追问。</p><h2>过程与审批</h2><p>回答和工具进度会持续显示。需要授权或增加预算时，页面显示审批请求，由你选择批准或拒绝。停止按钮会取消当前运行并保存已有材料。</p><h2>恢复与材料</h2><p>关闭网页后研究继续执行，重新打开会话可以查看当前状态。服务重启后，点击恢复研究继续处理。材料正文、引用位置和计算文件都可以从材料面板查看。</p><h2>历史研究</h2><p>主分支创建的研究可在历史研究中查看报告、证据和图表。新的研究使用当前 Agent。</p></article>; }
+function Guide() { return <article className="pi-page pi-form-page"><span className="eyebrow">使用说明</span><h1>研究与证据</h1><p>在模型设置中配置并验证模型连接，填写研究问题、范围和用途后点击开始研究。名称留空时自动生成标题，也可以手动命名。信息截止时间可以单独设置，对话支持持续追问。</p><h2>过程与审批</h2><p>回答和工具进度会持续显示。需要授权或增加预算时，页面显示审批请求，由你选择批准或拒绝。停止按钮会取消当前运行并保存已有材料。</p><h2>恢复与材料</h2><p>关闭网页后研究继续执行，重新打开会话可以查看当前状态。服务重启后，点击恢复研究继续处理。材料正文、引用位置和计算文件都可以从材料面板查看。</p><h2>历史研究</h2><p>主分支创建的研究可在历史研究中查看报告、证据和图表。新的研究使用当前 Agent。</p></article>; }

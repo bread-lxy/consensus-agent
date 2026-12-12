@@ -4,7 +4,7 @@ import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import { fastifySSE } from "@fastify/sse";
 import { z } from "zod";
-import { CancelSchema, ChatSchema, ConnectionDraftSchema, CreateSessionSchema, DecisionSchema, DiscoverySchema, Id, PreferencesSchema, ResumeSchema } from "@consensus/web-contracts";
+import { CancelSchema, ChatSchema, ConnectionDraftSchema, CreateSessionSchema, StartResearchSchema, DecisionSchema, DiscoverySchema, Id, PreferencesSchema, ResumeSchema } from "@consensus/web-contracts";
 import { OwnerId } from "../models/types.js";
 import type { ResearchSessionService } from "../sessions/service.js";
 import { WebCoordinator, type RunOptions, type WebModels } from "./coordinator.js";
@@ -130,6 +130,7 @@ export async function createWebApp(options: WebAppOptions) {
       await models.deleteConnection(identity(request).ownerId, ConnectionParams.parse(request.params).connectionId); return reply.code(204).send();
     });
     api.post("/sessions", request => coordinator.create(identity(request).ownerId, CreateSessionSchema.parse(request.body)));
+    api.post("/research", async (request, reply) => reply.code(201).send(await coordinator.startResearch(identity(request).ownerId, StartResearchSchema.parse(request.body))));
     api.get("/sessions/:sessionId", request => coordinator.view(scope(request)));
     api.get("/sessions/:sessionId/messages", request => coordinator.history(scope(request)));
     api.get("/sessions/:sessionId/events", { sse: "manual" }, async (request, reply) => {
