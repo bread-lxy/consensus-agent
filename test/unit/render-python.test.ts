@@ -24,10 +24,11 @@ function transport(handler?: (url: URL, init: RequestInit) => Promise<Response |
     assert.equal(init.redirect, "error");
     const custom = await handler?.(target, init); if (custom) return custom;
     if (init.method === "DELETE") return new Response(null, { status: 204 });
+    if (target.pathname.endsWith("/heartbeat")) return new Response(null, { status: 204 });
     if (target.pathname.endsWith("/run")) return Response.json({ text: "42" });
     if (target.pathname.includes("/input/")) return new Response(null, { status: 204 });
     if (target.pathname.includes("/files/")) return new Response("value\n42\n");
-    return Response.json({ protocol: "consensus-python/1", expiresAt: new Date(Date.now() + 300_000).toISOString() }, { status: 201 });
+    return Response.json({ protocol: "consensus-python/1", expiresAt: new Date(Date.now() + 30_000).toISOString(), leaseSeconds: 30 }, { status: 201 });
   };
   return { calls, send };
 }
@@ -118,5 +119,48 @@ test("进度回调异常仍执行远端清理", async () => {
   const probe = observer(), net = transport();
   await assert.rejects(createRenderPythonRunner(config, undefined, net.send)({ code: "pass", materials: [], outputFiles: [] }, undefined,
     phase => { if (phase === "cleaning_up") throw new Error("subscriber unavailable"); }, probe.value), /subscriber unavailable/);
+  assert.deepEqual(probe.cleanup, ["delete_accepted"]);
+});
+
+test("长计算续期运行许可，结束后停止续期并等待远端清理", async () => {
+  let finish: ((response: Response) => void) | undefined;
+  const probe = observer(), net = transport(async (url, init) => {
+    if (url.pathname.endsWith("/run")) return new Promise<Response>(resolve => { finish = resolve; });
+    if (url.pathname.endsWith("/heartbeat")) {
+      assert.equal(init.signal?.aborted, false);
+      finish!(Response.json({ text: "renewed" }));
+    }
+    return undefined;
+  });
+  const result = await createRenderPythonRunner(config, undefined, net.send)({ code: "pass", materials: [], outputFiles: [] }, undefined, undefined, probe.value);
+  assert.equal(result.text, "renewed");
+  assert.equal((net.calls[0]!.init.headers as Record<string, string>)["X-Compute-Lease"], "renewable");
+  const renewal = net.calls.find(call => call.url.pathname.endsWith("/heartbeat"))!;
+  assert.ok(renewal); assert.equal(renewal.init.signal?.aborted, true);
+  assert.equal(net.calls.at(-1)!.init.method, "DELETE");
+  assert.deepEqual(probe.cleanup, ["delete_accepted"]);
+});
+
+test("连续续期失败会中断计算，使用独立信号删除远端任务", async () => {
+  const probe = observer(), net = transport(async (url, init) => {
+    if (url.pathname.endsWith("/run")) return new Promise<Response>((_resolve, reject) => {
+      init.signal!.addEventListener("abort", () => reject(init.signal!.reason), { once: true });
+    });
+    if (url.pathname.endsWith("/heartbeat")) return new Response(null, { status: 503 });
+    if (init.method === "DELETE") assert.equal(init.signal?.aborted, false);
+    return undefined;
+  });
+  await assert.rejects(createRenderPythonRunner(config, undefined, net.send)({ code: "pass", materials: [], outputFiles: [] }, undefined, undefined, probe.value), /SANDBOX_LEASE_LOST/);
+  assert.equal(net.calls.filter(call => call.url.pathname.endsWith("/heartbeat")).length, 2);
+  assert.equal(net.calls.at(-1)!.init.method, "DELETE");
+  assert.deepEqual(probe.cleanup, ["delete_accepted"]);
+});
+
+test("计算服务没有确认续期协议时不执行代码，并清理已经创建的任务", async () => {
+  const probe = observer(), net = transport(async (url, init) => init.method === "PUT" && !url.pathname.includes("/input/")
+    ? Response.json({ protocol: "consensus-python/1", expiresAt: new Date(Date.now() + 300_000).toISOString() }, { status: 201 }) : undefined);
+  await assert.rejects(createRenderPythonRunner(config, undefined, net.send)({ code: "pass", materials: [], outputFiles: [] }, undefined, undefined, probe.value));
+  assert.equal(net.calls.some(call => call.url.pathname.endsWith("/run")), false);
+  assert.equal(net.calls.at(-1)!.init.method, "DELETE");
   assert.deepEqual(probe.cleanup, ["delete_accepted"]);
 });

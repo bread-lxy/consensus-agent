@@ -42,7 +42,8 @@ Neon Object Storage 当前支持 Ohio、N. Virginia、Frankfurt、Singapore 区�
 | 接口 | 行为 |
 |---|---|
 | `GET /health` | 隔离自检通过后提供协议、提交和资源配置 |
-| `PUT /v1/jobs/:id` | 预留唯一计算名额；300 秒后自动清理 |
+| `PUT /v1/jobs/:id` | 预留唯一计算名额；后端通过 `X-Compute-Lease: renewable` 请求 30 秒运行许可 |
+| `POST /v1/jobs/:id/heartbeat` | 后端每 5 秒续期；超过 30 秒未续期则终止计算并清理，总有效期最多 300 秒 |
 | `PUT /v1/jobs/:id/input/:name` | 逐块上传所选材料；只允许材料 ID 文件名与 manifest |
 | `POST /v1/jobs/:id/run` | 单次运行代码；重复运行返回冲突 |
 | `GET /v1/jobs/:id/files/:name` | 执行结束后读取普通文件，拒绝符号链接和超量文件 |
@@ -52,7 +53,7 @@ Neon Object Storage 当前支持 Ohio、N. Virginia、Frankfurt、Singapore 区�
 
 适配器在创建请求前把计算 ID 保存到会话记录。创建响应丢失、用户取消或后端连接中断时，仍能清理明确的远端任务。已删除 ID 会暂时拒绝迟到的创建请求。进程中断后，后台维护使用同一接口重试未确认的删除。浏览器 SSE 断开仍只停止订阅，不会触发上述计算连接中断。
 
-计算过程中，服务每秒写入 JSON 允许的前导空白，计算结束后发送结果对象。持续写入用于让反向代理检测连接中断；写入失败后取消执行、等待 NsJail 和子进程退出，再释放计算名额。客户端持续读取整个响应，保留原有 JSON 结果结构与容量检查。
+从上传材料到保存输出文件，后端每 5 秒通过独立认证请求续期运行许可。30 秒没有续期时，服务终止 NsJail 和子进程、清理文件并释放名额；续期不能超过原有 300 秒绝对上限。显式取消立即调用删除接口。连续续期失败会中断调用并执行删除；退出时先停止续期，再等待清理。该机制处理反向代理继续保留连接的情况。旧客户端未请求续期许可时，仍使用原有 300 秒有效期；新客户端要求创建响应确认 `leaseSeconds: 30`。
 
 原 OpenSandbox 使用 `RESEARCH_COMPUTE_PROVIDER=opensandbox` 与原有 `OPENSANDBOX_*` 配置，接口和资源设置保持原样。`deploy/oracle/` 保留为可选自建配置，当前部署不需要 Oracle 账户。
 

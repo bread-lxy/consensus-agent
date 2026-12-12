@@ -5,7 +5,6 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hmac
-import json
 import os
 import re
 import stat
@@ -25,7 +24,9 @@ OUTPUT_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,70}\.(txt|csv|json|md|pn
 @dataclass
 class Job:
     id: str
+    leased: bool = False
     expires: float = field(default_factory=lambda: time.time() + 300)
+    deadline: float = field(default_factory=lambda: time.time() + 300)
     phase: str = 'preparing'
     bytes: int = 0
     operation: asyncio.Task | None = None
@@ -54,8 +55,11 @@ class Manager:
         return self.job
 
     async def expire(self, job):
-        await asyncio.sleep(max(0, job.expires - time.time()))
-        await self.remove(job.id)
+        while True:
+            await asyncio.sleep(max(0, job.expires - time.time()))
+            if time.time() >= job.expires:
+                await self.remove(job.id)
+                return
 
     async def remove(self, id):
         async with self.removal:
@@ -128,10 +132,14 @@ def create_app(key: str):
     async def health(_request):
         return web.json_response({'ok': True, 'protocol': PROTOCOL, 'isolation': 'nsjail',
                                   'memoryMB': 512, 'pythonAddressSpaceMiB': 384,
+                                  'leaseSeconds': 30,
                                   'commit': os.environ.get('CONSENSUS_COMPUTE_RELEASE') or os.environ.get('RENDER_GIT_COMMIT', '')})
 
     async def create(request):
         id = request.match_info['id']
+        lease = request.headers.get('X-Compute-Lease')
+        if lease not in (None, 'renewable'):
+            raise web.HTTPBadRequest()
         if id in manager.retired and manager.retired[id] > time.monotonic():
             raise web.HTTPGone()
         if manager.job:
@@ -141,10 +149,24 @@ def create_app(key: str):
             if len(manager.retired) >= 4096:
                 raise web.HTTPServiceUnavailable()
         isolation.reset_workspace()
-        job = manager.job = Job(id)
+        job = manager.job = Job(id, leased=lease == 'renewable')
+        if job.leased:
+            job.expires = time.time() + 30
         job.timer = asyncio.create_task(manager.expire(job))
         return web.json_response({'protocol': PROTOCOL,
+            **({'leaseSeconds': 30} if job.leased else {}),
             'expiresAt': datetime.fromtimestamp(job.expires, timezone.utc).isoformat().replace('+00:00', 'Z')}, status=201)
+
+    async def renew(request):
+        job = manager.get(request.match_info['id'])
+        if not job.leased:
+            raise web.HTTPConflict()
+        if time.time() >= job.expires:
+            await remove(job.id)
+            raise web.HTTPGone()
+        # 续期不超过原有 300 秒绝对上限，迟到的请求不能恢复已清理的任务。
+        job.expires = min(job.deadline, time.time() + 30)
+        return web.Response(status=204)
 
     async def upload(request):
         job = manager.get(request.match_info['id'])
@@ -181,42 +203,15 @@ def create_app(key: str):
             raise web.HTTPConflict()
         job.phase = 'running'
         job.operation = asyncio.current_task()
-        heartbeat = None
         try:
             async with asyncio.timeout(30):
                 payload = await request.json()
             if not isinstance(payload, dict) or set(payload) != {'code'} or not isinstance(payload['code'], str) or not 1 <= len(payload['code']) <= 30_000:
                 raise web.HTTPBadRequest()
-            response = web.StreamResponse(headers={
-                'Content-Type': 'application/json', 'Cache-Control': 'no-store, no-transform',
-                'X-Accel-Buffering': 'no',
-            })
-            await response.prepare(request)
-            handler = asyncio.current_task()
-
-            async def keep_connection():
-                try:
-                    while True:
-                        # JSON 允许前导空白；持续写入让代理及时发现下游连接中断。
-                        await response.write(b'\n')
-                        await asyncio.sleep(1)
-                except OSError:
-                    if not handler.cancelling():
-                        handler.cancel()
-
-            heartbeat = asyncio.create_task(keep_connection())
             result = await isolation.execute(payload['code'])
-            heartbeat.cancel()
-            await asyncio.gather(heartbeat, return_exceptions=True)
-            heartbeat = None
             job.phase = 'finished'
-            await response.write(json.dumps(result).encode('utf-8'))
-            await response.write_eof()
-            return response
+            return web.json_response(result)
         finally:
-            if heartbeat:
-                heartbeat.cancel()
-                await asyncio.gather(heartbeat, return_exceptions=True)
             job.operation = None
             if job.phase == 'running':
                 # A dropped backend connection stops NsJail in execute's finally block.
@@ -253,6 +248,7 @@ def create_app(key: str):
     app.on_shutdown.append(shutdown)
     app.router.add_get('/health', health)
     app.router.add_put('/v1/jobs/{id}', create)
+    app.router.add_post('/v1/jobs/{id}/heartbeat', renew)
     app.router.add_put('/v1/jobs/{id}/input/{name}', upload)
     app.router.add_post('/v1/jobs/{id}/run', run)
     app.router.add_get('/v1/jobs/{id}/files/{name}', download)

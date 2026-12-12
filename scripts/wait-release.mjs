@@ -9,7 +9,7 @@ while (Date.now() < deadline) {
   try {
     const response = await fetch(url, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15_000) });
     const health = await response.json();
-    const compatible = compute ? health.ok === true && health.protocol === "consensus-python/1" && health.isolation === "nsjail"
+    const compatible = compute ? health.ok === true && health.protocol === "consensus-python/1" && health.isolation === "nsjail" && health.leaseSeconds === 30
       : health.ready === true && health.protocolVersion === 1 && health.search === true && health.calculations === true;
     if (response.ok && health.commit === commit && compatible) {
       console.log("后端提交、执行状态与研究服务配置已确认。"); process.exit(0);

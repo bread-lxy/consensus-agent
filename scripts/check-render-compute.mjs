@@ -10,8 +10,28 @@ const base = new URL(origin);
 assert.ok(base.protocol === "https:" || ["localhost", "127.0.0.1"].includes(base.hostname));
 const request = (path, init = {}) => fetch(new URL(path, base), { ...init, redirect: "error",
   headers: { Authorization: `Bearer ${key}`, ...init.headers }, signal: init.signal ?? AbortSignal.timeout(130_000) });
-const remove = async id => assert.equal((await request(`/v1/jobs/${id}`, { method: "DELETE" })).status, 204);
-const create = async id => assert.equal((await request(`/v1/jobs/${id}`, { method: "PUT" })).status, 201);
+const renewals = new Map();
+const remove = async id => {
+  const lease = renewals.get(id);
+  if (lease) { lease.stop.abort(); await lease.done; renewals.delete(id); }
+  assert.equal((await request(`/v1/jobs/${id}`, { method: "DELETE" })).status, 204);
+  if (lease?.error) throw lease.error;
+};
+const create = async (id, disconnected) => {
+  const response = await request(`/v1/jobs/${id}`, { method: "PUT", headers: { "X-Compute-Lease": "renewable" } });
+  assert.equal(response.status, 201); assert.equal((await response.json()).leaseSeconds, 30);
+  const stop = new AbortController(), signal = AbortSignal.any([stop.signal, ...(disconnected ? [disconnected] : [])]);
+  const lease = { stop, error: undefined, done: undefined };
+  lease.done = (async () => {
+    try {
+      for (;;) {
+        await delay(5000, undefined, { signal });
+        assert.equal((await request(`/v1/jobs/${id}/heartbeat`, { method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) })).status, 204);
+      }
+    } catch (error) { if (!signal.aborted) lease.error = error; }
+  })();
+  renewals.set(id, lease);
+};
 const run = (id, code, signal) => request(`/v1/jobs/${id}/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }), signal });
 
 async function check() {
@@ -22,6 +42,7 @@ async function check() {
   }
   assert.equal(health?.protocol, "consensus-python/1");
   assert.equal(health.isolation, "nsjail");
+  assert.equal(health.leaseSeconds, 30);
   assert.equal((await fetch(new URL(`/v1/jobs/${randomUUID()}`, base), { method: "PUT" })).status, 401);
 
   const id = randomUUID();
@@ -67,23 +88,25 @@ print('calculation-ok')`);
   } finally { await remove(id); }
   console.log("隔离、NumPy/Pandas/SciPy/Matplotlib、CSV/PNG、子进程退出与文件路径检查通过");
 
-  for (const mode of ["delete", "disconnect", "delete_disconnect"]) {
+  for (const mode of ["delete", "disconnect", "delete_disconnect", "lease_lost"]) {
     const job = randomUUID(), abort = new AbortController();
     try {
-      await create(job);
+      await create(job, abort.signal);
       // 收到响应头后继续读取；直到 DELETE 或断开信号结束这次计算。
       const running = run(job, "import time\nwhile True: time.sleep(0.1)", abort.signal).then(response => response.arrayBuffer()).catch(() => {});
       await delay(750);
       if (mode === "delete") await remove(job);
+      else if (mode === "lease_lost") renewals.get(job).stop.abort();
       else { abort.abort(); if (mode === "delete_disconnect") await remove(job); }
-      await running;
       const next = randomUUID(); let admitted = false;
-      for (let attempt = 0; attempt < 40; attempt++) {
+      const until = Date.now() + 45_000;
+      while (Date.now() < until) {
         const response = await request(`/v1/jobs/${next}`, { method: "PUT" });
         if (response.status === 201) { admitted = true; break; }
         assert.equal(response.status, 429); await delay(250);
       }
       assert.ok(admitted, `${mode} 后没有释放计算名额`);
+      abort.abort(); await running;
       await remove(next);
       assert.equal((await request(`/v1/jobs/${job}`, { method: "PUT" })).status, 410);
       console.log(`${mode} 释放计算名额并拒绝迟到请求`);

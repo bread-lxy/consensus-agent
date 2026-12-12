@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type { RenderComputeConfig } from "./config.js";
 import type { PythonInput, PythonObserver, PythonOutput, PythonPhase } from "./python.js";
@@ -6,7 +7,7 @@ import { ResearchError, ResourceCleanupError, sandboxFailure } from "./errors.js
 import { MAX_LOG_CHARS } from "./limits.js";
 
 const resultSchema = z.object({ text: z.string().max(MAX_LOG_CHARS), error: z.string().max(6000).optional() }).strict();
-const createdSchema = z.object({ protocol: z.literal("consensus-python/1"), expiresAt: z.string().datetime() }).strict();
+const createdSchema = z.object({ protocol: z.literal("consensus-python/1"), expiresAt: z.string().datetime(), leaseSeconds: z.literal(30) }).strict();
 
 /** 限制实际读取字节，不能只相信远端 Content-Length。 */
 async function readBytes(response: Response, maximum: number): Promise<Uint8Array> {
@@ -50,7 +51,9 @@ export async function deleteRenderCalculation(config: RenderComputeConfig, id: s
 
 export function createRenderPythonRunner(config: RenderComputeConfig, maximumFileBytes = 4 * 1024 * 1024, transport: typeof fetch = fetch) {
   return async (input: PythonInput, signal?: AbortSignal, onProgress?: (phase: PythonPhase) => void, observer?: PythonObserver): Promise<PythonOutput> => {
-    const deadline = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(120_000)]);
+    const leaseFailure = new AbortController(), leaseStop = new AbortController();
+    const deadline = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(120_000), leaseFailure.signal]);
+    let renewal: Promise<void> | undefined;
     deadline.throwIfAborted();
     const id = randomUUID(); let attempted = false, text = "";
     const progress = (phase: PythonPhase) => { if (!deadline.aborted) onProgress?.(phase); };
@@ -65,7 +68,24 @@ export function createRenderPythonRunner(config: RenderComputeConfig, maximumFil
       // 请求前保存 ID：即使创建响应丢失，取消和中断恢复也有明确的清理对象。
       await observer?.created?.(id, config.baseUrl, new Date(Date.now() + 420_000).toISOString());
       deadline.throwIfAborted(); attempted = true;
-      const created = createdSchema.parse(JSON.parse(Buffer.from(await readBytes(await call("", { method: "PUT" }), 4096)).toString()));
+      const created = createdSchema.parse(JSON.parse(Buffer.from(await readBytes(await call("", { method: "PUT", headers: { "X-Compute-Lease": "renewable" } }), 4096)).toString()));
+      const leaseSignal = AbortSignal.any([deadline, leaseStop.signal]);
+      // 独立请求续期；代理保留旧连接时，后端退出仍会使远端许可在 30 秒内失效。
+      renewal = (async () => {
+        try {
+          for (;;) {
+            await delay(5000, undefined, { signal: leaseSignal });
+            const renew = async () => {
+              const response = await request(config, id, "/heartbeat", { method: "POST",
+                signal: AbortSignal.any([leaseSignal, AbortSignal.timeout(8000)]) }, transport);
+              await response.body?.cancel();
+            };
+            try { await renew(); } catch { leaseSignal.throwIfAborted(); await renew(); }
+          }
+        } catch {
+          if (!leaseSignal.aborted) leaseFailure.abort(new ResearchError("SANDBOX_LEASE_LOST", "计算服务运行许可续期失败。", "检查计算服务连接后重新运行。"));
+        }
+      })();
       await observer?.created?.(id, config.baseUrl, created.expiresAt);
       progress("uploading");
       await upload("manifest.json", JSON.stringify(input.materials.map(material => ({
@@ -112,6 +132,8 @@ export function createRenderPythonRunner(config: RenderComputeConfig, maximumFil
       await observer?.interrupted(deadline.aborted ? deadline.reason : error, text);
       throw deadline.aborted ? deadline.reason : error;
     } finally {
+      leaseStop.abort();
+      await renewal;
       try { progress("cleaning_up"); } finally {
         if (!attempted) await observer?.cleanup("not_created");
         else {
@@ -120,7 +142,8 @@ export function createRenderPythonRunner(config: RenderComputeConfig, maximumFil
             try { await deleteRenderCalculation(config, id, cleanup, transport); }
             catch { cleanup.throwIfAborted(); await deleteRenderCalculation(config, id, cleanup, transport); }
           } catch {
-            const error = new ResourceCleanupError("SANDBOX_CLEANUP_UNCONFIRMED", "未能确认计算进程与临时文件清理完成；服务端另有 300 秒到期清理。", "暂停继续计算并请管理员检查计算服务状态。");
+            const expiry = renewal ? "运行许可在停止续期 30 秒后失效，服务端另有 300 秒绝对上限。" : "服务端另有 300 秒绝对上限。";
+            const error = new ResourceCleanupError("SANDBOX_CLEANUP_UNCONFIRMED", "未能确认计算进程与临时文件清理完成；" + expiry, "暂停继续计算并请管理员检查计算服务状态。");
             await observer?.cleanup("unconfirmed", error.message);
             throw error;
           }
