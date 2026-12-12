@@ -107,14 +107,30 @@ node scripts/check-render-compute.mjs
 3. 资源和数据演练通过后合并 Pi 分支。主分支推送对应的 `pi-checks` 成功触发发布：CI 发布检查通过的计算镜像，发布脚本保存其固定 SHA 镜像地址，再调用 Render API 部署；健康接口确认同一提交和隔离协议后，使用迁移凭据执行 `pnpm db:prepare:web`，原后端再使用 `commitId` 部署同一提交。脚本仍支持已有 Deploy Hook 的 `imgURL` / `ref` 参数。参见 [Render 镜像发布](https://render.com/docs/deploying-an-image)和[部署 API](https://api-docs.render.com/reference/create-deploy)。
 4. 后端新实例先启动健康检查，再等待数据库执行锁。旧实例退出时取消运行、保存并释放锁，新实例取得执行权后接受业务请求。网页构建和上传作业完成后，独立的 Pages 作业按产物 ID 确认文件可读，再确认后端同一提交、协议和就绪状态后发布对应网页；失败时保留旧 Pages。
 5. 验收原账户、模型导入、新建研究、流式回答、工具卡片、审批、停止、刷新重连、中断恢复、材料下载与旧图表。完成后停止旧 RSI runner，保留旧数据与回退记录。
-6. 回退时先停止新研究并等待保存，在原后端恢复旧提交及环境，再发布旧 Pages。保留新增 Pi 表与文件，不执行删除数据的逆向迁移。
+6. 回退时先停止新研究并等待保存，在原后端恢复旧提交及环境，再发布旧 Pages。回退环境中的 `DATABASE_URL` 使用当前已轮换的所有者凭据，模型密钥沿用原备份值。保留新增 Pi 表与文件，不执行删除数据的逆向迁移。
 
-## 当前发布条件
+## 生产验收记录
+
+2026-12-12 12:22（Asia/Shanghai）完成主分支发布。网页、后端和计算服务的公开版本均为 `42c297f5238bcb0246a65adc2910a99ed9b3ff77`。
+
+| 项目 | 发布记录 |
+|---|---|
+| 网页 | [GitHub Pages](https://bread-lxy.github.io/consensus-agent/)，`release.json` 返回 Pi 引擎及协议版本 1 |
+| 后端 | [就绪接口](https://consensus-agent-v358.onrender.com/api/health)，`ready`、`search`、`calculations` 均为 `true` |
+| 计算 | [健康接口](https://consensus-python.onrender.com/health)，`consensus-python/1`、NsJail、30 秒运行许可 |
+| 计算镜像 | `ghcr.io/bread-lxy/consensus-rsi-runner:pi-42c297f5238bcb0246a65adc2910a99ed9b3ff77` |
+| 镜像摘要 | `sha256:cfeb5520c352a3982dc4c49fe57cdb204b8d24de5f47d6907ec31a659595c810` |
+| 回归 | [主分支检查](https://github.com/bread-lxy/consensus-agent/actions/runs/48929766244)通过，122 项单元、21 项 PostgreSQL、4 项 S3 |
+| 发布 | [前后端发布工作流](https://github.com/bread-lxy/consensus-agent/actions/runs/48930052283)全部通过 |
+| 云端资源 | [完整验收](https://github.com/bread-lxy/consensus-agent/actions/runs/48927443152)通过，覆盖数据库、S3、Tavily、Python、隔离、取消与输出限制 |
+| 旧 RSI 服务 | 已暂停，配置和数据保留，可在 Render 恢复 |
 
 工程、自动化检查和云端资源状态记录在 [Web 接入与部署方案](file-inventory.md)。原 Neon 的 Singapore 对象存储已启用，私有 `consensus-research` Bucket 已通过 512 KiB 文件完整读写、匿名访问拒绝和删除后不可读检查。部署前备份分支 `pi-pre-deploy-20261212` 与迁移分支 `pi-migration-check-20261212` 已创建，迁移重复执行后原有 17 张表数据保持完整。
 
 2026-12-12 已完成恢复演练：迁移分支从备份恢复后，原有 17 张表的完整行指纹一致；旧模型配置使用原密钥成功转换，未调用模型。计算服务已在 Render 上线，使用已通过 CI 的固定 SHA 镜像；数据库业务账号已验证没有管理员和建表权限。
 
-实际生产发布仍需要计算服务的云端完整验收、数据库连接凭据轮换和最终前后端替换。发布记录包含三个服务的提交、镜像摘要、迁移时间、外部资源验收与备份位置。
+计算服务云端完整验收已通过。原 Render 后端已替换为 Pi Web，生产数据库迁移与旧模型准备通过，保留 3 个账户、7 项旧研究和 1 项旧模型配置。生产、备份与迁移分支的数据库所有者密码均已轮换；生产新凭据可用，旧密码拒绝访问，业务账号仍可正常读写。GitHub 迁移 Secret 和本机加密副本已同步。真实 HTTP 注册、登录、跨域、研究列表与退出验收通过，临时账户已删除，未调用模型。
+
+Pages 已由独立作业发布。公开网页、JavaScript、CSS、前端 API 地址和三个组件的提交一致性检查通过，发布后的两个 Render 服务没有新增错误日志。迁移演练的 Neon 计算节点已休眠，备份分支保留数据且没有计算节点。原生产提交 `986f9026900708cdbc4972982f23100793bd54bf` 与加密环境备份保留供回退使用。
 
 监测 Render 内存、重启和共享运行时数，Neon 连接、数据库及对象存储容量。日志不得记录模型 Key、数据库 URL、Bearer 或 Deploy Hook。告警渠道与数据保留期限在生产账户内配置。
