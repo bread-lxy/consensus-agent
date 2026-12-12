@@ -6,8 +6,6 @@ on:
     branches: [main]
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -20,9 +18,8 @@ jobs:
       github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact_id }}
     env:
       VITE_API_ORIGIN: ${{ vars.VITE_API_ORIGIN }}
       RENDER_COMPUTE_BASE_URL: ${{ vars.RENDER_COMPUTE_BASE_URL }}
@@ -65,9 +62,45 @@ jobs:
         env:
           GITHUB_SHA: ${{ env.RELEASE_SHA }}
           VITE_BASE_PATH: /${{ github.event.repository.name }}/
-      - uses: actions/upload-pages-artifact@v3
+      - id: upload
+        uses: actions/upload-pages-artifact@v3
         with:
           path: apps/web/output/pages
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      VITE_API_ORIGIN: ${{ vars.VITE_API_ORIGIN }}
+      RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Confirm uploaded Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_ARTIFACT_ID: ${{ needs.publish.outputs.artifact_id }}
+        run: |
+          test -n "$PAGES_ARTIFACT_ID"
+          for attempt in {1..12}; do
+            visible=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$PAGES_ARTIFACT_ID" --jq 'select(.name == "github-pages" and .expired == false) | .id' 2>/dev/null || true)
+            if [ "$visible" = "$PAGES_ARTIFACT_ID" ]; then exit 0; fi
+            sleep 5
+          done
+          echo "Uploaded Pages artifact is not available."
+          exit 1
       - name: Recheck backend before publication
         run: node scripts/wait-release.mjs
         env:
