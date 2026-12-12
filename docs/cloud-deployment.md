@@ -105,7 +105,7 @@ node scripts/check-render-compute.mjs
 1. 运行 `pnpm typecheck`、`pnpm build`、`pnpm check`、`pnpm test`，在独立 PostgreSQL/S3 上运行 `pnpm test:db`、`pnpm test:storage`。CI 构建后端与计算镜像，并在 512 MB、0.1 CPU 下运行隔离计算检查。临时 CI 主机沿用主分支的嵌套用户命名空间配置；NsJail 仍执行完整隔离自检和允许列表。CI 只执行回归，不承担用户研究计算。
 2. 将 Render 部署 Key 保存为 GitHub Secret `RENDER_API_KEY`。保存公开变量 `RENDER_WORKSPACE_ID`、`RENDER_SERVICE_ID`、`RENDER_COMPUTE_SERVICE_ID`、`VITE_API_ORIGIN`、`RENDER_COMPUTE_BASE_URL`。两个服务均关闭自动部署。Key 只传入发布步骤；不进入网页构建。
 3. 资源和数据演练通过后合并 Pi 分支。主分支推送对应的 `pi-checks` 成功触发发布：CI 发布检查通过的计算镜像，发布脚本保存其固定 SHA 镜像地址，再调用 Render API 部署；健康接口确认同一提交和隔离协议后，使用迁移凭据执行 `pnpm db:prepare:web`，原后端再使用 `commitId` 部署同一提交。脚本仍支持已有 Deploy Hook 的 `imgURL` / `ref` 参数。参见 [Render 镜像发布](https://render.com/docs/deploying-an-image)和[部署 API](https://api-docs.render.com/reference/create-deploy)。
-4. 后端新实例先启动健康检查，再等待数据库执行锁。旧实例退出时取消运行、保存并释放锁，新实例取得执行权后接受业务请求。Pages 确认后端同一提交、协议和就绪状态后发布对应网页；失败时保留旧 Pages。
+4. 后端新实例先启动健康检查，再等待数据库执行锁。旧实例退出时取消运行、保存并释放锁，新实例取得执行权后接受业务请求。网页构建和上传作业完成后，独立的 Pages 作业按产物 ID 确认文件可读，再确认后端同一提交、协议和就绪状态后发布对应网页；失败时保留旧 Pages。
 5. 验收原账户、模型导入、新建研究、流式回答、工具卡片、审批、停止、刷新重连、中断恢复、材料下载与旧图表。完成后停止旧 RSI runner，保留旧数据与回退记录。
 6. 回退时先停止新研究并等待保存，在原后端恢复旧提交及环境，再发布旧 Pages。保留新增 Pi 表与文件，不执行删除数据的逆向迁移。
 
