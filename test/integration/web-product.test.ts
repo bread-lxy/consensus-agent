@@ -82,6 +82,35 @@ test("会话列表、名称与归档；旧研究、证据、图表只读且按�
   assert.equal((await app.inject({ method: "DELETE", url: `/api/v2/legacy/research/${task}`, headers: headers() })).statusCode, 404);
 });
 
+test("新研究入口保存首条问题、标题和提交编号，重试不重复运行，手动标题不会被覆盖", async () => {
+  const { app, pool, product, store } = fixture;
+  const payload = { requestId: randomUUID(), selection: { mode: "auto" }, question: "研究 agent 的公开进展", context: { informationCutoff: "2026-12-12" } };
+  const created = await app.inject({ method: "POST", url: "/api/v2/research", headers: headers(), payload });
+  assert.equal(created.statusCode, 201, created.body);
+  const id = created.json().sessionId, scope = { ownerId: owner, sessionId: id };
+  for (let attempt = 0; attempt < 300; attempt++) {
+    if ((await store.request(scope, payload.requestId))?.status !== "active" && !await store.pendingTitle(scope)) break;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const row = (await pool.query("SELECT run,settings FROM research_sessions WHERE owner_id=$1 AND id=$2", [owner, id])).rows[0];
+  assert.equal(row.run.prompt, payload.question); assert.equal(row.run.status, "completed");
+  assert.equal(row.settings.researchContext.informationCutoff, payload.context.informationCutoff);
+  const metadata = await app.inject({ url: `/api/v2/sessions/${id}/metadata`, headers: headers() });
+  assert.equal(metadata.json().titleStatus, "ready"); assert.equal(metadata.json().title, fixture.server.state.title);
+  const calls = fixture.server.requests.length;
+  const repeated = await app.inject({ method: "POST", url: "/api/v2/research", headers: headers(), payload });
+  assert.deepEqual(repeated.json(), created.json()); assert.equal(fixture.server.requests.length, calls);
+  const reloaded = new PostgresWebStore(pool);
+  assert.equal((await reloaded.createdResearch(owner, payload.requestId))?.sessionId, id);
+  assert.equal(await reloaded.createdResearch(other, payload.requestId), undefined);
+  await pool.query("UPDATE web_sessions SET title_status='pending' WHERE owner_id=$1 AND session_id=$2", [owner, id]);
+  await product.metadata(owner, id, { title: "手动确定的研究名称" });
+  await store.finishTitle(scope, payload.question, "迟到的模型标题");
+  assert.equal((await app.inject({ url: `/api/v2/sessions/${id}/metadata`, headers: headers() })).json().title, "手动确定的研究名称");
+  await migrateWeb(pool);
+  assert.equal((await reloaded.createdResearch(owner, payload.requestId))?.sessionId, id);
+});
+
 test("真实数据库发布交接：新实例等待，旧实例释放后独占执行权", async () => {
   const next = new PostgresWebStore(fixture.pool), stop = new AbortController(); let ready = false;
   const waiting = acquireExecution(next, stop.signal, () => { ready = true; }, 10);

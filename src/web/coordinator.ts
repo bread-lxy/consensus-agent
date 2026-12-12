@@ -11,6 +11,8 @@ import type { RunLimits, StoredSession } from "../sessions/types.js";
 import { publicError, WebError } from "./errors.js";
 import { publicMessage, redactor, RunStream } from "./events.js";
 import type { ModelBinding, WebRequest, WebStore } from "./store.js";
+import type { StartResearchInput, StartedResearch } from "@consensus/web-contracts";
+import { WebTitles } from "./titles.js";
 
 export type WebModels = Pick<ModelService, "listPresets" | "listConnections" | "discoverModels" | "testConnection" | "saveConnection" | "deleteConnection" | "setDefaultConnection" | "getDefaultConnection" | "resolveSelection" | "resolveBoundTrial">;
 export interface RunOptions { limits?: RunLimits; hardLimits?: RunLimits }
@@ -46,9 +48,19 @@ function recoveredRun(run?: RunView): RunView | null {
 /** HTTP 连接只订阅显示；此对象持有整个运行，负责等待现有服务完成保存。 */
 export class WebCoordinator {
   private readonly active = new Map<string, Active>();
+  private readonly creating = new Map<string, { fingerprint: string; task: Promise<StartedResearch> }>();
+  private readonly titles: WebTitles;
   private closing = false;
   constructor(readonly models: WebModels, readonly research: ResearchSessionService, readonly store: WebStore,
-    private readonly runOptions: (ownerId: string) => RunOptions | Promise<RunOptions> = () => ({})) {}
+    private readonly runOptions: (ownerId: string) => RunOptions | Promise<RunOptions> = () => ({})) {
+    this.titles = new WebTitles(store, async scope => this.selected(scope, (await this.load(scope)).bound), research.options.network);
+  }
+  private async selected(scope: FileScope, bound: ModelBinding) {
+    const selected = bound.source === "trial" ? await this.models.resolveBoundTrial(scope.ownerId, bound.modelId)
+      : await this.models.resolveSelection(scope.ownerId, { mode: "explicit", connectionId: bound.connectionId });
+    if (binding(selected).identity !== bound.identity) throw new WebError("MODEL_BINDING_CHANGED", "原会话的模型或服务地址已变更，请创建新的会话。", 409);
+    return selected;
+  }
   private available() {
     if (this.closing || this.store.signal?.aborted) throw new WebError("WEB_UNAVAILABLE", "服务正在关闭，请稍后重新连接。", 503);
   }
@@ -66,6 +78,34 @@ export class WebCoordinator {
       await this.store.bind(handle.scope, binding(selected));
       return { sessionId: handle.scope.sessionId, run: null, notices: {}, approvals: [] };
     } finally { await handle.close(); }
+  }
+  startResearch(ownerId: string, input: StartResearchInput): Promise<StartedResearch> {
+    this.available();
+    const id = JSON.stringify([ownerId, input.requestId]), fingerprint = hash(input), previous = this.creating.get(id);
+    if (previous) {
+      if (previous.fingerprint !== fingerprint) return Promise.reject(new WebError("REQUEST_CONFLICT", "相同 requestId 不能用于不同内容。", 409));
+      return previous.task;
+    }
+    const task = this.createAndStart(ownerId, input, fingerprint).finally(() => { this.creating.delete(id); });
+    this.creating.set(id, { fingerprint, task }); return task;
+  }
+  private async createAndStart(ownerId: string, input: StartResearchInput, fingerprint: string): Promise<StartedResearch> {
+    let saved = await this.store.createdResearch(ownerId, input.requestId);
+    if (saved && saved.fingerprint !== fingerprint) throw new WebError("REQUEST_CONFLICT", "相同 requestId 不能用于不同内容。", 409);
+    if (!saved) {
+      const selected = await this.models.resolveSelection(ownerId, input.selection);
+      this.available();
+      const handle = await this.research.create(selected, input.context);
+      try {
+        await this.store.bind(handle.scope, binding(selected), { requestId: input.requestId, fingerprint, question: input.question, title: input.title });
+        saved = { sessionId: handle.scope.sessionId, fingerprint };
+      } finally { await handle.close(); }
+    }
+    const scope = { ownerId, sessionId: saved.sessionId };
+    // 创建记录先保存，再提交原有 chat 运行；丢失响应后的重试仍使用同一个会话和请求。
+    await this.start(scope, input.requestId, { kind: "chat", message: input.question });
+    this.titles.schedule(scope);
+    return { sessionId: saved.sessionId, requestId: input.requestId };
   }
   async view(scope: FileScope): Promise<SessionView> {
     const { stored } = await this.load(scope), active = this.active.get(key(scope));
@@ -96,6 +136,7 @@ export class WebCoordinator {
   }
   async events(scope: FileScope, requestId?: string): Promise<RunStream> {
     await this.load(scope);
+    this.titles.schedule(scope);
     const active = this.active.get(key(scope));
     if (active && (!requestId || active.request.requestId === requestId)) return active.ready;
     const prior = requestId ? await this.store.request(scope, requestId) : undefined;
@@ -132,9 +173,7 @@ export class WebCoordinator {
       if (command.kind === "resume" && (stored.run?.id !== command.runId || stored.run.status === "completed")) {
         throw new WebError("RUN_CONFLICT", "请求恢复的运行已变更或已完成。", 409);
       }
-      const selected = bound.source === "trial" ? await this.models.resolveBoundTrial(request.ownerId, bound.modelId)
-        : await this.models.resolveSelection(request.ownerId, { mode: "explicit", connectionId: bound.connectionId });
-      if (binding(selected).identity !== bound.identity) throw new WebError("MODEL_BINDING_CHANGED", "原会话的模型或服务地址已变更，请创建新的会话。", 409);
+      const selected = await this.selected(request, bound);
       this.available();
       const accepted = await this.store.claim(request);
       if (!accepted.created) {
@@ -213,6 +252,8 @@ export class WebCoordinator {
   }
   async close() {
     this.closing = true;
+    await Promise.allSettled([...this.creating.values()].map(entry => entry.task));
+    await this.titles.close();
     const active = [...this.active.values()];
     for (const entry of active) entry.cancelled = true;
     await Promise.allSettled(active.map(async entry => { await entry.handle?.abort("服务关闭"); await entry.task; }));

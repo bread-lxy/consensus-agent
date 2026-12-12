@@ -27,9 +27,12 @@ pnpm typecheck
 pnpm build
 pnpm check
 pnpm test
+pnpm test:web
 ```
 
 `pnpm check` 创建并释放真实 Pi 内存会话，检查研究工具白名单；`pnpm test` 使用真实 Pi 协议适配器、模拟 SSE 响应以及实际网页/PDF 解析。两者均不调用真实模型。
+
+`pnpm test:web` 在 jsdom 中操作真实 React 页面，检查填写问题、直接开始、错误重试、流式显示与自动标题更新。测试不会打开用户的浏览器。
 
 ## 数据库与环境配置
 

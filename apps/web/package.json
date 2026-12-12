@@ -3,7 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "vite", "build": "tsc --noEmit && vite build", "build:pages": "tsc --noEmit && vite build --mode pages --outDir output/pages", "typecheck": "tsc --noEmit", "preview": "vite preview" },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:pages": "tsc --noEmit && vite build --mode pages --outDir output/pages",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
   "dependencies": {
     "@consensus/web-client": "workspace:*",
     "@tanstack/react-query": "5.90.12",
@@ -16,5 +23,17 @@
     "remark-gfm": "4.0.1",
     "unist-util-visit": "5.0.0"
   },
-  "devDependencies": { "@types/mdast": "4.0.4", "@types/node": "24.0.0", "@types/react": "19.2.0", "@types/react-dom": "19.2.0", "@vitejs/plugin-react": "5.1.1", "vite": "7.2.2", "typescript": "5.9.3" }
+  "devDependencies": {
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/mdast": "4.0.4",
+    "@types/node": "24.0.0",
+    "@types/react": "19.2.0",
+    "@types/react-dom": "19.2.0",
+    "@vitejs/plugin-react": "5.1.1",
+    "jsdom": "29.1.1",
+    "typescript": "5.9.3",
+    "vite": "7.2.2",
+    "vitest": "5.1.2"
+  }
 }

@@ -6,7 +6,7 @@ export async function migrateWeb(pool: Pool) {
   const client = await pool.connect();
   try {
     await client.query("SELECT pg_advisory_lock(58217, 3)");
-    for (const name of ["001_models.sql", "002_research_sessions.sql", "003_web.sql", "004_web_product.sql"]) {
+    for (const name of ["001_models.sql", "002_research_sessions.sql", "003_web.sql", "004_web_product.sql", "005_web_research_start.sql"]) {
       await client.query(await readFile(new URL("../../migrations/" + name, import.meta.url), "utf8"));
     }
   } catch (error) { await client.query("ROLLBACK").catch(() => {}); throw error; }
