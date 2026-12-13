@@ -231,9 +231,10 @@ export class WebCoordinator {
   private async execute(entry: Active, command: Command, ready: ReturnType<typeof deferred<RunStream>>, handoff?: Handoff) {
     const request = entry.request;
     let claimed = Boolean(handoff), unsubscribe: (() => void) | undefined;
-    let outcome: WebRequest["status"] = "failed";
+    let outcome: WebRequest["status"] = "failed", restoredMessages: unknown[] = [];
     try {
       const { bound, stored } = await this.load(request);
+      if (handoff) restoredMessages = messages(stored);
       if (!handoff) {
         const pending = this.pendingFinals.get(key(request));
         if (pending?.requestId === request.requestId) {
@@ -298,6 +299,11 @@ export class WebCoordinator {
     } catch (error) {
       if (entry.cancelled || handoff?.parent.cancelled) outcome = "cancelled";
       else request.error = publicError(error, request.requestId).body;
+      if (!entry.stream && handoff) {
+        // 后继已登记，取消或打开失败也必须提供事件流；避免交接 GET 读到临时 409。
+        entry.stream = new RunStream(request.sessionId, request.requestId, undefined, false, command.kind);
+        entry.stream.seed(restoredMessages, request.run ?? null);
+      }
       if (!entry.stream) ready.reject(error);
       else ready.resolve(entry.stream);
     } finally {
