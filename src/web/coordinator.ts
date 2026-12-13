@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { ApprovalSchema, RunSchema, type CreateSessionInput, type ResearchInput, type ResearchResults, type RunView, type SessionView } from "@consensus/web-contracts";
+import { ApprovalSchema, RunSchema, type CreateSessionInput, type QueuedInput, type ResearchInput, type ResearchResults, type RunView, type SessionView } from "@consensus/web-contracts";
 import type { ModelService } from "../models/service.js";
 import type { ResolvedConnection } from "../models/types.js";
 import type { FileScope } from "../research/file-store.js";
@@ -20,6 +21,7 @@ import { WebTitles } from "./titles.js";
 export type WebModels = Pick<ModelService, "listPresets" | "listConnections" | "discoverModels" | "testConnection" | "saveConnection" | "deleteConnection" | "setDefaultConnection" | "getDefaultConnection" | "resolveSelection" | "resolveBoundTrial"> & Partial<Pick<ModelService, "autoStatus" | "setConnectionEnabled">>;
 export interface RunOptions { limits?: RunLimits; hardLimits?: RunLimits }
 type Command = { kind: "chat"; message: string } | { kind: "resume"; runId: string } | { kind: "compact" };
+interface Handoff { ids: string[]; firstId: string; parent: Active }
 interface Active {
   request: WebRequest; ready: Promise<RunStream>; task: Promise<void>; handle?: ResearchSession;
   stream?: RunStream; inputs?: WebInputs; cancelled: boolean;
@@ -51,6 +53,7 @@ function recoveredRun(run?: RunView): RunView | null {
 /** HTTP 连接只订阅显示；此对象持有整个运行，负责等待现有服务完成保存。 */
 export class WebCoordinator {
   private readonly active = new Map<string, Active>();
+  private readonly pendingFinals = new Map<string, WebRequest>();
   private readonly creating = new Map<string, { fingerprint: string; task: Promise<StartedResearch> }>();
   private readonly titles: WebTitles;
   private closing = false;
@@ -163,9 +166,10 @@ export class WebCoordinator {
     const run = recoveredRun(request?.run ?? stored.run);
     const operations = await this.research.options.store.operations(scope);
     const tools = historyTools(messages(stored), operations);
-    const stream = new RunStream(scope.sessionId, request?.requestId ?? null);
-    stream.seed(messages(stored), run, view.approvals, tools, view.notices);
-    stream.finish(request ? request.status === "active" ? "interrupted" : request.status : run?.status === "running" ? "interrupted" : run?.status ?? "completed", run, request?.error);
+    const stream = new RunStream(scope.sessionId, request?.requestId ?? null, undefined, false, request?.kind);
+    stream.seed(messages(stored), run, view.approvals, tools, { ...request?.notices, ...view.notices,
+      ...(request && this.pendingFinals.get(key(scope))?.requestId === request.requestId ? { web_request: "请求结束状态尚未确认保存，后续研究将先恢复保存。" } : {}) });
+    stream.finish(request ? request.status === "active" ? "interrupted" : request.status : run?.status === "running" ? "interrupted" : run?.status ?? "completed", run, request?.error, request?.nextRequestId);
     return stream;
   }
   async events(scope: FileScope, requestId?: string): Promise<RunStream> {
@@ -173,7 +177,12 @@ export class WebCoordinator {
     this.titles.schedule(scope);
     const active = this.active.get(key(scope));
     if (active && (!requestId || active.request.requestId === requestId)) return active.ready;
-    const prior = requestId ? await this.store.request(scope, requestId) : undefined;
+    const pending = this.pendingFinals.get(key(scope));
+    const prior = pending && (!requestId || pending.requestId === requestId) ? pending
+      : requestId ? await this.store.request(scope, requestId) : await this.store.latestRequest(scope);
+    // 数据库读取期间可能开始新操作，优先订阅该操作，避免恢复旧快照。
+    const current = this.active.get(key(scope));
+    if (current && (!requestId || current.request.requestId === requestId)) return current.ready;
     if (requestId && !prior) throw new WebError("REQUEST_NOT_FOUND", "该请求尚未提交或不存在。", 404);
     return this.snapshot(scope, prior);
   }
@@ -185,74 +194,149 @@ export class WebCoordinator {
       if (prior.request.fingerprint !== fingerprint) return Promise.reject(new WebError("REQUEST_CONFLICT", "相同 requestId 不能用于不同内容。", 409));
       return prior.ready;
     }
-    const ready = deferred<RunStream>();
-    const entry: Active = { request: { ...scope, requestId, kind: command.kind, fingerprint, status: "active" },
-      ready: ready.promise, task: Promise.resolve(), cancelled: false };
-    // 同步登记后再执行异步读取，两个同时到达的 POST 也只能创建一次运行。
-    this.active.set(key(scope), entry);
-    entry.task = this.execute(entry, command, ready).finally(() => { if (this.active.get(key(scope)) === entry) this.active.delete(key(scope)); });
-    return entry.ready;
+    return this.launch({ ...scope, requestId, kind: command.kind, fingerprint, status: "active" }, command).ready;
   }
-  private async execute(entry: Active, command: Command, ready: ReturnType<typeof deferred<RunStream>>) {
+  private launch(request: WebRequest, command: Command, handoff?: Handoff): Active {
+    const ready = deferred<RunStream>();
+    const entry: Active = { request, ready: ready.promise, task: Promise.resolve(), cancelled: handoff?.parent.cancelled ?? false };
+    // 同步登记后才进入异步读取；压缩与新研究交接也使用同一个会话入口。
+    this.active.set(key(request), entry);
+    entry.task = this.execute(entry, command, ready, handoff).finally(() => { if (this.active.get(key(request)) === entry) this.active.delete(key(request)); });
+    return entry;
+  }
+  private async retryWrite(write: () => Promise<void>) {
+    for (let attempt = 0; ; attempt++) {
+      try { await write(); return; }
+      catch (error) {
+        const code = (error as { code?: string })?.code;
+        if (attempt >= 2 || this.store.signal?.aborted || code === "WEB_LEASE_LOST" || code === "REQUEST_CONFLICT" || code === "57014" ||
+            (error instanceof Error && /timeout|timed out|connection.*(?:closed|terminated)/i.test(error.message))) throw error;
+        await delay(attempt === 0 ? 200 : 800, undefined, { signal: this.store.signal });
+      }
+    }
+  }
+  private async saveFinal(request: WebRequest) {
+    const final = structuredClone(request); this.pendingFinals.set(key(request), final);
+    try {
+      await this.retryWrite(() => this.store.update(final));
+      if (this.pendingFinals.get(key(request)) === final) this.pendingFinals.delete(key(request));
+      return true;
+    } catch { return false; }
+  }
+  private async restoreFinal(scope: FileScope) {
+    const pending = this.pendingFinals.get(key(scope));
+    if (!pending) return;
+    if (!await this.saveFinal(pending)) throw new WebError("REQUEST_SAVE_PENDING", "上次请求的结束状态尚未保存，请稍后重新发送。", 503);
+  }
+  private async execute(entry: Active, command: Command, ready: ReturnType<typeof deferred<RunStream>>, handoff?: Handoff) {
     const request = entry.request;
-    let claimed = false, unsubscribe: (() => void) | undefined;
+    let claimed = Boolean(handoff), unsubscribe: (() => void) | undefined;
     let outcome: WebRequest["status"] = "failed";
     try {
       const { bound, stored } = await this.load(request);
-      const prior = await this.store.request(request, request.requestId);
-      if (prior) {
-        if (prior.fingerprint !== request.fingerprint) throw new WebError("REQUEST_CONFLICT", "相同 requestId 不能用于不同内容。", 409);
-        ready.resolve(await this.snapshot(request, prior)); return;
+      if (!handoff) {
+        const pending = this.pendingFinals.get(key(request));
+        if (pending?.requestId === request.requestId) {
+          if (pending.fingerprint !== request.fingerprint) throw new WebError("REQUEST_CONFLICT", "相同 requestId 不能用于不同内容。", 409);
+          ready.resolve(await this.snapshot(request, pending)); return;
+        }
+        await this.restoreFinal(request);
+        // 此入口已占据 active，且尚未 claim/open；有效实例锁保证没有另一执行进程。
+        await this.store.interruptOrphans(request);
+        const prior = await this.store.request(request, request.requestId);
+        if (prior) {
+          if (prior.fingerprint !== request.fingerprint) throw new WebError("REQUEST_CONFLICT", "相同 requestId 不能用于不同内容。", 409);
+          ready.resolve(await this.snapshot(request, prior)); return;
+        }
       }
       if (command.kind === "resume" && (stored.run?.id !== command.runId || stored.run.status === "completed")) {
         throw new WebError("RUN_CONFLICT", "请求恢复的运行已变更或已完成。", 409);
       }
+      if (entry.cancelled || handoff?.parent.cancelled) throw new WebError("RUN_CANCELLED", "请求已取消。", 409);
       const selected = await this.selected(request, bound);
       this.available();
-      const accepted = await this.store.claim(request);
-      if (!accepted.created) {
-        if (accepted.request.fingerprint !== request.fingerprint) throw new WebError("REQUEST_CONFLICT", "相同 requestId 不能用于不同内容。", 409);
-        ready.resolve(await this.snapshot(request, accepted.request)); return;
+      if (!handoff) {
+        const accepted = await this.store.claim(request);
+        if (!accepted.created) {
+          if (accepted.request.fingerprint !== request.fingerprint) throw new WebError("REQUEST_CONFLICT", "相同 requestId 不能用于不同内容。", 409);
+          ready.resolve(await this.snapshot(request, accepted.request)); return;
+        }
+        claimed = true;
       }
-      claimed = true;
       const handle = entry.handle = await this.research.open(selected, request.sessionId);
-      const stream = entry.stream = new RunStream(request.sessionId, request.requestId, redactor([selected.apiKey]), Boolean(selected.connection.profile.pricing));
+      const stream = entry.stream = new RunStream(request.sessionId, request.requestId, redactor([selected.apiKey]), Boolean(selected.connection.profile.pricing), command.kind);
       stream.seed(handle.session.sessionManager.getBranch().flatMap(item => item.type === "message" ? [item.message] : []),
         handle.status.run ?? null, (await handle.pendingApprovals()).map(value => ApprovalSchema.parse(value)), [], handle.status.notices);
-      entry.inputs = new WebInputs(request, (await this.store.inputs(request)).map(value => ({ ...value, status: value.status === "queued" ? "interrupted" : value.status })),
+      entry.inputs = new WebInputs(request, (await this.store.inputs(request)).map(value => ({ ...value, status: value.status === "queued" && !handoff?.ids.includes(value.requestId) ? "interrupted" : value.status })),
         this.store, handle.session, () => handle.status.run?.status === "running" ? handle.status.run.id : undefined,
-        () => stream.notice("inputs", "补充消息状态暂时无法保存，请检查消息记录。"));
+        () => stream.notice("inputs", "补充消息状态暂时无法保存，请检查消息记录。"),
+        { requestId: request.requestId, kind: command.kind, active: () => !entry.cancelled && this.active.get(key(request)) === entry });
       unsubscribe = handle.subscribe(event => { stream.observe(event); if (event.type === "pi") entry.inputs?.observe(event.event); });
       const options = command.kind === "chat" ? await this.runOptions(request.ownerId) : {};
       this.available();
-      if (entry.cancelled) throw new WebError("RUN_CANCELLED", "请求已取消。", 409);
+      if (entry.cancelled || handoff?.parent.cancelled) throw new WebError("RUN_CANCELLED", "请求已取消。", 409);
+      if (handoff) await entry.inputs.prepareHandoff(handoff.ids, handoff.firstId);
+      if (entry.cancelled || handoff?.parent.cancelled) throw new WebError("RUN_CANCELLED", "请求已取消。", 409);
       const execution = command.kind === "chat" ? handle.prompt(command.message, options)
         : command.kind === "resume" ? handle.resume() : handle.session.compact().then(() => undefined);
       // 先给 Promise 注册处理，随后保存 runId；数据库变慢也不会产生未处理的拒绝。
       const settled = execution.then(run => ({ run }), error => ({ error }));
       request.run = handle.status.run;
+      if (handoff && request.run) await entry.inputs.bindRun(handoff.ids, request.run.id).catch(() => stream.notice("inputs", "消息运行编号暂时无法保存，请检查消息记录。"));
       await this.store.update(request).catch(() => stream.notice("web_request", "请求状态暂时无法保存；研究仍在执行。"));
       ready.resolve(stream);
       const result = await settled;
-      if ("error" in result) throw result.error;
+      if ("error" in result) {
+        if (command.kind === "compact") throw new WebError("COMPACTION_FAILED",
+          redactor([selected.apiKey])("上下文压缩未完成：" + (result.error instanceof Error ? result.error.message : "请稍后重新尝试。")), 503);
+        throw result.error;
+      }
       if (result.run) request.run = RunSchema.parse(result.run);
       outcome = command.kind === "compact" ? entry.cancelled ? "cancelled" : "completed"
         : request.run?.status === "running" ? "interrupted" : request.run?.status ?? "failed";
       if (outcome === "failed") request.error = { code: "RUN_FAILED", message: redactor([selected.apiKey])(request.run?.reason ?? "研究执行失败。"), requestId: request.requestId };
     } catch (error) {
-      if (entry.cancelled) outcome = "cancelled";
+      if (entry.cancelled || handoff?.parent.cancelled) outcome = "cancelled";
       else request.error = publicError(error, request.requestId).body;
       if (!entry.stream) ready.reject(error);
       else ready.resolve(entry.stream);
     } finally {
-      await entry.inputs?.close().catch(() => entry.stream?.notice("inputs", "部分补充消息的保存状态未确认，请重新连接查看。"));
-      // close 会等待原有检查点及审计处理完成，再释放执行租约。
-      try { await entry.handle?.close(); } catch { entry.stream?.notice("checkpoint", "关闭时未能确认全部状态已保存。" ); }
+      let queued: QueuedInput[] = [], saved = true;
+      try { queued = await entry.inputs?.close(command.kind === "compact" && outcome === "completed" && !entry.cancelled) ?? []; }
+      catch { saved = false; entry.stream?.notice("inputs", "部分补充消息的保存状态未确认，请重新连接查看。"); }
+      // 必须先保存 Pi 压缩结果，再登记下一条研究，不能让交接绕过持久会话服务。
+      try { await entry.handle?.close(); } catch { saved = false; entry.stream?.notice("checkpoint", "关闭时未能确认全部状态已保存。"); }
+      if (entry.handle?.status.notices.checkpoint) saved = false;
       unsubscribe?.();
+      if (handoff && !entry.inputs) {
+        const values = await this.store.inputs(request).catch(() => undefined);
+        if (values) {
+          for (const value of values) if (handoff.ids.includes(value.requestId) && value.status === "queued") value.status = "interrupted";
+          await this.store.saveInputs(request, values).catch(() => {});
+        }
+      }
       if (claimed) {
         request.status = outcome;
-        await this.store.update(request).catch(() => entry.stream?.notice("web_request", "请求结束状态尚未确认保存；重新连接时请检查会话状态。"));
-        entry.stream?.finish(request.status, request.run ?? null, request.error);
+        request.notices = Object.fromEntries(Object.entries(entry.stream?.state.notices ?? {}).filter(([name]) => name.startsWith("compaction_error:")));
+        let successor: Active | undefined;
+        if (queued.length && saved && !entry.cancelled && !this.closing) {
+          const first = queued.find(value => value.priority === "steer") ?? queued[0]!;
+          const nextCommand: Command = { kind: "chat", message: first.message };
+          const next: WebRequest = { ownerId: request.ownerId, sessionId: request.sessionId, requestId: first.requestId,
+            kind: "chat", fingerprint: hash(nextCommand), status: "active" };
+          try {
+            await this.retryWrite(() => this.store.handoff(request, next));
+            request.nextRequestId = next.requestId;
+            successor = this.launch(next, nextCommand, { ids: queued.map(value => value.requestId), firstId: first.requestId, parent: entry });
+            // ready 失败仍有已经登记的请求；GET 会读到它的失败终态，不重放消息。
+            await successor.ready.catch(() => {});
+          } catch { entry.stream?.notice("inputs", "压缩后的消息交接尚未确认，已保留待发消息，请检查后继续。"); }
+        }
+        if (!successor) {
+          if (queued.length) await entry.inputs?.interrupt(queued.map(value => value.requestId)).catch(() => {});
+          if (!await this.saveFinal(request)) entry.stream?.notice("web_request", "请求结束状态尚未确认保存；后续研究将先恢复保存。");
+        }
+        entry.stream?.finish(request.status, request.run ?? null, request.error, request.nextRequestId);
       }
     }
   }
@@ -263,7 +347,14 @@ export class WebCoordinator {
       if (!await this.store.request(scope, requestId)) throw new WebError("REQUEST_NOT_FOUND", "该请求不存在。", 404);
       return this.view(scope);
     }
-    if (active.request.requestId !== requestId || (runId && active.handle?.status.run?.id !== runId)) throw new WebError("RUN_CONFLICT", "当前运行与取消请求不一致。", 409);
+    let inherited = false;
+    if (active.request.requestId !== requestId) {
+      const previous = await this.store.request(scope, requestId);
+      inherited = previous?.kind === "compact" && previous.nextRequestId === active.request.requestId;
+    }
+    if ((!inherited && active.request.requestId !== requestId) || (!inherited && runId && active.handle?.status.run?.id !== runId)) {
+      throw new WebError("RUN_CONFLICT", "当前运行与取消请求不一致。", 409);
+    }
     active.cancelled = true;
     await active.handle?.abort(); await active.task;
     return this.view(scope);
@@ -292,8 +383,10 @@ export class WebCoordinator {
     this.closing = true;
     await Promise.allSettled([...this.creating.values()].map(entry => entry.task));
     await this.titles.close();
-    const active = [...this.active.values()];
-    for (const entry of active) entry.cancelled = true;
-    await Promise.allSettled(active.map(async entry => { await entry.handle?.abort("服务关闭"); await entry.task; }));
+    while (this.active.size) {
+      const active = [...this.active.values()];
+      for (const entry of active) entry.cancelled = true;
+      await Promise.allSettled(active.map(async entry => { await entry.handle?.abort("服务关闭"); await entry.task; }));
+    }
   }
 }

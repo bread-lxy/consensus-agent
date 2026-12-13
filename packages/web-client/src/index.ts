@@ -1,7 +1,7 @@
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { ApiErrorSchema, ChatSchema, WebEventSchema, type ApiErrorBody, type ApprovalView, type ChatInput, type ConnectionDraft, type CreateSessionInput,
   type DiscoveryInput, type DiscoveryResult, type ModelPreset, type MaterialDescription, type MaterialRead, type MaterialSearch, type MessageView,
-  type Preferences, type PublicConnection, type RunView, type SessionView, type ToolView, type VerificationResult, type WebEvent } from "@consensus/web-contracts";
+  type Preferences, type PublicConnection, type OperationView, type ActivityView, type RunView, type SessionView, type ToolView, type VerificationResult, type WebEvent } from "@consensus/web-contracts";
 
 export * from "@consensus/web-contracts";
 export class ApiError extends Error {
@@ -141,23 +141,34 @@ export class ConsensusClient {
   compact(sessionId: string, requestId: string, options: StreamOptions = {}) { return this.stream(sessionId, requestId, `/sessions/${segment(sessionId)}/compact`, { requestId }, options); }
   events(sessionId: string, requestId?: string, options: StreamOptions = {}) { return this.stream(sessionId, requestId, undefined, undefined, options); }
   private async *stream(sessionId: string, requestId: string | undefined, path: string | undefined, body: unknown, options: StreamOptions): AsyncGenerator<WebEvent> {
-    let failures = 0;
-    const eventsPath = `/sessions/${segment(sessionId)}/events` + (requestId ? `?requestId=${segment(requestId)}` : "");
+    let failures = 0, currentRequestId = requestId?.toLowerCase();
+    const followed = new Set<string>(currentRequestId ? [currentRequestId] : []);
     let initial = path !== undefined;
     while (true) {
       options.signal?.throwIfAborted();
       const submitting = initial; initial = false;
+      const eventsPath = `/sessions/${segment(sessionId)}/events` + (currentRequestId ? `?requestId=${segment(currentRequestId)}` : "");
+      let handoff = false;
       try {
         const response = await this.send(submitting ? path! : eventsPath, submitting ? "POST" : "GET", submitting ? body : undefined, options.signal, true);
         for await (const event of readEvents(response)) {
-          if (event.sessionId !== sessionId.toLowerCase() || (requestId && event.requestId !== requestId.toLowerCase())) throw new ProtocolError("事件所属会话或请求不一致。");
+          if (event.sessionId !== sessionId.toLowerCase() || (currentRequestId && event.requestId !== currentRequestId)) throw new ProtocolError("事件所属会话或请求不一致。");
+          if (!currentRequestId && event.requestId) { currentRequestId = event.requestId; followed.add(currentRequestId); }
+          if (event.body.type === "snapshot" && event.body.data.operation && event.body.data.operation.requestId !== event.requestId) throw new ProtocolError("操作所属请求与事件不一致。");
           yield event;
-          if (event.body.type === "done") return;
+          if (event.body.type === "done") {
+            const next = event.body.data.nextRequestId;
+            if (!next) return;
+            if (event.body.data.status !== "completed" || followed.has(next)) throw new ProtocolError("接续请求的终态或编号无效。");
+            // 下一请求已经由服务端登记；断线后仍只读取该请求，不重新发送消息。
+            currentRequestId = next; followed.add(next); failures = 0; handoff = true; break;
+          }
         }
       } catch (error) {
         options.signal?.throwIfAborted();
         if (error instanceof ProtocolError || (error instanceof ApiError && (submitting || error.status < 500)) || !(error instanceof TypeError || error instanceof ApiError)) throw error;
       }
+      if (handoff) continue;
       if (options.reconnect === false || failures >= (options.maxReconnects ?? 8)) throw new ProtocolError("事件连接中断，请重新连接会话查看状态。");
       // POST 只发送一次。后续请求读取快照，不会因重连再次启动研究。
       await delay(Math.min(15000, 250 * 2 ** failures++), options.signal);
@@ -169,12 +180,14 @@ export class ConsensusClient {
 export class SessionProjection {
   messages: MessageView[] = []; tools: ToolView[] = []; approvals: ApprovalView[] = [];
   notices: Record<string, string> = {}; run: RunView | null = null;
+  operation: OperationView | null = null; activity: ActivityView = {}; error?: ApiErrorBody;
   done?: Extract<WebEvent["body"], { type: "done" }>["data"];
   private streamId?: string; private sequence = -1;
   accept(event: WebEvent) {
     const { body } = event;
     if (body.type === "snapshot" && body.data.phase === "begin") {
-      this.messages = []; this.tools = []; this.approvals = body.data.approvals ?? []; this.notices = body.data.notices ?? {};
+      this.messages = []; this.tools = []; this.approvals = body.data.approvals ?? []; this.notices = { ...body.data.notices };
+      this.operation = body.data.operation ? { ...body.data.operation } : null; this.activity = structuredClone(body.data.activity ?? {}); this.error = undefined;
       this.run = body.data.run ?? null; this.done = undefined; this.streamId = event.streamId; this.sequence = event.sequence;
     } else if (!event.snapshot) {
       if (event.streamId !== this.streamId || event.sequence <= this.sequence) return;
@@ -200,6 +213,17 @@ export class SessionProjection {
     } else if (body.type === "notice") {
       if (body.data.message) this.notices[body.data.name] = body.data.message; else delete this.notices[body.data.name];
     } else if (body.type === "run") this.run = body.data;
-    else if (body.type === "done") { this.done = body.data; this.run = body.data.run; }
+    else if (body.type === "retry") {
+      if (body.data.phase === "start") this.activity.retry = { attempt: body.data.attempt, maxAttempts: body.data.maxAttempts, delayMs: body.data.delayMs };
+      else { delete this.activity.retry; delete this.notices.rate_limit; }
+    } else if (body.type === "compaction") {
+      if (body.data.phase === "start") this.activity.compaction = { reason: body.data.reason };
+      else delete this.activity.compaction;
+    } else if (body.type === "alert") this.notices.rate_limit = "模型服务出现限流，请留意重试状态。";
+    else if (body.type === "error") this.error = body.data;
+    else if (body.type === "done") {
+      this.done = body.data; this.run = body.data.run; this.error = body.data.error; this.activity = {}; delete this.notices.rate_limit;
+      if (this.operation) this.operation = { ...this.operation, status: body.data.status };
+    }
   }
 }

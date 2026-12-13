@@ -63,6 +63,15 @@ export const RunSchema = z.object({ id: z.string(), prompt: z.string(), startedA
   limits: LimitsSchema, hardLimits: LimitsSchema, reason: z.string().optional(),
 });
 export type RunView = z.infer<typeof RunSchema>;
+/** Web 请求状态与研究运行预算分开；手动压缩不修改旧 run 的终态。 */
+export const OperationSchema = z.object({ requestId: Id, kind: z.enum(["chat", "resume", "compact"]),
+  status: z.enum(["active", "completed", "failed", "cancelled", "interrupted"]) });
+export type OperationView = z.infer<typeof OperationSchema>;
+export const ActivitySchema = z.object({
+  retry: z.object({ attempt: z.number(), maxAttempts: z.number().optional(), delayMs: z.number().optional() }).optional(),
+  compaction: z.object({ reason: z.string() }).optional(),
+});
+export type ActivityView = z.infer<typeof ActivitySchema>;
 export const ApprovalSchema = z.object({ id: Id, runId: z.string(), kind: z.enum(["tool", "budget", "recovery"]), subject: z.string(),
   status: z.enum(["pending", "approved", "rejected", "expired", "cancelled"]), createdAt: z.string(), expiresAt: z.string(),
   counter: z.enum(["modelRequests", "toolCalls", "calculations"]).optional(), requestedLimit: z.number().optional(), maximum: z.number().optional(), grantedLimit: z.number().optional(),
@@ -83,7 +92,7 @@ export const ToolSchema = z.object({ id: z.string(), name: z.string(), status: z
 export type ToolView = z.infer<typeof ToolSchema>;
 const event = <T extends string, S extends z.ZodType>(type: T, data: S) => z.object({ type: z.literal(type), data });
 export const EventBodySchema = z.discriminatedUnion("type", [
-  event("snapshot", z.object({ phase: z.enum(["begin", "end"]), run: RunSchema.nullable().optional(), notices: z.record(z.string(), z.string()).optional(), approvals: z.array(ApprovalSchema).optional() })),
+  event("snapshot", z.object({ phase: z.enum(["begin", "end"]), run: RunSchema.nullable().optional(), operation: OperationSchema.nullable().optional(), activity: ActivitySchema.optional(), notices: z.record(z.string(), z.string()).optional(), approvals: z.array(ApprovalSchema).optional() })),
   event("message.start", z.object({ messageId: z.string(), role: z.enum(["user", "assistant"]) })),
   event("message.delta", z.object({ messageId: z.string(), contentIndex: z.number().int().nonnegative(), channel: z.enum(["text", "thinking"]), delta: z.string() })),
   event("message.end", z.object({ messageId: z.string(), error: z.string().optional(), hasTools: z.boolean().optional() })),
@@ -92,10 +101,10 @@ export const EventBodySchema = z.discriminatedUnion("type", [
   event("notice", z.object({ name: z.string(), message: z.string().optional() })),
   event("alert", z.object({ code: z.string(), connectionId: z.string().optional() })),
   event("retry", z.object({ phase: z.enum(["start", "end"]), attempt: z.number(), maxAttempts: z.number().optional(), delayMs: z.number().optional(), success: z.boolean().optional() })),
-  event("compaction", z.object({ phase: z.enum(["start", "end"]), reason: z.string(), aborted: z.boolean().optional(), willRetry: z.boolean().optional() })),
+  event("compaction", z.object({ phase: z.enum(["start", "end"]), reason: z.string(), aborted: z.boolean().optional(), willRetry: z.boolean().optional(), errorMessage: z.string().max(4000).optional(), hasResult: z.boolean().optional() })),
   event("usage", z.object({ input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number(), totalTokens: z.number(), cost: z.number().nullable() })),
   event("error", ApiErrorSchema),
-  event("done", z.object({ status: z.enum(["completed", "failed", "cancelled", "interrupted"]), run: RunSchema.nullable(), error: ApiErrorSchema.optional() })),
+  event("done", z.object({ status: z.enum(["completed", "failed", "cancelled", "interrupted"]), run: RunSchema.nullable(), error: ApiErrorSchema.optional(), nextRequestId: Id.optional() })),
 ]);
 export type EventBody = z.infer<typeof EventBodySchema>;
 export const WebEventSchema = z.object({ version: z.literal(protocolVersion), sessionId: Id, requestId: Id.nullable(), runId: z.string().nullable(), streamId: Id,
@@ -107,10 +116,10 @@ export interface PublicConnection {
   profile: { displayName?: string; thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh"; contextWindow: number; maxTokens: number; reasoning: boolean; input: ("text" | "image")[]; source: string; pricing: Record<string, number> | null; compat?: object };
   enabled: boolean; verifiedAt: string; createdAt: string; updatedAt: string; keyConfigured: boolean;
 }
-export interface SessionView { sessionId: string; run: RunView | null; notices: Record<string, string>; approvals: ApprovalView[] }
+export interface SessionView { sessionId: string; run: RunView | null; operation?: OperationView | null; activity?: ActivityView; notices: Record<string, string>; approvals: ApprovalView[] }
 export const InputSchema = z.strictObject({ requestId: Id, message: z.string().trim().min(1).max(120000), priority: z.enum(["steer", "followUp"]) });
 export type ResearchInput = z.infer<typeof InputSchema>;
-export interface QueuedInput extends ResearchInput { runId: string; createdAt: string; originalPriority?: ResearchInput["priority"]; status: "queued" | "delivered" | "cancelled" | "interrupted" }
+export interface QueuedInput extends ResearchInput { runId?: string; operationRequestId?: string; createdAt: string; originalPriority?: ResearchInput["priority"]; status: "queued" | "delivered" | "cancelled" | "interrupted" }
 export interface ResearchDetails {
   context: z.infer<typeof ResearchContextSchema>; model: { source: "personal" | "trial"; modelId: string; providerId: string };
   parentSessionId?: string;
