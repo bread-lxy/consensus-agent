@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { SavedResearchResultSchema, resultMaterialIds, type SavedResearchResult } from "@consensus/web-contracts";
 import { ResearchError } from "./errors.js";
 import { MemoryFileStore, type FileStore, type FileScope, type FileRef, type FileWrite } from "./file-store.js";
 import { ARTIFACT_PREVIEW_CHARS, CALCULATION_RECORD_BYTES, defaultResearchLimits, type ResearchLimits } from "./limits.js";
@@ -23,6 +24,7 @@ export interface MaterialInput {
   pages?: { page: number; text: string }[];
   references?: string[];
   warnings?: string[];
+  result?: SavedResearchResult;
 }
 export interface Material extends MaterialInput {
   id: string;
@@ -80,13 +82,13 @@ export class ResearchWorkspace {
   }
 
   add(input: MaterialInput): Material {
-    const size = Buffer.byteLength(input.text), release = this.reserve(size);
+    const size = materialSize(input), release = this.reserve(size);
     try { return this.commit(this.prepare(input), size); } finally { release(); }
   }
 
   async addFile(input: MaterialInput, file: FileWrite, maxFileBytes: number, signal?: AbortSignal): Promise<Material> {
     signal?.throwIfAborted();
-    const size = Buffer.byteLength(input.text), release = this.reserve(size);
+    const size = materialSize(input), release = this.reserve(size);
     try {
       const prepared = this.prepare(input);
       const ref = await this.files.put(this.scope, file, { maxFileBytes, maxSessionBytes: this.limits.maxFileBytes }, signal);
@@ -185,10 +187,11 @@ export class ResearchWorkspace {
         return !artifact?.file || artifact.kind !== "artifact" || !artifact.references?.includes(item.id);
       }) || JSON.stringify(calculationSchema.parse(JSON.parse(item.text))) !== JSON.stringify(record)) throw new Error("计算记录与文件索引不一致。");
     }
-    const bytes = state.materials.reduce((sum, item) => sum + Buffer.byteLength(item.text), 0);
+    if (state.materials.some(item => item.result && (item.kind !== "note" || resultMaterialIds(item.result).some(id => !ids.has(id))))) throw new Error("研究成果的类型或材料引用无效。");
+    const bytes = state.materials.reduce((sum, item) => sum + materialSize(item), 0);
     if (state.materials.length > this.limits.maxMaterials || bytes > this.limits.maxTextBytes) throw new Error("材料快照超过当前配置的容量。");
     const prepared = state.materials.map(item => ({ ...this.prepare(item), id: item.id, createdAt: item.createdAt, sha256: item.sha256 }));
-    for (const item of prepared) { this.items.set(item.id, item); this.allocations.set(item.id, Buffer.byteLength(item.text)); }
+    for (const item of prepared) { this.items.set(item.id, item); this.allocations.set(item.id, materialSize(item)); }
     this.bytes = bytes; this.nextId = state.nextId;
   }
 
@@ -256,6 +259,7 @@ export class ResearchWorkspace {
 }
 
 const outputSchema = z.object({ name: z.string().max(100), status: z.enum(["pending", "saved", "failed", "cancelled"]), material_id: z.string().optional(), reason: z.string().max(2000).optional() });
+function materialSize(item: Pick<MaterialInput, "text" | "result">) { return Buffer.byteLength(item.text) + (item.result ? Buffer.byteLength(JSON.stringify(item.result)) : 0); }
 const calculationSchema = z.object({ toolCallId: z.string(), code: z.string().max(30_000), inputs: z.array(z.string()), execution: z.enum(["succeeded", "failed", "cancelled", "unknown"]), logs: z.string().max(200_000), error: z.string().max(6000).optional(), files: z.array(outputSchema).max(4), cleanup: z.enum(["not_created", "delete_accepted", "failed", "unconfirmed"]), cleanupError: z.string().max(2000).optional(), finished: z.literal(true), sandboxId: z.string().optional(), sandboxService: z.string().optional(), sandboxExpiresAt: z.string().optional() });
 const snapshotSchema = z.object({
   version: z.literal(1), scope: z.object({ ownerId: z.string(), sessionId: z.string() }), nextId: z.number().int().positive(),
@@ -264,6 +268,7 @@ const snapshotSchema = z.object({
     createdAt: z.string(), sha256: z.string(), url: z.string().optional(), requestedUrl: z.string().optional(), retrievedAt: z.string().optional(), publishedAt: z.string().optional(), author: z.string().optional(), method: z.string().optional(), mediaType: z.string().optional(),
     pages: z.array(z.object({ page: z.number().int().positive(), text: z.string() })).optional(), references: z.array(z.string()).optional(), warnings: z.array(z.string()).optional(), textScope: z.enum(["full", "preview"]).optional(),
     file: z.object({ id: z.string(), name: z.string(), mediaType: z.string(), size: z.number().int().nonnegative(), sha256: z.string() }).optional(), calculation: calculationSchema.optional(),
+    result: SavedResearchResultSchema.optional(),
   })),
 });
 export interface WorkspaceSnapshot { version: 1; scope: FileScope; nextId: number; materials: Omit<Material, "lines">[] }

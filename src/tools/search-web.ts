@@ -12,6 +12,7 @@ export function createSearchWebTool(workspace: WorkspaceAccess, search: (input: 
       query: Type.String({ minLength: 1, maxLength: 1000, pattern: "\\S", description: "具体搜索词，例如 公司名称 年报 收入确认；寻找反证时直接写相关机制或争议。" }),
       max_results: Type.Optional(Type.Integer({ minimum: 1, maximum: 10, description: "最多返回条数，省略为 6。" })),
       time_range: Type.Optional(Type.Union([Type.Literal("day"), Type.Literal("month"), Type.Literal("year")], { description: "按搜索服务筛选最近一天、一个月或一年；省略表示不限。原文日期仍需核查。" })),
+      provider: Type.Optional(Type.Union([Type.Literal("tavily"), Type.Literal("exa"), Type.Literal("searxng")], { description: "可选的已启用搜索服务；省略使用账户默认服务。服务未启用时不能调用。" })),
     }, { additionalProperties: false }),
     async execute(_id, params, signal, _update, ctx) {
       try {

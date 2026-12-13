@@ -16,7 +16,7 @@ import type { ModelBinding, WebRequest, WebStore } from "./store.js";
 import type { StartResearchInput, StartedResearch } from "@consensus/web-contracts";
 import { WebTitles } from "./titles.js";
 
-export type WebModels = Pick<ModelService, "listPresets" | "listConnections" | "discoverModels" | "testConnection" | "saveConnection" | "deleteConnection" | "setDefaultConnection" | "getDefaultConnection" | "resolveSelection" | "resolveBoundTrial">;
+export type WebModels = Pick<ModelService, "listPresets" | "listConnections" | "discoverModels" | "testConnection" | "saveConnection" | "deleteConnection" | "setDefaultConnection" | "getDefaultConnection" | "resolveSelection" | "resolveBoundTrial"> & Partial<Pick<ModelService, "autoStatus" | "setConnectionEnabled">>;
 export interface RunOptions { limits?: RunLimits; hardLimits?: RunLimits }
 type Command = { kind: "chat"; message: string } | { kind: "resume"; runId: string } | { kind: "compact" };
 interface Active {
@@ -63,6 +63,8 @@ export class WebCoordinator {
     if (binding(selected).identity !== bound.identity) throw new WebError("MODEL_BINDING_CHANGED", "原会话的模型或服务地址已变更，请创建新的会话。", 409);
     return selected;
   }
+  startTitles() { this.titles.start(); }
+  async retryTitle(scope: FileScope) { this.available(); await this.load(scope); return this.titles.retry(scope); }
   private available() {
     if (this.closing || this.store.signal?.aborted) throw new WebError("WEB_UNAVAILABLE", "服务正在关闭，请稍后重新连接。", 503);
   }

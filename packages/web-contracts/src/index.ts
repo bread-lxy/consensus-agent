@@ -4,7 +4,9 @@ export const protocolVersion = 1 as const;
 export interface Account { id: string; username: string | null; legacy: boolean }
 export interface AccountSession { authenticated: boolean; user: Account | null; setupRequired: boolean; legacyAvailable: boolean }
 export interface ServiceHealth { status: "ok" | "standby" | "unavailable"; ready: boolean; commit: string; protocolVersion: 1; search: boolean; calculations: boolean }
-export interface SessionSummary { sessionId: string; title: string; archived: boolean; updatedAt: string; status: string | null; titleStatus?: "pending" | "ready" | "failed" }
+export interface SessionSummary { sessionId: string; title: string; archived: boolean; updatedAt: string; status: string | null; titleStatus?: "pending" | "ready" | "failed"; question?: string; informationCutoff?: string }
+export type SessionStatusFilter = "all" | "active" | "finished" | "stopped";
+export interface SessionList extends Page<SessionSummary> { total: number; activeCount: number; matchedTotal: number }
 export interface Page<T> { items: T[]; nextOffset: number | null }
 export interface ModelImport { id: string; name: string; draft: ConnectionDraft | null; issue: string | null; importedAt: string | null }
 export interface LegacySummary { id: string; title: string; status: string; createdAt: string }
@@ -18,9 +20,10 @@ export const ModelSelectionSchema = z.discriminatedUnion("mode", [
 ]);
 export type ModelSelection = z.infer<typeof ModelSelectionSchema>;
 export const ProfileSchema = z.strictObject({
+  displayName: z.string().trim().min(1).max(180).optional(),
   contextWindow: z.number().int().positive().max(100_000_000).optional(),
   maxTokens: z.number().int().positive().max(100_000_000).optional(),
-  reasoning: z.boolean().optional(), input: z.array(z.enum(["text", "image"])).min(1).max(2).optional(),
+  reasoning: z.boolean().optional(), thinkingLevel: z.enum(["off", "minimal", "low", "medium", "high", "xhigh"]).optional(), input: z.array(z.enum(["text", "image"])).min(1).max(2).optional(),
   compat: z.strictObject({ maxTokensField: z.enum(["max_tokens", "max_completion_tokens"]).optional(),
     supportsDeveloperRole: z.boolean().optional(), supportsStore: z.boolean().optional(),
     supportsReasoningEffort: z.boolean().optional(), supportsUsageInStreaming: z.boolean().optional() }).optional(),
@@ -101,7 +104,7 @@ export type WebEvent = z.infer<typeof WebEventSchema>;
 export interface PublicConnection {
   id: string; ownerId: string; source: "builtin" | "custom"; name: string; providerId: string; modelId: string;
   api: "openai-completions" | "openai-responses" | "anthropic-messages"; baseUrl: string; fullUrl: boolean;
-  profile: { contextWindow: number; maxTokens: number; reasoning: boolean; input: ("text" | "image")[]; source: string; pricing: Record<string, number> | null; compat?: object };
+  profile: { displayName?: string; thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh"; contextWindow: number; maxTokens: number; reasoning: boolean; input: ("text" | "image")[]; source: string; pricing: Record<string, number> | null; compat?: object };
   enabled: boolean; verifiedAt: string; createdAt: string; updatedAt: string; keyConfigured: boolean;
 }
 export interface SessionView { sessionId: string; run: RunView | null; notices: Record<string, string>; approvals: ApprovalView[] }
@@ -116,8 +119,11 @@ export interface ResearchResults extends ResearchDetails {
   sessionId: string; messages: MessageView[]; tools: ToolView[]; run: RunView | null; materials: MaterialDescription[];
   documents: ResearchDocument[]; sections: ResearchSection[];
 }
-export interface ResearchDocument { id: string; kind: "answer" | "note"; title: string; markdown: string; createdAt?: string; messageId?: string; materialId?: string }
+export interface ResearchDocument { id: string; kind: "answer" | "note"; title: string; markdown: string; createdAt?: string; messageId?: string; materialId?: string;
+  role?: "report" | "note" | "response"; version?: number; result?: import("./research-results.js").SavedResearchResult }
 export interface ResearchSection { id: string; documentId: string; title: string; category: "consensus" | "hypotheses" | "revisions"; markdown: string; line: number }
+export * from "./research-results.js";
+export * from "./research-tools.js";
 export interface ModelPreset { id: string; name: string; api: PublicConnection["api"]; regions: { id: string; name: string; providerId: string; baseUrl: string; models: { id: string; name: string; profile: PublicConnection["profile"] }[] }[] }
 export type JsonValue = z.infer<ReturnType<typeof z.json>>;
 export type DiscoveryInput = z.infer<typeof DiscoverySchema>;
@@ -131,3 +137,5 @@ export interface MaterialDescription {
 }
 export interface MaterialSearch { matches: (MaterialDescription & { line: number; page?: number; excerpt: string })[]; total: number; next_offset: number | null; search_scope: string }
 export interface MaterialRead extends MaterialDescription { lines: { line: number; text: string; page?: number }[]; next_line: number | null; citation: string; read_scope?: "full_file" }
+
+export interface AutoModelStatus { source: "personal" | "trial" | "none"; available: boolean; modelId?: string; displayName?: string; message: string; remainingRequests?: number; remainingMinuteRequests?: number; resetAt?: string; minuteResetAt?: string | null }

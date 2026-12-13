@@ -79,7 +79,7 @@ export async function createWebApp(options: WebAppOptions) {
     const origin = request.headers.origin;
     if (origin && !origins.has(origin)) throw new WebError("ORIGIN_FORBIDDEN", "当前网页来源未获授权。", 403);
   });
-  await app.register(cors, { origin: [...origins], credentials: true, methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  await app.register(cors, { origin: [...origins], credentials: true, methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Authorization", "Content-Type", "Accept", "Last-Event-ID"], exposedHeaders: ["Content-Disposition"] });
   await app.register(fastifySSE, { heartbeatInterval: 15_000 });
   app.get("/health", async (_request, reply) => {
@@ -110,6 +110,7 @@ export async function createWebApp(options: WebAppOptions) {
     api.get("/models/presets", async () => models.listPresets());
     api.get("/models/connections", request => models.listConnections(identity(request).ownerId));
     api.get("/models/default", async request => ({ connectionId: await models.getDefaultConnection(identity(request).ownerId) }));
+    api.get("/models/auto", request => models.autoStatus?.(identity(request).ownerId) ?? { available: false, source: "none", message: "模型状态暂不可用。" });
     api.put("/models/default", async request => {
       const input = z.strictObject({ connectionId: Id.nullable() }).parse(request.body);
       await models.setDefaultConnection(identity(request).ownerId, input.connectionId); return { connectionId: input.connectionId };
@@ -127,6 +128,11 @@ export async function createWebApp(options: WebAppOptions) {
       const { draft, expectedUpdatedAt } = z.strictObject({ draft: ConnectionDraftSchema, expectedUpdatedAt: z.iso.datetime({ offset: true }) }).parse(request.body);
       return models.saveConnection(identity(request).ownerId, draft, { connectionId: ConnectionParams.parse(request.params).connectionId, expectedUpdatedAt });
     });
+    api.patch("/models/connections/:connectionId/enabled", request => {
+      const data = z.strictObject({ enabled: z.boolean(), expectedUpdatedAt: z.string().min(1).max(100) }).parse(request.body);
+      if (!models.setConnectionEnabled) throw new WebError("NOT_AVAILABLE", "模型启停接口暂不可用。", 503);
+      return models.setConnectionEnabled(identity(request).ownerId, ConnectionParams.parse(request.params).connectionId, data);
+    });
     api.delete("/models/connections/:connectionId", async (request, reply) => {
       await models.deleteConnection(identity(request).ownerId, ConnectionParams.parse(request.params).connectionId); return reply.code(204).send();
     });
@@ -135,6 +141,7 @@ export async function createWebApp(options: WebAppOptions) {
     api.get("/sessions/:sessionId", request => coordinator.view(scope(request)));
     api.get("/sessions/:sessionId/messages", request => coordinator.history(scope(request)));
     api.get("/sessions/:sessionId/results", request => coordinator.results(scope(request)));
+    api.post("/sessions/:sessionId/title/retry", request => coordinator.retryTitle(scope(request)));
     api.get("/sessions/:sessionId/inputs", request => coordinator.inputs(scope(request)));
     api.post("/sessions/:sessionId/inputs", request => coordinator.submitInput(scope(request), InputSchema.parse(request.body)));
     api.put("/sessions/:sessionId/inputs/:inputId", request => {
@@ -142,8 +149,8 @@ export async function createWebApp(options: WebAppOptions) {
       return coordinator.changeInput(scope(request), inputId, z.strictObject({ action: z.enum(["cancel", "promote"]) }).parse(request.body).action);
     });
     api.get("/sessions/:sessionId/export", async (request, reply) => {
-      const { format, messageId } = z.strictObject({ format: z.enum(["markdown", "json", "csv"]), messageId: z.string().regex(/^m[0-9]+$/).optional() }).parse(request.query);
-      const data = exportResearch(await coordinator.results(scope(request)), await coordinator.workspace(scope(request)), format, messageId);
+      const { format, messageId, documentId } = z.strictObject({ format: z.enum(["markdown", "json", "csv"]), messageId: z.string().regex(/^m[0-9]+$/).optional(), documentId: z.string().regex(/^(?:answer:m[0-9]+|material:m[1-9][0-9]*)$/).optional() }).refine(value => !(value.messageId && value.documentId), "选择一个结果版本").parse(request.query);
+      const data = exportResearch(await coordinator.results(scope(request)), await coordinator.workspace(scope(request)), format, messageId, documentId);
       return reply.type(data.type).header("Content-Disposition", `attachment; filename="${data.name}"`).send(data.body);
     });
     api.get("/sessions/:sessionId/events", { sse: "manual" }, async (request, reply) => {
@@ -195,7 +202,15 @@ export async function createWebApp(options: WebAppOptions) {
       return reply.header("Content-Type", "application/octet-stream").header("Content-Disposition", `attachment; filename="download"; filename*=UTF-8''${filename}`)
         .header("Content-Length", bytes.byteLength).send(Buffer.from(bytes));
     });
+    api.get("/sessions/:sessionId/materials/:materialId/text", async (request, reply) => {
+      const workspace = await coordinator.workspace(scope(request)), material = workspace.get(MaterialParams.parse(request.params).materialId);
+      // 复制来源正文时读取已提取的文本；原始 HTML 文件仍由下载接口提供。
+      const text = material.kind === "artifact" && material.file && !material.mediaType?.startsWith("image/")
+        ? new TextDecoder().decode(await workspace.readFile(material)) : material.text;
+      return reply.type("text/plain; charset=utf-8").send(text);
+    });
   }, { prefix: "/api/v2" });
   app.addHook("preClose", () => coordinator.close());
+  app.addHook("onReady", async () => { coordinator.startTitles(); });
   return { app, coordinator };
 }

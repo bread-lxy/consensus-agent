@@ -12,6 +12,8 @@ import { AccountService } from "./auth.js";
 import { ProductService } from "./product.js";
 import { migrateWeb } from "./migrations.js";
 import { acquireExecution, searchTransport } from "./lifecycle.js";
+import { ResearchToolService } from "./tool-settings.js";
+import { loadResearchConfig } from "../research/config.js";
 
 export { createWebApp, type Authenticate, type Identity, type WebAppOptions } from "./app.js";
 export { WebError } from "./errors.js";
@@ -26,6 +28,7 @@ export async function startWebServer(env: NodeJS.ProcessEnv = process.env) {
   pool.on("error", () => console.error("WEB_DATABASE_CONNECTION_ERROR"));
   const store = new PostgresWebStore(pool), accounts = new AccountService(pool, env.COOKIE_SECURE !== "false");
   const product = new ProductService(pool, models.service, new KeyCipher(env.MODEL_ENCRYPTION_KEY ?? ""));
+  const researchTools = new ResearchToolService(pool, new KeyCipher(env.MODEL_ENCRYPTION_KEY ?? ""), loadResearchConfig(env));
   const stop = new AbortController();
   let ready = false, acquisition = Promise.resolve();
   let research: ReturnType<typeof openResearchSessionService> | undefined;
@@ -48,17 +51,17 @@ export async function startWebServer(env: NodeJS.ProcessEnv = process.env) {
       if (typeof auth.authenticate !== "function" || (auth.runOptions !== undefined && typeof auth.runOptions !== "function")) throw new Error("认证模块必须导出 authenticate。");
       authenticate = auth.authenticate; runOptions = auth.runOptions;
     }
-    research = openResearchSessionService(env, { maintenanceEnabled: () => ready,
+    research = openResearchSessionService(env, { maintenanceEnabled: () => ready, resolveResearch: ownerId => researchTools.resolve(ownerId),
       researchDependencies: { network: { serviceFetch: searchTransport(env.SEARXNG_BASE_URL, env.SEARXNG_API_KEY) } } });
-    if (env.WEB_MIGRATE_ON_START !== "false") { await migrateWeb(pool); await product.stageLegacyModels(env.MODEL_SECRET ?? env.MCP_SECRET); }
+    if (env.WEB_MIGRATE_ON_START !== "false") { await migrateWeb(pool); await product.stageLegacyModels(env.MODEL_SECRET ?? env.MCP_SECRET); await researchTools.stageLegacy(env.MODEL_SECRET ?? env.MCP_SECRET); }
     const isReady = () => ready && !stop.signal.aborted && !store.signal.aborted;
-    web = await createWebApp({ authenticate, runOptions, models: models.service, research: research.service, store, requestsPerMinute,
+    web = await createWebApp({ authenticate, runOptions: async ownerId => researchTools.runOptions(ownerId, await runOptions?.(ownerId)), models: models.service, research: research.service, store, requestsPerMinute,
       trustProxyHops, ready: isReady,
       health: () => ({ status: stop.signal.aborted || store.signal.aborted ? "unavailable" : isReady() ? "ok" : "standby", ready: isReady(),
         commit: env.RENDER_GIT_COMMIT ?? env.APP_COMMIT ?? "development", protocolVersion: 1,
         search: Boolean(research?.service.options.research?.search), calculations: Boolean(research?.service.options.research?.sandbox) }),
       publicRoutes: env.WEB_AUTH_MODULE ? undefined : app => accounts.routes(app),
-      apiRoutes: (api, identity) => product.routes(api, identity),
+      apiRoutes: async (api, identity) => { await product.routes(api, identity); researchTools.routes(api, identity); },
       allowedOrigins: (env.WEB_ALLOWED_ORIGINS ?? env.WEB_ORIGINS ?? env.WEB_ORIGIN)?.split(",").map(value => value.trim()).filter(Boolean) });
     store.signal.addEventListener("abort", () => { void close().catch(() => console.error("WEB_SHUTDOWN_FAILED")); }, { once: true });
     if (env.WEB_STANDBY !== "true") { await store.start(); ready = true; }

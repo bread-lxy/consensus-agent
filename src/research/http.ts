@@ -54,7 +54,17 @@ export async function readBytes(response: Response, signal: AbortSignal, maximum
   }
 }
 
-export function createSourceReader(network: ResearchNetwork = {}, maximum = MAX_SOURCE_BYTES) {
+export async function validatePublicSource(value: string, network: ResearchNetwork = {}, signal?: AbortSignal) {
+  const url = publicUrl(value), host = url.hostname.replace(/^\[|\]$/g, "");
+  const deadline = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]);
+  const addresses = isIP(host) ? [{ address: host }] : await abortable((network.resolve ?? (hostname => lookup(hostname, { all: true, verbatim: true })))(host), deadline);
+  deadline.throwIfAborted();
+  if (!addresses.length) throw new ResearchError("DNS_FAILED", "无法解析来源域名。", "检查网址或更换来源后重试。");
+  addresses.forEach(address => checkAddress(address.address));
+  return url;
+}
+
+export function createSourceReader(network: ResearchNetwork = {}, maximum = MAX_SOURCE_BYTES, secUserAgent?: string) {
   const resolve = network.resolve ?? (async hostname => lookup(hostname, { all: true, verbatim: true }));
   const send = network.send ?? sendPinned;
   return async (value: string, signal?: AbortSignal) => {
@@ -71,7 +81,7 @@ export function createSourceReader(network: ResearchNetwork = {}, maximum = MAX_
         // 每次跳转都重新检查 DNS，并让连接使用检查过的地址，避免域名解析变化绕过保护。
         const response = await send(new Request(url, {
           signal: deadline, redirect: "manual", credentials: "omit",
-          headers: { "user-agent": "ConsensusAgent/0.1 (public research)", accept: "text/html,application/pdf,text/plain,text/csv,application/json" },
+          headers: { "user-agent": secUserAgent && (host === "sec.gov" || host.endsWith(".sec.gov")) ? secUserAgent : "ConsensusAgent/0.1 (public research)", accept: "text/html,application/pdf,text/plain,text/csv,application/json" },
         }), addresses);
         if (response.status >= 300 && response.status < 400) {
           await response.body?.cancel();
@@ -94,12 +104,12 @@ export function createSourceReader(network: ResearchNetwork = {}, maximum = MAX_
 }
 
 /** 服务端指定的固定服务入口允许内部部署；绝不接受模型给出的服务地址。 */
-export async function serviceJson(url: URL, init: RequestInit, signal: AbortSignal | undefined, network: ResearchNetwork = {}, service?: "tavily"): Promise<unknown> {
+export async function serviceJson(url: URL, init: RequestInit, signal: AbortSignal | undefined, network: ResearchNetwork = {}, service?: "tavily", maximum = 2 * 1024 * 1024): Promise<unknown> {
   const deadline = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(30_000)]);
   deadline.throwIfAborted();
   const response = await (network.serviceFetch ?? fetch)(url, { ...init, redirect: "error", signal: deadline });
   if (!response.ok) { await response.body?.cancel(); throw httpFailure(response.status, service); }
-  const bytes = await readBytes(response, deadline, 2 * 1024 * 1024);
+  const bytes = await readBytes(response, deadline, maximum);
   deadline.throwIfAborted();
   try { return JSON.parse(new TextDecoder().decode(bytes)); } catch {
     throw new ResearchError("INVALID_RESPONSE", "服务返回了无法读取的 JSON。", "请管理员核对接口地址；SearXNG 需要启用 JSON 输出。");

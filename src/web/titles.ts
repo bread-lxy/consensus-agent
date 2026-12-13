@@ -50,25 +50,44 @@ export class WebTitles {
   private readonly queue = new PQueue({ concurrency: 1 });
   private readonly jobs = new Map<string, Promise<void>>();
   private readonly shutdown = new AbortController();
+  private timer?: ReturnType<typeof setInterval>;
+  private recovering = false;
   constructor(private readonly store: WebStore, private readonly resolve: (scope: FileScope) => Promise<ResolvedConnection>,
-    private readonly network?: NetworkDependencies) {}
+    private readonly network?: NetworkDependencies, private readonly timing = { retryDelayMs: 30_000, pollIntervalMs: 30_000 }) {}
+  start() {
+    if (this.timer || this.shutdown.signal.aborted) return;
+    const recover = () => { void this.recover().catch(() => { /* 发布交接期间等待实例取得执行锁。 */ }); };
+    recover(); this.timer = setInterval(recover, this.timing.pollIntervalMs); this.timer.unref();
+  }
+  async recover() {
+    if (this.recovering || this.shutdown.signal.aborted) return;
+    this.recovering = true;
+    try { for (const scope of await this.store.pendingTitles(32)) this.schedule(scope); }
+    finally { this.recovering = false; }
+  }
+  async retry(scope: FileScope) {
+    const scheduled = await this.store.retryTitle(scope);
+    if (scheduled) this.schedule(scope);
+    return { scheduled };
+  }
   schedule(scope: FileScope, selected?: ResolvedConnection) {
     const key = JSON.stringify([scope.ownerId, scope.sessionId]);
     if (this.shutdown.signal.aborted || this.jobs.has(key) || this.jobs.size >= 32) return;
     const task = this.queue.add(async () => {
       if (this.shutdown.signal.aborted) return;
-      const question = await this.store.pendingTitle(scope);
-      if (!question) return;
+      const claimed = await this.store.claimTitle(scope);
+      if (!claimed) return;
+      const { question, attempt } = claimed;
       try {
         const connection = selected ?? await this.resolve(scope);
         // 体验模型同样生成主题标题；这一请求仍经过原有免费额度和网络保护。
         const title = await generateTitle(connection, question, AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(30_000)]), this.network);
         if (!this.shutdown.signal.aborted) await this.store.finishTitle(scope, question, title);
       } catch {
-        if (!this.shutdown.signal.aborted) await this.store.finishTitle(scope, question);
+        if (!this.shutdown.signal.aborted) await this.store.failTitle(scope, question, this.timing.retryDelayMs * 2 ** (attempt - 1));
       }
     }).then(() => {}, () => {}).finally(() => { this.jobs.delete(key); });
     this.jobs.set(key, task);
   }
-  async close() { this.shutdown.abort(); await Promise.allSettled(this.jobs.values()); }
+  async close() { clearInterval(this.timer); this.shutdown.abort(); await Promise.allSettled(this.jobs.values()); }
 }

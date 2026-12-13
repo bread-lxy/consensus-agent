@@ -20,6 +20,8 @@ export const ProfileInputSchema = z.strictObject({
   contextWindow: z.number().int().positive().max(100_000_000).optional(),
   maxTokens: z.number().int().positive().max(100_000_000).optional(),
   reasoning: z.boolean().optional(),
+  displayName: z.string().trim().min(1).max(180).optional(),
+  thinkingLevel: z.enum(["off", "minimal", "low", "medium", "high", "xhigh"]).optional(),
   input: z.array(z.enum(["text", "image"])).min(1).max(2).optional(),
   compat: CompatSchema.optional(),
 });
@@ -41,6 +43,8 @@ export type ParsedDraft = z.output<typeof ConnectionDraftSchema>;
 export type SupportedApi = "openai-completions" | "openai-responses" | "anthropic-messages";
 
 export interface ModelProfile {
+  displayName?: string;
+  thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
   contextWindow: number;
   maxTokens: number;
   reasoning: boolean;

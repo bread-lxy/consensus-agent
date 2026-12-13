@@ -16,6 +16,7 @@ export class MemoryWebStore implements WebStore {
   readonly bindings = new Map<string, ModelBinding>(); readonly requests = new Map<string, WebRequest>();
   readonly creations = new Map<string, { sessionId: string; fingerprint: string }>();
   readonly titles = new Map<string, { question?: string; title: string; status: string; manual: boolean }>();
+  readonly titleJobs = new Map<string, { attempts: number; next: number }>();
   readonly queued = new Map<string, QueuedInput[]>(); readonly parents = new Map<string, string>();
   key(scope: FileScope) { return JSON.stringify([scope.ownerId, scope.sessionId]); }
   async start() { for (const request of this.requests.values()) if (request.status === "active") request.status = "interrupted"; }
@@ -28,6 +29,31 @@ export class MemoryWebStore implements WebStore {
   }
   async createdResearch(ownerId: string, requestId: string) { return this.creations.get(ownerId + requestId); }
   async pendingTitle(scope: FileScope) { const title = this.titles.get(this.key(scope)); return title?.status === "pending" && !title.manual ? title.question : undefined; }
+  async pendingTitles(limit: number) {
+    return [...this.titles].flatMap(([key, title]) => {
+      const job = this.titleJobs.get(key);
+      if (title.manual || title.status !== "pending" || (job?.next ?? 0) > Date.now()) return [];
+      if ((job?.attempts ?? 0) >= 3) { title.status = "failed"; return []; }
+      const [ownerId, sessionId] = JSON.parse(key); return [{ ownerId, sessionId }];
+    }).slice(0, limit);
+  }
+  async claimTitle(scope: FileScope) {
+    const key = this.key(scope), title = this.titles.get(key), job = this.titleJobs.get(key) ?? { attempts: 0, next: 0 };
+    if (!title?.question || title.manual || title.status !== "pending" || job.attempts >= 3 || job.next > Date.now()) return undefined;
+    this.titleJobs.set(key, { attempts: job.attempts + 1, next: Date.now() + 90_000 });
+    return { question: title.question, attempt: job.attempts + 1 };
+  }
+  async failTitle(scope: FileScope, question: string, delayMs: number) {
+    const key = this.key(scope), title = this.titles.get(key), job = this.titleJobs.get(key)!;
+    if (title && !title.manual && title.question === question && title.status === "pending") {
+      title.status = job.attempts >= 3 ? "failed" : "pending"; job.next = Date.now() + delayMs;
+    }
+  }
+  async retryTitle(scope: FileScope) {
+    const key = this.key(scope), title = this.titles.get(key);
+    if (!title || title.manual || title.status !== "failed") return false;
+    title.status = "pending"; this.titleJobs.set(key, { attempts: 0, next: 0 }); return true;
+  }
   async finishTitle(scope: FileScope, question: string, value?: string) {
     const title = this.titles.get(this.key(scope));
     if (title && !title.manual && title.status === "pending" && title.question === question) { title.status = value ? "ready" : "failed"; if (value) title.title = value; }

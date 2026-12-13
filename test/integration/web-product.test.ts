@@ -157,6 +157,47 @@ test("旧体验标题重新生成，迁移重复执行与手动名称保持安�
   assert.equal((await pool.query("SELECT title,title_source FROM web_sessions WHERE session_id=$1", [manual])).rows[0].title_source, "manual");
 });
 
+test("列表搜索与状态筛选覆盖所有分页，数量和问题截止时间按账户隔离", async () => {
+  const { pool, product } = fixture;
+  const isolatedOwner = randomUUID(), foreignOwner = randomUUID();
+  for (let index = 0; index < 35; index++) {
+    const id = randomUUID(), status = index === 0 ? "failed" : "completed";
+    await pool.query("INSERT INTO research_sessions(owner_id,id,settings,run) VALUES($1,$2,$3,$4)", [isolatedOwner, id, { researchContext: { informationCutoff: "2026-12-01" } }, { status }]);
+    await pool.query("INSERT INTO web_sessions(owner_id,session_id,binding,title,initial_question) VALUES($1,$2,'{}',$3,$4)", [isolatedOwner, id, `列表研究 ${index}`, index === 0 ? "远处的唯一问题" : "普通问题"]);
+  }
+  const page = await product.list(isolatedOwner, false, 0, 30);
+  assert.equal(page.total, 35); assert.equal(page.items.length, 30); assert.equal(page.nextOffset, 30);
+  assert.equal(page.items.some(item => item.question === "远处的唯一问题"), false);
+  const found = await product.list(isolatedOwner, false, 0, 30, "唯一", "stopped");
+  assert.equal(found.total, 35); assert.equal(found.matchedTotal, 1); assert.equal(found.items[0]?.question, "远处的唯一问题");
+  assert.equal(found.items[0]?.informationCutoff, "2026-12-01"); assert.equal(found.nextOffset, null);
+  assert.equal((await product.list(isolatedOwner, false, 0, 30, "唯一", "finished")).matchedTotal, 0);
+  assert.equal((await product.list(foreignOwner, false, 0, 30, "唯一")).total, 0);
+  await pool.query("DELETE FROM research_sessions WHERE owner_id=$1", [isolatedOwner]);
+});
+
+test("标题次数与延期持久保存，第三次失败可手动重试且不能覆盖手动标题", async () => {
+  const { pool, store, product, app } = fixture;
+  const id = (await app.inject({ method: "POST", url: "/api/v2/sessions", headers: headers(), payload: { selection: { mode: "auto" } } })).json().sessionId;
+  const scope = { ownerId: owner, sessionId: id }, question = "标题恢复测试";
+  await pool.query("UPDATE web_sessions SET initial_question=$2,title_source='automatic',title_status='pending' WHERE session_id=$1", [id, question]);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    assert.deepEqual(await store.claimTitle(scope), { question, attempt });
+    assert.equal(await store.claimTitle(scope), undefined);
+    await store.failTitle(scope, question, 60_000);
+    assert.equal((await store.pendingTitles(100)).some(row => row.sessionId === id), false);
+    await pool.query("UPDATE web_sessions SET title_next_attempt_at=now()-interval '1 second' WHERE session_id=$1", [id]);
+  }
+  await migrateWeb(pool); await migrateWeb(pool);
+  assert.equal((await pool.query("SELECT title_attempts,title_status FROM web_sessions WHERE session_id=$1", [id])).rows[0].title_status, "failed");
+  assert.equal(await store.retryTitle({ ...scope, ownerId: other }), false);
+  assert.equal(await store.retryTitle(scope), true); assert.equal(await store.retryTitle(scope), false);
+  assert.deepEqual(await store.claimTitle(scope), { question, attempt: 1 });
+  await product.metadata(owner, id, { title: "手动保存名称" });
+  await store.finishTitle(scope, question, "自动标题");
+  assert.equal((await pool.query("SELECT title FROM web_sessions WHERE session_id=$1", [id])).rows[0].title, "手动保存名称");
+});
+
 test("真实数据库发布交接：新实例等待，旧实例释放后独占执行权", async () => {
   const next = new PostgresWebStore(fixture.pool), stop = new AbortController(); let ready = false;
   const waiting = acquireExecution(next, stop.signal, () => { ready = true; }, 10);

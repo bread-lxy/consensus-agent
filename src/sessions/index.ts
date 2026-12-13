@@ -15,7 +15,7 @@ export type { ToolPolicy, PolicyDecision } from "./control.js";
 export type { UserPreferences } from "../extensions/request-context.js";
 
 /** 配置仅由可信服务端提供；此入口不读取个人 Pi 或 AWS 配置文件。 */
-export function openResearchSessionService(env: NodeJS.ProcessEnv = process.env, options: Pick<ResearchSessionOptions, "policy" | "approvalTimeoutMs" | "researchDependencies"> & { maintenanceEnabled?: () => boolean } = {}) {
+export function openResearchSessionService(env: NodeJS.ProcessEnv = process.env, options: Pick<ResearchSessionOptions, "policy" | "approvalTimeoutMs" | "researchDependencies" | "resolveResearch"> & { maintenanceEnabled?: () => boolean } = {}) {
   if (!env.DATABASE_URL || !env.RESEARCH_S3_BUCKET || !env.RESEARCH_S3_ACCESS_KEY_ID || !env.RESEARCH_S3_SECRET_ACCESS_KEY) {
     throw new Error("请配置 DATABASE_URL 与 RESEARCH_S3_BUCKET、RESEARCH_S3_ACCESS_KEY_ID、RESEARCH_S3_SECRET_ACCESS_KEY。");
   }

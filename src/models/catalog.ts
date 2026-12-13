@@ -83,6 +83,7 @@ export function normalizeConnection(ownerId: string, id: string, draft: ParsedDr
     baseUrl: endpoint.baseUrl, fullUrl: draft.fullUrl, enabled: draft.enabled,
     profile: {
       contextWindow, maxTokens, reasoning: overrides?.reasoning ?? known?.reasoning ?? false,
+      thinkingLevel: overrides?.thinkingLevel, displayName: overrides?.displayName,
       input: overrides?.input ?? known?.input ?? ["text"],
       compat: { ...known?.compat, ...overrides?.compat },
       source: overrides && Object.keys(overrides).length ? "manual" : known ? "catalog" : "manual",

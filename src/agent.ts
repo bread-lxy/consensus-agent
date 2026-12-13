@@ -82,6 +82,7 @@ export async function createSession(
   );
   const customTools = dependencies.verificationTools ?? toolset!.tools;
   const settingsManager = createSettings(model.provider, model.id, model.contextWindow);
+  if (selected.connection.profile.thinkingLevel !== undefined) settingsManager.setDefaultThinkingLevel(selected.connection.profile.thinkingLevel);
   const resourceLoader = new DefaultResourceLoader({
     cwd: projectRoot, agentDir: fileURLToPath(new URL("../.pi/", import.meta.url)), settingsManager,
     noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
