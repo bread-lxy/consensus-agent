@@ -7,10 +7,16 @@ import { client } from "./api";
 import { ErrorNotice, Markdown } from "./components";
 import { messageOf, statusLabels } from "./model";
 import { Materials } from "./materials";
-import { ResultPanel } from "./results";
+import { ResultPanel, ResearchContext } from "./results";
 import { PiActivityNetwork } from "./PiActivityNetwork";
 import { ResearchLayout, useMedia } from "./layout";
 import { useDraft } from "./drafts";
+import { ResearchInteraction } from "./ResearchInteraction";
+import { ResearchDetails } from "./ResearchDetails";
+import { ResearchStageBar } from "./ResearchStageBar";
+import { projectPiNetwork } from "./activity-network-model";
+import { projectResults } from "./result-model";
+import { DeliveryLink } from "./ResearchArtifacts";
 const toolLabels: Record<string, string> = { search_web: "搜索公开资料", read_source: "读取原始来源", read_material: "读取研究材料", search_materials: "检索研究材料", view_pdf_page: "查看 PDF 原页", save_note: "保存研究笔记", run_python: "执行研究计算" };
 
 export function Research() { const { sessionId } = useParams(); return sessionId ? <ResearchSession key={sessionId} id={sessionId} /> : null; }
@@ -37,16 +43,17 @@ function ResearchSession({ id }: { id: string }) {
     controller.current?.abort();
     const active = new AbortController(); controller.current = active;
     setBusy(true); setError(""); setNotice(""); setTokens(0);
+    let accepted = true;
     try {
       for await (const event of events(active.signal)) {
-        if (active.signal.aborted) return;
+        if (active.signal.aborted) return false;
         if (event.requestId) requestId.current = event.requestId;
         projection.current.accept(event);
         if (sentText !== undefined) {
           if (draftRef.current.message === sentText) setDraft({ ...draftRef.current, message: "", requestId: "", fingerprint: "" });
           sentText = undefined;
         }
-        if (event.body.type === "error") setError(event.body.data.message);
+        if (event.body.type === "error") { accepted = false; setError(event.body.data.message); }
         if (event.body.type === "usage") { const count = event.body.data.totalTokens; setTokens(value => value + count); }
         if (event.body.type === "compaction") setNotice(event.body.data.phase === "start" ? "正在压缩会话上下文…" : "上下文压缩结束");
         if (event.body.type === "retry") setNotice(event.body.data.phase === "start" ? `模型请求正在重试（第 ${event.body.data.attempt} 次）…` : "模型重试结束");
@@ -54,10 +61,13 @@ function ResearchSession({ id }: { id: string }) {
         if (event.body.type === "tool.end" && !event.snapshot && Date.now() - lastRefresh.current > 2000) { lastRefresh.current = Date.now(); refresh(); }
         render(value => value + 1);
       }
-    } catch (failure) { if (!active.signal.aborted) setError(messageOf(failure)); }
+    } catch (failure) { accepted = false; if (!active.signal.aborted) setError(messageOf(failure)); }
     finally { if (controller.current === active && !active.signal.aborted) { setBusy(false); refresh(); } }
+    return accepted && !active.signal.aborted;
   }, [id, refresh]);
   useEffect(() => { void stream(signal => client.events(id, undefined, { signal, maxReconnects: 32 })); return () => controller.current?.abort(); }, [id, stream]);
+  const results = useQuery({ queryKey: ["results", id], queryFn: () => client.results(id) });
+  const retryTitle = useMutation({ mutationFn: () => client.retryTitle(id), onSuccess: refresh });
   const state = projection.current, busy = streamBusy || state.run?.status === "running";
   const inputs = useQuery({ queryKey: ["inputs", id], queryFn: () => client.inputs(id), refetchInterval: busy ? 2000 : false });
   useEffect(() => { if (!busy) return; const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [busy]);
@@ -78,21 +88,45 @@ function ResearchSession({ id }: { id: string }) {
     void stream(signal => client.chat({ sessionId: id, requestId: current, message }, { signal, maxReconnects: 32 }), text);
   };
   const quote = (text: string) => { setDraft({ ...draft, message: `${draft.message}${draft.message ? "\n\n" : ""}${text}`, requestId: "", fingerprint: "" }); if (mobile) showPanel("closed"); };
+  const submitForm = async (message: string, current: string) => {
+    follow.current = true; setUnread(false);
+    if (busy) { await client.submitInput(id, { requestId: current, message, priority: "steer" }); refresh(); return; }
+    requestId.current = current;
+    if (!await stream(signal => client.chat({ sessionId: id, requestId: current, message }, { signal, maxReconnects: 32 }))) throw new Error("发送未完成，请检查对话后重试。");
+  };
+  const openArtifact = (target: string) => setParams(current => {
+    const next = new URLSearchParams(current); next.set("panel", "results");
+    if (target.startsWith("delivery:")) { next.set("result", target.slice(9)); next.set("view", "report"); } else next.set("view", target);
+    return next;
+  });
+  const documents = results.data?.documents ?? [];
+  const forms = documents.filter(document => document.result?.kind === "questions" || document.result?.kind === "plan");
+  const pendingForms = forms.filter(document => !forms.some(later => later.result?.kind === document.result?.kind && documents.indexOf(later) > documents.indexOf(document)) &&
+    !state.messages.some(message => message.role === "user" && message.blocks.some(block => block.text.includes(`[研究表单 ${document.id}]`))) &&
+    !inputs.data?.some(input => ["queued", "delivered", "consumed"].includes(input.status) && input.message.includes(`[研究表单 ${document.id}]`)));
+  const deliveries = results.data ? projectResults(results.data, meta.data?.title ?? "研究").conversation.deliveries : [];
+  const network = projectPiNetwork({ sessionId: id, messages: state.messages, tools: state.tools, run: state.run, busy,
+    waiting: state.approvals.some(item => item.status === "pending"), sections: results.data?.sections, documents: results.data?.documents });
   const tool = (value: ToolView) => <ToolCard key={value.id} tool={value} openMaterial={openMaterial} />;
   const elapsed = busy && state.run ? Math.max(0, Math.floor((now - Date.parse(state.run.startedAt)) / 1000)) : null;
   return <section className="pi-research"><header className="pi-research-header"><div><span className="eyebrow">研究会话</span><h1>{meta.data?.title ?? "研究"}</h1><span className="muted" role="status">{busy ? "正在处理" : statusLabels[state.run?.status ?? ""] ?? "可以开始研究"}{elapsed !== null ? ` · ${Math.floor(elapsed / 60)} 分 ${elapsed % 60} 秒` : ""}{tokens > 0 ? ` · 本次收到 ${tokens.toLocaleString()} Token` : ""}</span></div><div className="pi-actions">
     <button className="button" onClick={() => { const title = window.prompt("研究名称", meta.data?.title ?? ""); if (title?.trim()) metadata.mutate({ title }); }}>重命名</button>
     <button className="button" disabled={metadata.isPending} onClick={() => metadata.mutate({ archived: !meta.data?.archived })}><Archive size={15} />{meta.data?.archived ? "恢复归档" : "归档"}</button><button className="button" onClick={() => showPanel("results")}><FileText size={15} />结果</button><button className="button" onClick={() => showPanel("materials")}>材料</button></div></header>
+    <ResearchDetails details={<><p>{state.messages.find(message => message.role === "user")?.blocks.filter(block => block.channel === "text").map(block => block.text).join("\n") ?? "研究问题尚未提交。"}</p>{results.data && <ResearchContext value={results.data} />}</>} />
+    <ResearchStageBar statuses={network.stageStatuses} openArtifact={openArtifact} />
     {(meta.isError || metadata.isError) && <ErrorNotice message={messageOf(meta.error ?? metadata.error)} />}
     {meta.data?.titleStatus === "pending" && <p className="pi-notice" role="status">正在生成研究标题…</p>}
-    {meta.data?.titleStatus === "failed" && <p className="pi-notice">标题生成未完成，当前显示问题摘要；可以随时重命名。</p>}
+    {meta.data?.titleStatus === "failed" && <p className="pi-notice">标题生成未完成，当前显示问题摘要。<button className="text-button" disabled={retryTitle.isPending} onClick={() => retryTitle.mutate()}>重新生成标题</button></p>}
+    {retryTitle.isError && <ErrorNotice message={messageOf(retryTitle.error)} />}
     <PiActivityNetwork sessionId={id} messages={state.messages} tools={state.tools} run={state.run} busy={busy} waiting={state.approvals.some(item => item.status === "pending")} openTool={toolId => { const element = document.getElementById(`pi-tool-${toolId}`); if (element instanceof HTMLDetailsElement) { element.open = true; element.scrollIntoView?.({ block: "center" }); element.focus(); } }} />
     <ResearchLayout open={panelOpen} conversation={<>
       <div className="pi-messages" ref={viewport} onScroll={() => { const element = viewport.current!; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; if (follow.current) setUnread(false); }}>
         {!state.messages.length && <div className="pi-empty"><h2>{busy ? "正在开始研究" : "提出研究问题"}</h2><p>说明需要检验的判断、资料范围，以及希望获得的结果。</p>{!busy && !state.run && meta.data?.title && meta.data.title !== "新研究" && <button className="button button-primary" onClick={() => send(meta.data!.title)}>以当前名称作为问题开始研究</button>}</div>}
-        {state.messages.map(item => <Fragment key={item.id}>{(item.error || item.blocks.some(block => block.text)) && <article className={`pi-message pi-message-${item.role}`}><div className="eyebrow">{item.role === "user" ? "你" : "Consensus"}</div>{[...item.blocks].sort((a, b) => a.index - b.index).map(block => block.channel === "thinking" ? <details className="pi-thinking" key={`${block.index}-${block.channel}`}><summary>思考内容</summary><Markdown text={block.text} openMaterial={openMaterial} /></details> : <Markdown key={`${block.index}-${block.channel}`} text={block.text} openMaterial={openMaterial} />)}{item.error && <ErrorNotice message={item.error} />}</article>}{state.tools.filter(value => value.afterMessageId === item.id).map(tool)}</Fragment>)}
+        {state.messages.map(item => <Fragment key={item.id}>{(item.error || item.blocks.some(block => block.text)) && <article className={`pi-message pi-message-${item.role}`}><div className="eyebrow">{item.role === "user" ? "你" : "Consensus"}</div>{[...item.blocks].sort((a, b) => a.index - b.index).map(block => block.channel === "thinking" ? <details className="pi-thinking" key={`${block.index}-${block.channel}`}><summary>思考内容</summary><Markdown sessionId={id} text={block.text} openMaterial={openMaterial} /></details> : <Markdown key={`${block.index}-${block.channel}`} text={block.text} sessionId={id} openMaterial={openMaterial} />)}{item.error && <ErrorNotice message={item.error} />}</article>}{state.tools.filter(value => value.afterMessageId === item.id).map(tool)}</Fragment>)}
         <section aria-label="工具执行过程">{state.tools.filter(value => !value.afterMessageId || !state.messages.some(message => message.id === value.afterMessageId)).map(tool)}</section>
         {state.approvals.filter(item => item.status === "pending").map(item => <Approval key={item.id} value={item} sessionId={id} />)}
+        {pendingForms.map(document => <ResearchInteraction key={`${document.id}:${document.version ?? 1}`} document={document} sessionId={id} submit={submitForm} quote={quote} />)}
+        {deliveries.length > 0 && <section aria-label="最新研究成果"><DeliveryLink delivery={deliveries.at(-1)!} open={openArtifact} /></section>}
         {state.run && <details className="pi-tool"><summary>运行用量</summary><p>模型请求：{state.run.used.modelRequests}{state.run.limits.modelRequests !== undefined ? ` / ${state.run.limits.modelRequests}` : ""}</p><p>工具调用：{state.run.used.toolCalls}{state.run.limits.toolCalls !== undefined ? ` / ${state.run.limits.toolCalls}` : ""}</p><p>计算次数：{state.run.used.calculations}{state.run.limits.calculations !== undefined ? ` / ${state.run.limits.calculations}` : ""}</p></details>}
         {Object.entries(state.notices).map(([name, value]) => <p className="pi-notice" key={name}>{value}</p>)}{state.run?.reason && <p className="pi-notice">{state.run.reason}</p>}{notice && <p role="status" className="pi-notice">{notice}</p>}
         {error && <ErrorNotice message={error} retry={() => void stream(signal => client.events(id, undefined, { signal, maxReconnects: 32 }))} />}

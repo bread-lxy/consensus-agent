@@ -137,3 +137,35 @@ test("数据库失效时无法保存配置或取得平台调用额度", async ()
     apiKey: "trial-key", modelId: "mock:free", dailyRequests: 10, requestsPerMinute: 10,
   }), { code: "MODEL_DATABASE_ERROR" });
 });
+
+
+test("启停保存不请求模型，保留密钥和验证时间，并检查账户和版本", async () => {
+  const connection = await service.saveConnection(ownerA, { ...draft, profile: { ...draft.profile, thinkingLevel: "low" } });
+  await service.setDefaultConnection(ownerA, connection.id);
+  const requests = server.requests.length;
+  const disabled = await service.setConnectionEnabled(ownerA, connection.id, { enabled: false, expectedUpdatedAt: connection.updatedAt });
+  assert.equal(disabled.enabled, false); assert.equal(disabled.verifiedAt, connection.verifiedAt);
+  assert.equal(server.requests.length, requests); assert.equal(disabled.profile.thinkingLevel, "low");
+  assert.equal((await service.autoStatus(ownerA)).available, false);
+  await assert.rejects(service.setConnectionEnabled(ownerB, connection.id, { enabled: true, expectedUpdatedAt: disabled.updatedAt }), { code: "MODEL_NOT_FOUND" });
+  await assert.rejects(service.setConnectionEnabled(ownerA, connection.id, { enabled: true, expectedUpdatedAt: connection.updatedAt }), { code: "MODEL_EDIT_CONFLICT" });
+  const enabled = await service.setConnectionEnabled(ownerA, connection.id, { enabled: true, expectedUpdatedAt: disabled.updatedAt });
+  assert.equal(enabled.enabled, true); assert.equal(server.requests.length, requests);
+  assert.equal((await service.autoStatus(ownerA)).source, "personal");
+  assert.equal((await service.resolveSelection(ownerA, { mode: "auto" })).apiKey, "test-key-a");
+  await service.deleteConnection(ownerA, connection.id);
+});
+
+test("Auto 额度只读并显示平台共享余额和重置时间", async () => {
+  await pool.query("DELETE FROM trial_requests");
+  const config = { apiKey: "trial-key", modelId: "mock:free", dailyRequests: 3, requestsPerMinute: 2 };
+  const mock = modelServer(), trial = new ModelService(repo, cipher, { trial: config, network: mock.network });
+  await repo.consumeTrial(ownerA, config);
+  const first = await trial.autoStatus(ownerB), second = await trial.autoStatus(ownerA);
+  assert.equal(first.source, "trial"); assert.equal(first.available, true);
+  assert.ok("remainingRequests" in first); assert.equal(first.remainingRequests, 2);
+  assert.equal(first.remainingMinuteRequests, 1); assert.ok(Number.isFinite(Date.parse(first.resetAt)));
+  assert.equal(second.source, "trial"); assert.equal(mock.requests.length, 0);
+  assert.equal((await pool.query("SELECT count(*)::int AS count FROM trial_requests")).rows[0].count, 1);
+  await repo.consumeTrial(ownerB, config); assert.equal((await trial.autoStatus(ownerA)).available, false);
+});

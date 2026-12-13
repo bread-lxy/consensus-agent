@@ -64,7 +64,11 @@ export class ConsensusClient {
     return response.status === 204 ? undefined as T : await response.json() as T;
   }
   presets(signal?: AbortSignal) { return this.json<ModelPreset[]>("/models/presets", "GET", undefined, signal); }
+  toolSettings(signal?: AbortSignal) { return this.json<import("@consensus/web-contracts").ResearchToolSettings>("/research-tools", "GET", undefined, signal); }
+  saveToolSettings(input: import("@consensus/web-contracts").ResearchToolSettingsInput, signal?: AbortSignal) { return this.json<import("@consensus/web-contracts").ResearchToolSettings>("/research-tools", "PUT", input, signal); }
   connections(signal?: AbortSignal) { return this.json<PublicConnection[]>("/models/connections", "GET", undefined, signal); }
+  setConnectionEnabled(id: string, input: { enabled: boolean; expectedUpdatedAt: string }, signal?: AbortSignal) { return this.json<PublicConnection>(`/models/connections/${encodeURIComponent(id)}/enabled`, "PATCH", input, signal); }
+  autoStatus(signal?: AbortSignal) { return this.json<import("@consensus/web-contracts").AutoModelStatus>("/models/auto", "GET", undefined, signal); }
   defaultConnection(signal?: AbortSignal) { return this.json<{ connectionId: string | null }>("/models/default", "GET", undefined, signal); }
   setDefaultConnection(connectionId: string | null, signal?: AbortSignal) { return this.json<{ connectionId: string | null }>("/models/default", "PUT", { connectionId }, signal); }
   discover(input: DiscoveryInput, connectionId?: string, signal?: AbortSignal) { return this.json<DiscoveryResult>("/models/discover", "POST", { input, connectionId }, signal); }
@@ -76,7 +80,11 @@ export class ConsensusClient {
   startResearch(input: import("@consensus/web-contracts").StartResearchInput, signal?: AbortSignal) {
     return this.json<import("@consensus/web-contracts").StartedResearch>("/research", "POST", input, signal);
   }
-  sessions(archived = false, offset = 0, signal?: AbortSignal) { return this.json<import("@consensus/web-contracts").Page<import("@consensus/web-contracts").SessionSummary>>(`/sessions?archived=${archived}&offset=${offset}`, "GET", undefined, signal); }
+  sessions(archived = false, offset = 0, signal?: AbortSignal, filter: { query?: string; status?: import("@consensus/web-contracts").SessionStatusFilter } = {}) {
+    const query = new URLSearchParams({ archived: String(archived), offset: String(offset), query: filter.query ?? "", status: filter.status ?? "all" });
+    return this.json<import("@consensus/web-contracts").SessionList>(`/sessions?${query}`, "GET", undefined, signal);
+  }
+  retryTitle(sessionId: string) { return this.json<{ scheduled: boolean }>(`/sessions/${segment(sessionId)}/title/retry`, "POST", {}); }
   sessionMetadata(sessionId: string) { return this.json<import("@consensus/web-contracts").SessionSummary>(`/sessions/${segment(sessionId)}/metadata`); }
   updateSession(sessionId: string, input: { title?: string; archived?: boolean }) { return this.json<import("@consensus/web-contracts").SessionSummary>(`/sessions/${segment(sessionId)}/metadata`, "PUT", input); }
   modelImports() { return this.json<import("@consensus/web-contracts").ModelImport[]>("/models/imports"); }
@@ -99,8 +107,8 @@ export class ConsensusClient {
   inputs(sessionId: string) { return this.json<import("@consensus/web-contracts").QueuedInput[]>(`/sessions/${segment(sessionId)}/inputs`); }
   submitInput(sessionId: string, input: import("@consensus/web-contracts").ResearchInput) { return this.json<import("@consensus/web-contracts").QueuedInput>(`/sessions/${segment(sessionId)}/inputs`, "POST", input); }
   changeInput(sessionId: string, inputId: string, action: "cancel" | "promote") { return this.json<import("@consensus/web-contracts").QueuedInput>(`/sessions/${segment(sessionId)}/inputs/${segment(inputId)}`, "PUT", { action }); }
-  async exportResearch(sessionId: string, format: "markdown" | "json" | "csv", messageId?: string) {
-    const response = await this.send(`/sessions/${segment(sessionId)}/export?format=${format}${messageId ? `&messageId=${segment(messageId)}` : ""}`, "GET");
+  async exportResearch(sessionId: string, format: "markdown" | "json" | "csv", messageId?: string, documentId?: string) {
+    const response = await this.send(`/sessions/${segment(sessionId)}/export?format=${format}${messageId ? `&messageId=${segment(messageId)}` : ""}${documentId ? `&documentId=${segment(documentId)}` : ""}`, "GET");
     if (!response.ok) await errorResponse(response); return response.blob();
   }
   preferences(signal?: AbortSignal) { return this.json<Preferences>("/preferences", "GET", undefined, signal); }
@@ -121,6 +129,11 @@ export class ConsensusClient {
     const response = await this.send(`/sessions/${segment(sessionId)}/materials/${segment(materialId)}/download`, "GET", undefined, signal);
     if (!response.ok) await errorResponse(response);
     return response.blob();
+  }
+  async materialText(sessionId: string, materialId: string, signal?: AbortSignal) {
+    const response = await this.send(`/sessions/${segment(sessionId)}/materials/${segment(materialId)}/text`, "GET", undefined, signal);
+    if (!response.ok) await errorResponse(response);
+    return response.text();
   }
   chat(input: ChatInput, options: StreamOptions = {}) { const parsed = ChatSchema.parse(input); return this.stream(parsed.sessionId, parsed.requestId, "/chat", parsed, options); }
   resume(sessionId: string, input: { requestId: string; runId: string }, options: StreamOptions = {}) { return this.stream(sessionId, input.requestId, `/sessions/${segment(sessionId)}/resume`, input, options); }

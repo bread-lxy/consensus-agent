@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { BookOpen, FileText, GitBranch, Search, ShieldCheck, FlaskConical } from "lucide-react";
+import { Overview, DeliveryLink } from "./ResearchArtifacts";
+import { ConsensusView } from "./ConsensusView";
+import { HypothesesView, RevisionsView } from "./ResearchViews";
+import { EvidenceView } from "./EvidenceView";
+import { isReport, projectResults } from "./result-model";
+import { ResultSession } from "./result-components";
+import "./research.css";
 import type { ResearchResults, ResearchSection } from "@consensus/web-client";
 import { client } from "./api";
 import { downloadBlob, ErrorNotice, Loading, Markdown } from "./components";
@@ -20,54 +26,49 @@ export function ResultPanel({ sessionId, title, selected, select, openMaterial, 
   const content = useRef<HTMLDivElement>(null), [selection, setSelection] = useState("");
   // 报告只读取后端整理的回答和笔记。来源文件通过材料接口读取提取后的正文。
   const documents = result.data?.documents ?? [];
-  const current = documents.find(document => document.id === selected) ?? documents.findLast(document => document.kind === "answer") ?? documents.at(-1);
+  const current = documents.find(document => document.id === selected) ?? documents.findLast(isReport) ?? documents.findLast(document => document.role !== "response");
   const text = current?.markdown ?? "";
-  const evidence = result.data?.materials.filter(material => material.kind === "source" || material.kind === "search") ?? [];
-  const files = result.data?.materials.filter(material => material.kind === "calculation" || material.kind === "artifact") ?? [];
-  const selectedAnswer = current?.kind === "answer" ? current : documents.findLast(document => document.kind === "answer");
+  const selectedAnswer = current && isReport(current) ? current : documents.findLast(isReport);
   const sections = (result.data?.sections ?? []).filter(section => section.documentId === selectedAnswer?.id || documents.some(document => document.id === section.documentId && document.kind === "note"));
   const grouped = (category: ResearchSection["category"]) => sections.filter(section => section.category === category);
   const file = useMutation({ mutationFn: async (format: "markdown" | "json" | "csv") => {
-    const blob = format === "markdown" && current?.kind === "note" ? new Blob([text], { type: "text/markdown;charset=utf-8" }) : await client.exportResearch(sessionId, format, current?.messageId);
+    const blob = format === "markdown" && current?.kind === "note" ? await client.exportResearch(sessionId, format, undefined, current.id) : await client.exportResearch(sessionId, format, current?.messageId);
     downloadBlob(blob, format === "markdown" ? `${title.slice(0, 80)}.md` : format === "json" ? "research.json" : "evidence.csv");
   } });
   useEffect(() => setSelection(""), [current?.id, view]);
   if (result.isPending) return <Loading />;
   if (result.isError) return <ErrorNotice message={messageOf(result.error)} retry={() => void result.refetch()} />;
-  const cards = [
-    { id: "report", icon: FileText, description: `${documents.length} 个回答与笔记版本`, action: "查看报告" },
-    { id: "evidence", icon: BookOpen, description: `${evidence.length} 份来源与搜索记录`, action: "查看证据" },
-    { id: "consensus", icon: GitBranch, description: `${grouped("consensus").length} 个观点与分歧章节`, action: "查看主要观点" },
-    { id: "hypotheses", icon: FlaskConical, description: `${grouped("hypotheses").length} 个待验证章节`, action: "查看待验证判断" },
-    { id: "revisions", icon: ShieldCheck, description: `${grouped("revisions").length} 个核查与局限章节`, action: "查看核查结果" },
-    { id: "files", icon: Search, description: `${files.length} 份计算记录与文件`, action: "查看计算与文件" },
-  ] as const;
-  return <div className="pi-results">
+  const { bundle, conversation } = projectResults(result.data, title, current);
+  const openEvidence = (item: { id: string }) => openMaterial(item.id);
+  const openDelivery = (target: string) => { if (target.startsWith("delivery:")) setParams(previous => { const next = new URLSearchParams(previous); next.set("result", target.slice(9)); next.set("view", "report"); return next; }); else show(target as View); };
+  return <ResultSession value={{ sessionId, openMaterial }}><div className="pi-results artifact-panel">
     <nav className="artifact-navigation" aria-label="研究结果分区">{Object.entries(views).map(([key, label]) => <button key={key} aria-current={view === key ? "page" : undefined} onClick={() => show(key as View)}>{label}</button>)}</nav>
     <ResearchContext value={result.data} />
     <div className="pi-actions pi-result-actions"><button className="text-button" onClick={() => navigate("/new", { state: { parentSessionId: sessionId, context: `关联研究：${title}\n${text.slice(0, 10000)}` } })}>新建关联研究</button></div>
-    {view === "overview" && <section className="artifact-overview" aria-label="研究总览"><div className="overview-grid">
-      <article className="overview-card overview-card-wide"><span className="eyebrow">当前研究结果</span><h3>{title}</h3>{text ? <div className="pi-report-preview"><Markdown text={text.slice(0, 700)} openMaterial={openMaterial} /></div> : <p className="muted">研究回答和保存的笔记将出现在这里。研究过程中可以先查看已取得的证据。</p>}<button className="text-button" disabled={!current} onClick={() => show("report")}>阅读完整报告</button></article>
-      {cards.map(card => <article className="overview-card" key={card.id}><header><span className="overview-card-icon"><card.icon size={20} /></span><h3>{views[card.id]}</h3></header><p>{card.description}</p><button className="text-button" onClick={() => show(card.id)}>{card.action}</button></article>)}
-    </div></section>}
+    {view === "overview" && <section aria-label="研究总览"><Overview bundle={bundle} conversation={conversation} open={openDelivery} /></section>}
     {view === "report" && (!current ? <p className="pi-empty">尚未生成研究回答或笔记。</p> : <>
-      <label className="field">结果与版本<select value={current.id} onChange={event => select(event.target.value)}>{documents.map(document => <option value={document.id} key={document.id}>{document.title}{document.createdAt ? ` · ${new Date(document.createdAt).toLocaleString()}` : ""}</option>)}</select></label>
+      <label className="field">结果与版本<select value={current.id} onChange={event => select(event.target.value)}>{documents.filter(document => document.role !== "response" || document.id === selected).map(document => <option value={document.id} key={document.id}>{document.title}{document.createdAt ? ` · ${new Date(document.createdAt).toLocaleString()}` : ""}</option>)}</select></label>
+      {!!conversation.deliveries.filter(item => item.kind === "report").length && <section className="report-history"><h3>报告版本</h3><div className="delivery-list">{conversation.deliveries.filter(item => item.kind === "report").toReversed().map(item => <div key={item.id}><DeliveryLink delivery={item} open={openDelivery} /><p className="row-meta">保存于 {item.createdAt ? new Date(item.createdAt).toLocaleString() : "未提供"} · {item.evidenceIds.length} 条引用</p></div>)}</div></section>}
       <div className="pi-actions pi-export-actions"><button className="button" disabled={!text || file.isPending} onClick={() => file.mutate("markdown")}>下载 Markdown</button><button className="button" disabled={!text} onClick={() => window.print()}>打印 / PDF</button></div>
       <p className="muted">选中正文后，可以引用原文继续提问。PDF 使用浏览器打印中的“保存为 PDF”。</p>
       {!!selection && <div className="pi-actions pi-quote-actions">{["解释", "核查", "修改"].map(action => <button className="button" key={action} onClick={() => quote(`请${action}以下内容（${current.title}，${current.id}）：\n\n${selection.split("\n").map(line => `> ${line}`).join("\n")}\n\n`)}>{action}选中内容</button>)}</div>}
-      <div className="pi-print-report" ref={content} onMouseUp={event => {
+      <article className="pi-print-report delivery-document" ref={content} onMouseUp={event => {
         if (event.target instanceof Element && event.target.closest("button,a")) return;
         const range = window.getSelection();
         setSelection(range && range.rangeCount && content.current?.contains(range.getRangeAt(0).commonAncestorContainer) ? range.toString().trim().slice(0, 6000) : "");
-      }}><h2>{title}</h2><p className="muted">{current.title}</p><Markdown text={text} openMaterial={openMaterial} />
+      }}><h2>{title}</h2><p className="muted">{current.title}</p><Markdown text={text} sessionId={sessionId} openMaterial={openMaterial} />
         <section className="pi-source-index"><h3>材料索引（{result.data.materials.length}）</h3>{result.data.materials.map(material => <p key={material.material_id}><button className="text-button" onClick={() => openMaterial(material.material_id)}>{material.material_id} · {material.title}</button>{material.url && <> · <a href={material.url} target="_blank" rel="noopener noreferrer">原始来源</a></>}</p>)}</section>
-      </div>
+      </article>
     </>)}
-    {(view === "consensus" || view === "hypotheses" || view === "revisions") && <section className="pi-result-sections"><h3>{views[view]}</h3><p className="muted">以下为所选回答与研究笔记中对应章节的原文。</p>{grouped(view).length ? grouped(view).map(section => <article className="overview-card" key={section.id}><button className="text-button" onClick={() => { setParams(previous => { const next = new URLSearchParams(previous); next.set("result", section.documentId); next.set("view", "report"); return next; }); }}>查看完整版本：{documents.find(document => document.id === section.documentId)?.title}</button><Markdown text={section.markdown} openMaterial={openMaterial} /><button className="text-button" onClick={() => quote(`请进一步核查以下研究内容（${section.documentId}，第 ${section.line} 行）：\n\n${section.markdown}\n\n`)}>引用并继续核查</button></article>) : <p className="pi-empty">当前回答和笔记尚未包含这一部分的独立章节。完整内容可以在“报告与版本”中查看。</p>}</section>}
-    {(view === "evidence" || view === "files") && <section><h3>{views[view]}</h3>{(view === "evidence" ? evidence : files).map(material => <article className="overview-card pi-evidence-card" key={material.material_id}><h4>{material.title}</h4><p className="muted">{material.material_id}{material.author ? ` · ${material.author}` : ""}{material.published_at ? ` · ${material.published_at}` : ""}</p><div className="pi-actions"><button className="text-button" onClick={() => openMaterial(material.material_id)}>查看{material.kind === "source" ? "来源正文" : "完整记录"}</button>{material.url && <a className="text-button" href={material.url} target="_blank" rel="noopener noreferrer">原始来源</a>}</div></article>)}{!(view === "evidence" ? evidence : files).length && <p className="pi-empty">尚未保存相关材料。</p>}</section>}
+    {view === "consensus" && <ConsensusView bundle={bundle} openEvidence={openEvidence} />}
+    {view === "hypotheses" && <HypothesesView bundle={bundle} openEvidence={openEvidence} />}
+    {view === "revisions" && <RevisionsView bundle={bundle} openEvidence={openEvidence} />}
+    {(view === "consensus" || view === "hypotheses" || view === "revisions") && !!grouped(view).length && <section className="pi-result-sections"><h3>正文记录</h3>{grouped(view).map(section => <article className="overview-card" key={section.id}><button className="text-button" onClick={() => { setParams(previous => { const next = new URLSearchParams(previous); next.set("result", section.documentId); next.set("view", "report"); return next; }); }}>查看完整版本：{documents.find(document => document.id === section.documentId)?.title}</button><Markdown text={section.markdown} sessionId={sessionId} openMaterial={openMaterial} /><button className="text-button" onClick={() => quote(`请进一步核查以下研究内容（${section.documentId}，第 ${section.line} 行）：\n\n${section.markdown}\n\n`)}>引用并继续核查</button></article>)}</section>}
+    {(view === "evidence" || view === "files") && <EvidenceView materials={result.data.materials} kind={view === "files" ? "files" : "evidence"} openMaterial={openMaterial} />}
+    {view === "report" && documents.some(document => document.role === "response") && <details className="report-history"><summary>对话回答与交互记录（不计入正式报告版本）</summary>{documents.filter(document => document.role === "response").map(document => <button className="delivery-link" key={document.id} onClick={() => select(document.id)}>{document.title}</button>)}</details>}
     <div className="pi-actions pi-export-actions"><button className="button" disabled={file.isPending} onClick={() => file.mutate("json")}>导出完整记录 JSON</button><button className="button" disabled={file.isPending} onClick={() => file.mutate("csv")}>导出证据 CSV</button></div>
     {file.isError && <ErrorNotice message={messageOf(file.error)} />}
-  </div>;
+  </div></ResultSession>;
 }
 export function ResearchContext({ value }: { value: ResearchResults }) {
   const labels = { purpose: "研究用途", scope: "研究范围", informationCutoff: "信息截止时间", outputPreference: "输出要求" } as const;

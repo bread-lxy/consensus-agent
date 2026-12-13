@@ -30,6 +30,9 @@ test("完整流程：首条研究、追加回答、工具历史、结果版本�
     assert.ok(!(JSON.stringify(json).includes("test-key-a")));
     const answer = results.messages.find(m => m.role === "assistant" && !m.hasTools)!;
     assert.match(await (await c.exportResearch(id, "markdown", answer.id)).text(), /材料索引/);
+    assert.match(await (await c.exportResearch(id, "markdown", undefined, "material:m1")).text(), /第一行[\s\S]*材料索引/);
+    await assert.rejects(c.exportResearch(id, "markdown"), denied);
+    await assert.rejects(f.client("b").exportResearch(id, "markdown", undefined, "material:m1"), denied);
     assert.match(await (await c.exportResearch(id, "csv")).text(), /'=?研究,笔记/);
     const child = await c.startResearch({ ...input, requestId: randomUUID(), question: "继续核查其他范围", parentSessionId: id });
     await finish(c.events(child.sessionId)); assert.equal((await c.results(child.sessionId)).parentSessionId, id);
@@ -93,7 +96,7 @@ test("HTML 来源经实际工具提取后只进入证据，原始下载和报告
     const results = await c.results(created.sessionId);
     assert.equal(results.documents.length, 2);
     assert.equal(results.documents.some(document => document.materialId === "m1"), false);
-    assert.equal(results.materials.find(material => material.material_id === "m1")?.file?.mediaType, "text/markdown");
+    assert.equal(results.materials.find(material => material.material_id === "m1")?.file?.mediaType, "text/html");
     assert.equal(results.sections.length, 3);
     const restored = await finish(c.events(created.sessionId));
     assert.equal(restored.messages.filter(message => message.role === "assistant" && !message.hasTools).length, 1);

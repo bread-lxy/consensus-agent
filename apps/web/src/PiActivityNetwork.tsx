@@ -9,5 +9,5 @@ export function PiActivityNetwork({ openTool, ...input }: Omit<PiNetworkInput, "
   useEffect(() => { setMounted(true); }, []);
   const result = useQuery({ queryKey: ["results", input.sessionId], queryFn: () => client.results(input.sessionId) });
   if (!mounted) return null;
-  return <AgentActivityNetwork {...projectPiNetwork({ ...input, sections: result.data?.sections })} onOpenEvent={openTool} />;
+  return <AgentActivityNetwork {...projectPiNetwork({ ...input, sections: result.data?.sections, documents: result.data?.documents })} onOpenEvent={openTool} />;
 }

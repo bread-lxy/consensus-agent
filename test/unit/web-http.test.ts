@@ -133,3 +133,27 @@ test("运行失败发送 error 与唯一 done；模型绑定变更阻止继续�
     await assert.rejects(collect(client.chat({ sessionId: session.sessionId, requestId: randomUUID(), message: "request" })), (error: unknown) => error instanceof ApiError && error.body.code === "MODEL_BINDING_CHANGED");
   } finally { await fixture.close(); }
 });
+
+
+test("材料全文接口保留提取正文和换行，计算文件不截断，跨账户拒绝访问", async () => {
+  const fixture = await webFixture();
+  try {
+    const client = fixture.client(), session = await client.createSession({ selection: { mode: "auto" } });
+    const handle = await fixture.research.open(fixture.selected, session.sessionId), workspace = handle.state.workspace(handle.scope);
+    const text = "公开资料".repeat(150) + "\n第二段\n";
+    const source = await workspace.addFile({ kind: "source", title: "来源", text, mediaType: "text/html" },
+      { name: "source.html", mediaType: "text/html", bytes: Buffer.from("<html>原始网页</html>") }, 10000);
+    const calculation = workspace.beginCalculation("full-text", "计算", "print(1)", [], ["data.csv"]);
+    const full = "行号,结果\n" + "1,中文资料\n".repeat(3000);
+    const file = await workspace.addArtifact(calculation.id, "data.csv", Buffer.from(full));
+    await workspace.persist(); await handle.close();
+    assert.equal(await client.materialText(session.sessionId, source.id), text);
+    assert.equal(await client.materialText(session.sessionId, file.id), full);
+    assert.notEqual(await (await client.download(session.sessionId, source.id)).text(), text);
+    await assert.rejects(fixture.client("b").materialText(session.sessionId, source.id), (error: unknown) => error instanceof ApiError && error.status === 404);
+    const cors = await fixture.app.inject({ method: "OPTIONS", url: "/api/v2/models/connections/" + randomUUID() + "/enabled", headers: {
+      origin: "https://web.example", "access-control-request-method": "PATCH", "access-control-request-headers": "content-type,authorization",
+    } });
+    assert.ok(cors.headers["access-control-allow-methods"]?.includes("PATCH"));
+  } finally { await fixture.close(); }
+});

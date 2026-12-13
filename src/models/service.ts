@@ -45,6 +45,22 @@ export class ModelService {
     private readonly options: { trial?: TrialConfig; network?: NetworkDependencies } = {},
   ) {}
   listPresets() { return listPresets(); }
+  /** 展示已配置状态和真实共享额度，不调用模型、不消耗验证请求。 */
+  async autoStatus(ownerId: string) {
+    ownerId = parse(OwnerId, ownerId);
+    const id = await this.repo.getDefault(ownerId);
+    if (id) {
+      const record = await this.repo.get(ownerId, id);
+      return { source: "personal" as const, available: Boolean(record?.enabled && record.verifiedAt), modelId: record?.modelId,
+        displayName: record?.profile.displayName || record?.name, message: record?.enabled && record.verifiedAt ? "使用账户默认模型。" : "默认连接不可用，请检查模型设置。" };
+    }
+    const config = this.options.trial;
+    if (!config?.apiKey || !config.modelId) return { source: "none" as const, available: false, message: "平台体验未配置，请添加模型连接。" };
+    const quota = await this.repo.trialStatus(config);
+    return { source: "trial" as const, available: quota.remainingRequests > 0 && quota.remainingMinuteRequests > 0,
+      modelId: config.modelId, displayName: config.modelId, ...quota,
+      message: "平台共享免费额度；研究、自动标题及连接验证均计入请求。开始研究时仍检查模型可用性。" };
+  }
   async listConnections(ownerId: string) {
     return (await this.repo.list(parse(OwnerId, ownerId))).map(publicConnection);
   }
@@ -80,6 +96,13 @@ export class ModelService {
     await verifyConnection(selected, this.options.network);
     const encrypted = this.cipher.encrypt(selected.apiKey, ownerId, selected.connection.id);
     return publicConnection(await this.repo.save(selected.connection, encrypted, options.expectedUpdatedAt));
+  }
+  async setConnectionEnabled(ownerId: string, connectionId: string, input: { enabled: boolean; expectedUpdatedAt: string }) {
+    ownerId = parse(OwnerId, ownerId);
+    const data = parse(z.strictObject({ enabled: z.boolean(), expectedUpdatedAt: z.string().min(1).max(100) }), input);
+    const previous = await this.existing(ownerId, connectionId);
+    if (data.expectedUpdatedAt !== previous.updatedAt) throw new ModelError("MODEL_EDIT_CONFLICT", "模型配置已被修改，请重新读取后再保存。");
+    return publicConnection(await this.repo.setEnabled(ownerId, previous.id, data.enabled, data.expectedUpdatedAt));
   }
   async deleteConnection(ownerId: string, connectionId: string) {
     return this.repo.delete(parse(OwnerId, ownerId), parse(OwnerId, connectionId));

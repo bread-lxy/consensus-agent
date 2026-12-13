@@ -6,6 +6,8 @@ import { ResearchState } from "../research/state.js";
 import { researchLimitsSchema } from "../research/limits.js";
 import { calculationResults } from "./calculation-results.js";
 import { searchWeb } from "../research/search.js";
+import { createRenderedReader } from "../research/firecrawl.js";
+import { ResearchError } from "../research/errors.js";
 import type { SandboxDependencies } from "../research/python.js";
 import { createCalculationRunner } from "../research/calculation-runner.js";
 import { createSearchWebTool } from "./search-web.js";
@@ -39,13 +41,21 @@ export function createResearchToolset(config: ResearchConfig = {}, supportsImage
   const state = dependencies.state ?? new ResearchState();
   const workspace: WorkspaceAccess = ctx => state.workspace({ ownerId, sessionId: ctx.sessionManager.getSessionId() }, limits);
   const tools: ToolDefinition[] = [
-    createReadSourceTool(workspace, createSourceReader(dependencies.network, limits.maxSourceBytes), supportsImages),
+    createReadSourceTool(workspace, createSourceReader(dependencies.network, limits.maxSourceBytes, snapshot.reader?.secUserAgent), supportsImages,
+      snapshot.reader?.firecrawlApiKey ? createRenderedReader(snapshot.reader.firecrawlApiKey, dependencies.network, limits.maxSourceBytes) : undefined),
     createSearchMaterialsTool(workspace), createReadMaterialTool(workspace), createSaveNoteTool(workspace),
   ];
   if (supportsImages) tools.push(createViewPdfPageTool(workspace));
   if (snapshot.search) {
     const search = snapshot.search;
-    tools.unshift(createSearchWebTool(workspace, (input, signal) => searchWeb(search, input, signal, dependencies.network)));
+    const available = [search, ...(snapshot.searchAlternatives ?? [])];
+    const tool = createSearchWebTool(workspace, (input, signal) => {
+      const selected = input.provider ? available.find(item => item.provider === input.provider) : search;
+      if (!selected) throw new ResearchError("SEARCH_PROVIDER_DISABLED", "请求的搜索服务未启用。", `可用服务：${available.map(item => item.provider).join("、")}；省略 provider 使用默认服务。`);
+      return searchWeb(selected, input, signal, dependencies.network);
+    });
+    tool.description += ` 当前可用服务：${available.map(item => item.provider).join("、")}；默认 ${search.provider}。`;
+    tools.unshift(tool);
   }
   if (snapshot.sandbox) tools.push(createRunPythonTool(workspace, createCalculationRunner(snapshot.sandbox, dependencies.sandbox, limits.maxOutputBytes)));
   const execution = dependencies.execution;

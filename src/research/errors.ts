@@ -25,6 +25,7 @@ export function toolFailure(name: string, error: unknown, signal?: AbortSignal):
 }
 
 export function httpFailure(status: number, service?: "tavily"): ResearchError {
+  if (status === 402) return new ResearchError("PROVIDER_QUOTA_EXCEEDED", "研究服务额度不足（HTTP 402）。", "停止重复请求，请检查该服务账户的额度设置。");
   if (service === "tavily" && status === 432) return new ResearchError("SEARCH_QUOTA_EXCEEDED", "Tavily 套餐额度受限（HTTP 432）。", "停止重复搜索，请管理员检查套餐额度；更改查询词不能解决此问题。");
   if (service === "tavily" && status === 433) return new ResearchError("SEARCH_BUDGET_EXCEEDED", "Tavily 按量消费达到限额（HTTP 433）。", "停止重复搜索，请管理员检查消费限制。");
   if (status === 429) return new ResearchError("RATE_LIMITED", "服务请求过于频繁或额度已用完。", "不要立即重复调用；稍后重试或使用其他来源，必要时请管理员检查额度。");

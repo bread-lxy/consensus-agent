@@ -12,7 +12,13 @@ const configSchema = z.object({
   search: z.discriminatedUnion("provider", [
     z.object({ provider: z.literal("searxng"), baseUrl: serviceUrl }).strict(),
     z.object({ provider: z.literal("tavily"), apiKey: z.string().trim().min(1) }).strict(),
+    z.object({ provider: z.literal("exa"), apiKey: z.string().trim().min(1) }).strict(),
   ]).optional(),
+  searchAlternatives: z.array(z.discriminatedUnion("provider", [
+    z.object({ provider: z.literal("tavily"), apiKey: z.string().trim().min(1) }).strict(),
+    z.object({ provider: z.literal("exa"), apiKey: z.string().trim().min(1) }).strict(),
+  ])).max(2).optional(),
+  reader: z.object({ firecrawlApiKey: z.string().trim().min(1).optional(), secUserAgent: z.string().min(8).max(250).regex(/^[\x20-\x7e]+$/).optional() }).strict().optional(),
   sandbox: z.union([z.object({
     provider: z.literal("opensandbox").optional(),
     baseUrl: serviceUrl,

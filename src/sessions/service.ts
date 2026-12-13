@@ -27,6 +27,7 @@ export type ResearchSessionEvent =
   | { type: "run"; run: RunState };
 export interface ResearchSessionOptions {
   store: SessionStore; files: FileStore; research?: ResearchConfig;
+  resolveResearch?: (ownerId: string) => Promise<ResearchConfig>;
   network?: NetworkDependencies; researchDependencies?: Omit<ResearchDependencies, "state" | "execution">;
   policy?: ToolPolicy; approvalTimeoutMs?: number; auditCapacity?: number; auditRetryMs?: number; maxOpenSessions?: number;
 }
@@ -77,6 +78,7 @@ export class ResearchSession {
   private readonly listeners = new Set<(event: ResearchSessionEvent) => void | Promise<void>>();
   private readonly notices = new Map<string, string>();
   private readonly audit: AuditWriter;
+  private readonly secrets: string[];
   private readonly approvals: Approvals;
   private readonly operations = new Map<string, Operation>();
   private preferences: UserPreferences = {};
@@ -96,8 +98,10 @@ export class ResearchSession {
   private constructor(private readonly selected: ResolvedConnection, readonly scope: FileScope,
     private readonly stored: StoredSession, private readonly lease: SessionLease, private readonly options: ResearchSessionOptions,
     private readonly onClosed: () => void) {
+    this.secrets = [selected.apiKey, ...[options.research?.search, ...(options.research?.searchAlternatives ?? [])].flatMap(item => item && item.provider !== "searxng" ? [item.apiKey] : []),
+      ...(options.research?.reader?.firecrawlApiKey ? [options.research.reader.firecrawlApiKey] : [])];
     this.audit = new AuditWriter(records => options.store.audit(scope, records), message => this.notice("audit", message),
-      { capacity: options.auditCapacity, retryMs: options.auditRetryMs, secrets: [selected.apiKey] });
+      { capacity: options.auditCapacity, retryMs: options.auditRetryMs, secrets: this.secrets });
     this.approvals = new Approvals(options.store, scope, lease.token, approval => {
       this.emit({ type: "approval", approval }); this.audit.enqueue("approval", approval, this.currentRun?.id);
     }, options.approvalTimeoutMs);
@@ -109,7 +113,8 @@ export class ResearchSession {
     try {
       const stored = await options.store.load(scope);
       if (!stored) throw new SessionError("SESSION_NOT_FOUND", "研究会话不存在或不属于当前用户。");
-      instance = new ResearchSession(selected, scope, stored, lease, options, onClosed);
+      const research = options.resolveResearch ? parseResearchConfig(await options.resolveResearch(scope.ownerId)) : options.research;
+      instance = new ResearchSession(selected, scope, stored, lease, { ...options, research }, onClosed);
       await instance.initialize();
       return instance;
     } catch (error) {
@@ -163,7 +168,7 @@ export class ResearchSession {
         finish: async (toolCallId, error) => {
           const run = this.currentRun!, operation = this.operations.get(`${run.id}:${toolCallId}`)!;
           operation.status = error === undefined ? "succeeded" : "failed"; operation.endedAt = new Date().toISOString();
-          if (error !== undefined) operation.error = String(auditValue(error instanceof Error ? error.message : "工具执行失败", [this.selected.apiKey]));
+          if (error !== undefined) operation.error = String(auditValue(error instanceof Error ? error.message : "工具执行失败", this.secrets));
           const saved = structuredClone(operation);
           await this.write(() => options.store.operation(scope, this.lease.token, saved));
         },
@@ -362,7 +367,7 @@ export class ResearchSession {
       await this.session.prompt(text, { source: "rpc", expandPromptTemplates: false });
       const last = this.session.messages.findLast(message => message.role === "assistant");
       run.status = this.runAbort!.signal.aborted || last?.stopReason === "aborted" ? "cancelled" : last?.stopReason === "error" ? "failed" : "completed";
-      if (last?.role === "assistant" && last.stopReason === "error") run.reason = String(auditValue(last.errorMessage ?? "模型请求失败", [this.selected.apiKey]));
+      if (last?.role === "assistant" && last.stopReason === "error") run.reason = String(auditValue(last.errorMessage ?? "模型请求失败", this.secrets));
     } catch (error) {
       run.status = this.runAbort!.signal.aborted ? "cancelled" : "failed";
       run.reason ??= error instanceof SessionError ? error.message : "本次运行未能完成，已保留能够保存的材料。";

@@ -66,6 +66,16 @@ export class ModelRepository {
       return result.rows[0];
     });
   }
+  async setEnabled(ownerId: string, id: string, enabled: boolean, expectedUpdatedAt: string): Promise<StoredConnection> {
+    return this.transaction(async client => {
+      await this.ownerLock(client, ownerId);
+      const result = await client.query<StoredConnection>(`UPDATE model_connections SET enabled=$3,
+        updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond')
+        WHERE owner_id=$1 AND id=$2 AND updated_at=$4::timestamptz RETURNING ${columns}`, [ownerId, id, enabled, expectedUpdatedAt]);
+      if (!result.rows[0]) throw new ModelError("MODEL_EDIT_CONFLICT", "模型配置已被修改，请重新读取后再保存。");
+      return result.rows[0];
+    });
+  }
   async setDefault(ownerId: string, id: string | null): Promise<void> {
     return this.transaction(async client => {
       await this.ownerLock(client, ownerId);
@@ -87,6 +97,17 @@ export class ModelRepository {
   }
   async checkTrial(config: TrialConfig): Promise<void> {
     await this.transaction(async client => { await this.checkQuota(client, config); });
+  }
+  async trialStatus(config: TrialConfig) {
+    const result = await this.pool.query(`SELECT
+      count(*) FILTER (WHERE requested_at >= date_trunc('day',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::int AS daily,
+      count(*) FILTER (WHERE requested_at > clock_timestamp()-interval '60 seconds')::int AS minute,
+      ((date_trunc('day',clock_timestamp() AT TIME ZONE 'UTC') + interval '1 day') AT TIME ZONE 'UTC') AS reset_at,
+      min(requested_at + interval '60 seconds') FILTER (WHERE requested_at > clock_timestamp()-interval '60 seconds') AS minute_reset
+      FROM trial_requests WHERE requested_at >= LEAST(date_trunc('day',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',clock_timestamp()-interval '60 seconds')`);
+    const row = result.rows[0];
+    return { remainingRequests: Math.max(0, config.dailyRequests - row.daily), remainingMinuteRequests: Math.max(0, config.requestsPerMinute - row.minute),
+      resetAt: new Date(row.reset_at).toISOString(), minuteResetAt: row.minute_reset ? new Date(row.minute_reset).toISOString() : null };
   }
   private async checkQuota(client: PoolClient, config: TrialConfig): Promise<void> {
     const result = await client.query<{ daily: number; minute: number }>(`SELECT

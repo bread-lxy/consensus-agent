@@ -12,6 +12,7 @@ import { ModelService } from "../../src/models/service.js";
 import { ModelRepository } from "../../src/models/repository.js";
 import { KeyCipher } from "../../src/models/crypto.js";
 import { modelServer } from "./model-server.js";
+import { ResearchToolService } from "../../src/web/tool-settings.js";
 
 /** 真实数据库与 Pi，只替换模型网络；每次运行创建独立 schema。 */
 export async function productFixture() {
@@ -30,13 +31,15 @@ export async function productFixture() {
   const server = modelServer(), cipher = new KeyCipher(randomBytes(32).toString("base64"));
   const models = new ModelService(new ModelRepository(pool), cipher, { network: server.network });
   const accounts = new AccountService(pool, false), product = new ProductService(pool, models, cipher);
-  const research = new ResearchSessionService({ store: new PostgresSessionStore(pool), files: new MemoryFileStore(), network: server.network });
+  const researchTools = new ResearchToolService(pool, cipher);
+  const research = new ResearchSessionService({ store: new PostgresSessionStore(pool), files: new MemoryFileStore(), network: server.network, resolveResearch: owner => researchTools.resolve(owner) });
   const store = new PostgresWebStore(pool); await store.start();
   const web = await createWebApp({ models, research, store,
     allowedOrigins: ["http://localhost:4310", "http://127.0.0.1:4310"],
     authenticate: async request => { const user = await accounts.user(request); return user ? { ownerId: user.id } : null; },
-    publicRoutes: app => accounts.routes(app), apiRoutes: (api, identity) => product.routes(api, identity),
+    publicRoutes: app => accounts.routes(app), apiRoutes: async (api, identity) => { await product.routes(api, identity); researchTools.routes(api, identity); },
+    runOptions: owner => researchTools.runOptions(owner),
   });
   const close = async () => { await web.app.close(); await research.close(); await store.close(); await pool.end(); await admin.query("DROP SCHEMA " + schema + " CASCADE"); await admin.end(); };
-  return { ...web, accounts, product, models, store, pool, schema, server, cipher, close };
+  return { ...web, accounts, product, researchTools, models, store, pool, schema, server, cipher, close };
 }

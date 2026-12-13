@@ -34,13 +34,24 @@ export class ProductService {
   async hasLegacy(table: "research_tasks" | "research_entities" | "research_figure_images" | "model_providers") {
     return Boolean((await this.pool.query("SELECT to_regclass($1) AS relation", [table])).rows[0].relation);
   }
-  async list(ownerId: string, archived: boolean, offset: number, limit: number) {
-    const rows = (await this.pool.query(`SELECT w.session_id,w.title,w.title_status,w.archived,GREATEST(w.updated_at,s.updated_at) AS updated_at,
+  async list(ownerId: string, archived: boolean, offset: number, limit: number, query = "", filter = "all") {
+    // 搜索和筛选在分页之前执行，数量统计覆盖账户的全部研究。
+    const result = (await this.pool.query(`WITH scoped AS (SELECT w.session_id,w.title,w.title_status,w.archived,GREATEST(w.updated_at,s.updated_at) AS updated_at,
+      COALESCE(w.initial_question,s.run->>'prompt','') AS question,s.settings#>>'{researchContext,informationCutoff}' AS information_cutoff,
       CASE WHEN s.run->>'status'='running' AND NOT EXISTS(SELECT 1 FROM web_requests r WHERE r.owner_id=w.owner_id AND r.session_id=w.session_id AND r.status='active')
         THEN 'interrupted' ELSE s.run->>'status' END AS status
       FROM web_sessions w JOIN research_sessions s ON s.owner_id=w.owner_id AND s.id=w.session_id
-      WHERE w.owner_id=$1 AND w.archived=$2 ORDER BY GREATEST(w.updated_at,s.updated_at) DESC,w.session_id DESC LIMIT $3 OFFSET $4`, [ownerId, archived, limit + 1, offset])).rows;
-    return { items: rows.slice(0, limit).map((row): SessionSummary => ({ sessionId: row.session_id, title: row.title, titleStatus: row.title_status, archived: row.archived, updatedAt: date(row.updated_at), status: row.status })), nextOffset: rows.length > limit ? offset + limit : null };
+      WHERE w.owner_id=$1 AND w.archived=$2), filtered AS (SELECT * FROM scoped
+      WHERE strpos(lower(title||' '||question),lower($5))>0 AND ($6='all' OR ($6='active' AND status='running')
+      OR ($6='finished' AND status='completed') OR ($6='stopped' AND status IN ('failed','cancelled','interrupted')))),
+      page AS (SELECT * FROM filtered ORDER BY updated_at DESC,session_id DESC LIMIT $3 OFFSET $4)
+      SELECT (SELECT count(*) FROM scoped) AS total,(SELECT count(*) FROM scoped WHERE status='running') AS active_count,
+      (SELECT count(*) FROM filtered) AS matched_total,COALESCE((SELECT json_agg(page ORDER BY updated_at DESC,session_id DESC) FROM page),'[]'::json) AS items`,
+    [ownerId, archived, limit + 1, offset, query.trim(), filter])).rows[0];
+    const rows = result.items as Array<{ session_id: string; title: string; title_status: SessionSummary["titleStatus"]; archived: boolean; updated_at: string; status: string | null; question: string; information_cutoff: string | null }>;
+    return { items: rows.slice(0, limit).map((row): SessionSummary => ({ sessionId: row.session_id, title: row.title, titleStatus: row.title_status, archived: row.archived,
+      updatedAt: date(row.updated_at), status: row.status, question: row.question, informationCutoff: row.information_cutoff ?? undefined })),
+      nextOffset: rows.length > limit ? offset + limit : null, total: Number(result.total), activeCount: Number(result.active_count), matchedTotal: Number(result.matched_total) };
   }
   async metadata(ownerId: string, sessionId: string, input: z.infer<typeof SessionMetadataSchema>) {
     const row = (await this.pool.query(`UPDATE web_sessions SET title=COALESCE($3,title),archived=COALESCE($4,archived),updated_at=clock_timestamp(),
@@ -115,8 +126,8 @@ export class ProductService {
       return { sessionId: row.session_id, title: row.title, titleStatus: row.title_status, archived: row.archived, updatedAt: date(row.updated_at), status: null } satisfies SessionSummary;
     });
     api.get("/sessions", request => {
-      const input = PageQuery.extend({ archived: z.enum(["true", "false"]).default("false") }).parse(request.query);
-      return this.list(identity(request).ownerId, input.archived === "true", input.offset, input.limit);
+      const input = PageQuery.extend({ archived: z.enum(["true", "false"]).default("false"), query: z.string().max(2000).default(""), status: z.enum(["all", "active", "finished", "stopped"]).default("all") }).parse(request.query);
+      return this.list(identity(request).ownerId, input.archived === "true", input.offset, input.limit, input.query, input.status);
     });
     api.put("/sessions/:sessionId/metadata", request => this.metadata(identity(request).ownerId, z.object({ sessionId: Id }).parse(request.params).sessionId, SessionMetadataSchema.parse(request.body)));
     api.get("/models/imports", request => this.imports(identity(request).ownerId));

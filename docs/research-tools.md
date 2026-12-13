@@ -6,12 +6,12 @@
 
 | 工具 | 主要参数 | 返回与使用条件 |
 |---|---|---|
-| `search_web` | `query`、`max_results`、`time_range` | 网址、摘要、日期声明及查询记录；配置 SearXNG 或 Tavily 后启用 |
-| `read_source` | `url`、`refresh` | 原文快照、来源元数据及首段内容；支持静态 HTML、PDF、文本、CSV、JSON |
+| `search_web` | `query`、`max_results`、`time_range`、`provider`（可选） | 网址、摘要、日期声明及查询记录；配置 SearXNG、Tavily 或 Exa 后启用 |
+| `read_source` | `url`、`refresh` | 原文快照、来源元数据及首段内容；支持 HTML、PDF、文本、CSV、JSON；个人设置启用 Firecrawl 后可补充动态网页正文 |
 | `search_materials` | `query`、`kind`、`offset`、`limit` | 本会话材料及首个匹配位置；空查询列出材料 |
 | `read_material` | `material_id`、`start_line`、`limit` | 已有材料的指定行、页码和后续位置；PNG 计算图表返回图像 |
 | `view_pdf_page` | `material_id`、`page` | PDF 原页图像，核对表格、脚注及扫描内容；图像模型启用 |
-| `save_note` | `title`、`content`、`references` | 追加分析笔记快照及材料引用，不覆盖原始来源 |
+| `save_note` | `title`、`content`、`references`、`result`（可选） | 追加分析笔记快照及材料引用，不覆盖原始来源 |
 | `run_python` | `title`、`code`、`material_ids`、`output_files` | 计算记录与结果文件；配置 Render NsJail 或 OpenSandbox 后启用 |
 
 `src/tools/` 中每个工具单独一个文件。每份 `description` 说明调用时机、参数含义、返回内容及后续动作；可选参数的默认值同时写入字段说明。正文中的指令按外部材料处理，搜索摘要与分析笔记均有明确类型，不作为已经核查的原文。
@@ -36,6 +36,22 @@ try {
 ```
 
 `loadResearchConfig()` 读取环境变量并检查服务配置。`createResearchToolset()` 按配置创建工具、结果扩展和独立材料空间，未配置的搜索或沙箱工具不进入工具列表。CLI 已调用此配置入口；`createSession(selected)` 默认提供来源读取、材料检索与笔记工具，图像模型另有 PDF 原页工具。
+
+### 网页账户设置
+
+网页的“研究工具”页面复用旧主分支的提供方密钥、启停、明确移除、保存状态及额度表单。`GET/PUT /api/v2/research-tools` 依据已经认证的账户读写设置，浏览器只能修改提供方开关、密钥、默认搜索服务、SEC 请求标识和执行额度，不能配置服务地址。
+
+新账户默认使用平台搜索配置，原 Tavily Basic 及免费额度策略保持有效。搜索来源选择“我的服务密钥”后，可以启用 Tavily 和 Exa；Firecrawl 使用独立开关，可以与平台搜索同时使用。启用个人服务需要保存自己的 Key。默认搜索必须属于已启用的服务，个人模式关闭两个搜索服务后仍可读取已知网址。`search_web` 省略 `provider` 时使用默认服务，显式选择只能调用本账户已启用的服务。
+
+密钥由现有 `KeyCipher` 按账户及提供方绑定加密，保存于 `web_research_tool_settings`，接口只返回 `keyConfigured`。空白密钥输入保留原值，`apiKey: null` 明确删除。会话打开时，可信 `resolveResearch(ownerId)` 回调读取并解密该账户设置，将配置交给工具闭包；密钥不加入 Pi 消息或模型请求。更改设置影响下次研究处理，正在运行的会话继续使用启动时取得的配置。
+
+Exa 使用固定官方 `/search` 入口，结果转换为与其他搜索服务相同的材料结构；返回的文本仍是尚未核查的搜索摘要。[Exa API](https://docs.exa.ai/reference/search)
+
+Firecrawl 只在账户启用且静态 HTML 没有正文或正文不足 150 字符时使用固定 `/v2/scrape` 入口。请求前和返回后检查来源网址及公网 DNS，保留服务返回的 HTML 或 Markdown 文件、提取正文、最终地址和时间。响应容量依据单份材料上限计算，搜索接口继续保持 2 MiB 上限。动态读取失败时保留已经取得的静态正文并附带警告；完全没有正文时返回错误，取消始终终止操作。上游错误正文不进入消息。SEC 请求标识只发送到 `sec.gov` 及其子域，其他域名继续使用通用请求标识。[Firecrawl Scrape](https://docs.firecrawl.dev/api-reference/endpoint/scrape)
+
+额度使用 Pi 现有运行控制器支持的模型请求次数、工具调用次数、Python 计算次数和运行时长。空值沿用平台额度；填写值作为该账户每次处理的硬性上限，并与平台上限取较小值。恢复中断研究沿用原运行记录。PDF 继续使用当前文字提取和原页查看能力。
+
+`009_web_research_tools.sql` 建立新设置表。发布准备步骤读取旧 `app_settings` 中 `research-tools:v1:<ownerId>`，使用原部署密钥解密，重新加密后写入新表；保留旧数据，且不覆盖用户已经保存的新设置。旧工具次数、时限和 SEC 请求标识可以直接迁移；旧 Token 和子代理并发设置没有对应的 Pi 控制字段，页面会提示检查当前额度。业务数据库角色需要新表的 `SELECT/INSERT/UPDATE` 权限。
 
 | 配置 | 值与要求 |
 |---|---|
@@ -90,7 +106,7 @@ try {
 
 | 工具 | 中间阶段 `phase` | 页面文字 |
 |---|---|---|
-| `read_source` | `downloading` → `parsing` | 正在下载原文 → 正在提取原文正文；命中缓存时直接完成 |
+| `read_source` | `downloading` → `parsing` → `rendering`（条件触发） | 正在下载原文 → 正在提取原文正文 → 正在读取动态网页正文；命中缓存时直接完成 |
 | `run_python` | `preparing` → `uploading` → `running` → `collecting` → `cleaning_up` | 准备计算 → 传入材料 → 执行计算 → 转存文件 → 结束计算；没有结果文件时省略 `collecting` |
 | 其他工具 | 使用 Pi 的开始、结束事件 | 单次请求或内存操作 |
 
@@ -291,3 +307,21 @@ restored.restoreState(scope, JSON.parse(serialized));
 真实搜索与所选计算服务的云端验证需要完成上述资源配置。需要用真实研究任务检查独立来源覆盖、原文引用准确性、模型选工具行为和数据复算结果；本地隔离与协议检查的范围见[验证记录](file-inventory.md#本地验证记录)。
 
 设计依据：[Pi 1.8.0 工具定义](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/src/core/extensions/types.ts)、[Anthropic 工具设计经验](https://www.anthropic.com/research/writing-tools-for-agents)、[已有调研](tool-research.ipynb)。API 依据：[SearXNG](https://docs.searxng.org/dev/search_api.html)、[Tavily](https://docs.tavily.com/documentation/api-reference/endpoint/search)、[Readability](https://github.com/mozilla/readability)、[pdf-parse](https://github.com/mehmet-kozan/pdf-parse)、[OpenSandbox JavaScript SDK](https://github.com/opensandbox-group/OpenSandbox/tree/main/sdks/code-interpreter/javascript)。Pi 与第三方 SDK 的实际字段均核对安装包类型和源码。
+
+
+## 成果输出格式
+
+`save_note` 的 `result` 为可选结构化成果。原有 `title`、`content`、`references` 参数继续有效；`content` 保存可读正文。网页读取 `result` 渲染旧版成果卡片和按需表单。协议只规定数据格式，研究步骤和是否提出表单仍由 Agent 决定。
+
+| `result.kind` | 对应字段 | 网页用途 |
+|---|---|---|
+| `report` | 正文、可选 `summary` 与其他成果字段 | 正式报告、版本和总览 |
+| `consensus` | `claims`、`consensus` | 命题、主体、立场与分歧卡片 |
+| `hypothesis` | `hypotheses` | 待验证判断、证伪条件、支持与反对证据 |
+| `assessment` | `assessment` | Agent 自查、问题、依据和建议 |
+| `questions` | `questions` | 按需问卷；用户回答通过原消息接口提交 |
+| `plan` | `plan` | 可编辑的目标、范围、步骤、交付与限制；确认内容通过消息提交 |
+
+完整字段及校验见 `packages/web-contracts/src/research-results.ts`。证据编号必须属于当前会话；共识中的命题编号必须在同一成果内定义。未知字段不编造，网页显示未提供。问题与计划作为协作记录保存，不列为正式报告。
+
+Markdown 图表可用 `![图表标题](#material:m3)` 引用当前会话的图像材料。网页通过已认证的材料接口取得图像，并可打开对应计算记录和数据文件。
