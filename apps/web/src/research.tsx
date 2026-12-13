@@ -24,7 +24,7 @@ function ResearchSession({ id }: { id: string }) {
   const queries = useQueryClient(), controller = useRef<AbortController | null>(null), requestId = useRef<string | null>(null);
   const projection = useRef(new SessionProjection()), viewport = useRef<HTMLDivElement>(null), follow = useRef(true);
   const lastRefresh = useRef(0);
-  const [revision, render] = useState(0), [streamBusy, setBusy] = useState(true), [error, setError] = useState(""), [notice, setNotice] = useState(""), [unread, setUnread] = useState(false);
+  const [revision, render] = useState(0), [streamBusy, setBusy] = useState(true), [error, setError] = useState(""), [unread, setUnread] = useState(false);
   const [tokens, setTokens] = useState(0), [now, setNow] = useState(Date.now());
   const [draft, setDraft] = useDraft(`session:${id}`, { message: "", priority: "steer", requestId: "", fingerprint: "" });
   const draftRef = useRef(draft); draftRef.current = draft;
@@ -42,22 +42,20 @@ function ResearchSession({ id }: { id: string }) {
   const stream = useCallback(async (events: (signal: AbortSignal) => AsyncGenerator<WebEvent>, sentText?: string) => {
     controller.current?.abort();
     const active = new AbortController(); controller.current = active;
-    setBusy(true); setError(""); setNotice(""); setTokens(0);
+    setBusy(true); setError(""); setTokens(0);
     let accepted = true;
     try {
       for await (const event of events(active.signal)) {
         if (active.signal.aborted) return false;
         if (event.requestId) requestId.current = event.requestId;
         projection.current.accept(event);
+        if (event.body.type === "done" && event.body.data.nextRequestId) { requestId.current = event.body.data.nextRequestId; refresh(); }
         if (sentText !== undefined) {
           if (draftRef.current.message === sentText) setDraft({ ...draftRef.current, message: "", requestId: "", fingerprint: "" });
           sentText = undefined;
         }
-        if (event.body.type === "error") { accepted = false; setError(event.body.data.message); }
+        if (event.body.type === "error" || (event.body.type === "done" && event.body.data.error)) accepted = false;
         if (event.body.type === "usage") { const count = event.body.data.totalTokens; setTokens(value => value + count); }
-        if (event.body.type === "compaction") setNotice(event.body.data.phase === "start" ? "正在压缩会话上下文…" : "上下文压缩结束");
-        if (event.body.type === "retry") setNotice(event.body.data.phase === "start" ? `模型请求正在重试（第 ${event.body.data.attempt} 次）…` : "模型重试结束");
-        if (event.body.type === "alert") setNotice("模型服务出现限流，请留意重试状态。");
         if (event.body.type === "tool.end" && !event.snapshot && Date.now() - lastRefresh.current > 2000) { lastRefresh.current = Date.now(); refresh(); }
         render(value => value + 1);
       }
@@ -68,11 +66,28 @@ function ResearchSession({ id }: { id: string }) {
   useEffect(() => { void stream(signal => client.events(id, undefined, { signal, maxReconnects: 32 })); return () => controller.current?.abort(); }, [id, stream]);
   const results = useQuery({ queryKey: ["results", id], queryFn: () => client.results(id) });
   const retryTitle = useMutation({ mutationFn: () => client.retryTitle(id), onSuccess: refresh });
-  const state = projection.current, busy = streamBusy || state.run?.status === "running";
+  const state = projection.current, operation = state.operation;
+  // 压缩是独立操作；上一轮研究已经完成时，也可以继续保存待发消息。
+  const handoff = Boolean(state.done?.nextRequestId);
+  const busy = streamBusy || handoff || (operation ? operation.status === "active" : state.run?.status === "running");
+  const manualCompaction = operation?.kind === "compact" && operation.status === "active";
+  const researchBusy = busy && operation?.kind !== "compact";
+  const activeRequestId = operation?.status === "active" ? operation.requestId : state.done?.nextRequestId ?? requestId.current;
+  const visibleError = error || state.error?.message || state.done?.error?.message;
+  const compactStatus = { active: "正在压缩上下文", completed: "上下文压缩已完成", failed: "上下文压缩失败", cancelled: "上下文压缩已取消", interrupted: "上下文压缩已中断" };
+  const operationStatus = handoff ? error ? "后续研究连接中断，请重新连接查看状态。" : "正在开始排队研究…" : operation?.kind === "compact" ? compactStatus[operation.status]
+    : busy ? "正在处理" : statusLabels[operation?.status ?? state.run?.status ?? ""] ?? "可以开始研究";
   const inputs = useQuery({ queryKey: ["inputs", id], queryFn: () => client.inputs(id), refetchInterval: busy ? 2000 : false });
   useEffect(() => { if (!busy) return; const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [busy]);
   useEffect(() => { if (!viewport.current) return; if (follow.current) viewport.current.scrollTop = viewport.current.scrollHeight; else setUnread(true); }, [revision]);
-  const cancel = useMutation({ mutationFn: () => client.cancel(id, requestId.current!, state.run?.id), onError: error => setError(messageOf(error)) });
+  const cancel = useMutation({ mutationFn: () => {
+    const current = projection.current, operation = current.operation;
+    const target = operation?.status === "active" ? operation.requestId : current.done?.nextRequestId ?? requestId.current;
+    if (!target) throw new Error("当前操作尚未确认，请稍后重试。");
+    // 交接前不能把旧运行编号传给新请求；新研究开始后再使用它自己的 runId。
+    const runId = !current.done?.nextRequestId && operation?.kind !== "compact" && current.run?.status === "running" ? current.run.id : undefined;
+    return client.cancel(id, target, runId);
+  }, onError: error => setError(messageOf(error)) });
   const inputAction = useMutation({ mutationFn: (input: { id: string; action: "cancel" | "promote" }) => client.changeInput(id, input.id, input.action), onSuccess: refresh });
   const enqueue = useMutation({ mutationFn: (input: { requestId: string; message: string; priority: "steer" | "followUp" }) => client.submitInput(id, input),
     onSuccess: (_value, input) => { if (draftRef.current.message.trim() === input.message) setDraft({ ...draftRef.current, message: "", requestId: "", fingerprint: "" }); refresh(); },
@@ -105,11 +120,11 @@ function ResearchSession({ id }: { id: string }) {
     !state.messages.some(message => message.role === "user" && message.blocks.some(block => block.text.includes(`[研究表单 ${document.id}]`))) &&
     !inputs.data?.some(input => ["queued", "delivered", "consumed"].includes(input.status) && input.message.includes(`[研究表单 ${document.id}]`)));
   const deliveries = results.data ? projectResults(results.data, meta.data?.title ?? "研究").conversation.deliveries : [];
-  const network = projectPiNetwork({ sessionId: id, messages: state.messages, tools: state.tools, run: state.run, busy,
+  const network = projectPiNetwork({ sessionId: id, messages: state.messages, tools: state.tools, run: state.run, busy: researchBusy,
     waiting: state.approvals.some(item => item.status === "pending"), sections: results.data?.sections, documents: results.data?.documents });
   const tool = (value: ToolView) => <ToolCard key={value.id} tool={value} openMaterial={openMaterial} />;
-  const elapsed = busy && state.run ? Math.max(0, Math.floor((now - Date.parse(state.run.startedAt)) / 1000)) : null;
-  return <section className="pi-research"><header className="pi-research-header"><div><span className="eyebrow">研究会话</span><h1>{meta.data?.title ?? "研究"}</h1><span className="muted" role="status">{busy ? "正在处理" : statusLabels[state.run?.status ?? ""] ?? "可以开始研究"}{elapsed !== null ? ` · ${Math.floor(elapsed / 60)} 分 ${elapsed % 60} 秒` : ""}{tokens > 0 ? ` · 本次收到 ${tokens.toLocaleString()} Token` : ""}</span></div><div className="pi-actions">
+  const elapsed = researchBusy && state.run?.status === "running" ? Math.max(0, Math.floor((now - Date.parse(state.run.startedAt)) / 1000)) : null;
+  return <section className="pi-research"><header className="pi-research-header"><div><span className="eyebrow">研究会话</span><h1>{meta.data?.title ?? "研究"}</h1><span className="muted" role="status">{operationStatus}{elapsed !== null ? ` · ${Math.floor(elapsed / 60)} 分 ${elapsed % 60} 秒` : ""}{tokens > 0 ? ` · 本次收到 ${tokens.toLocaleString()} Token` : ""}</span>{operation?.kind === "compact" && state.run && <span className="muted"> · 上次研究：{statusLabels[state.run.status] ?? state.run.status}</span>}</div><div className="pi-actions">
     <button className="button" onClick={() => { const title = window.prompt("研究名称", meta.data?.title ?? ""); if (title?.trim()) metadata.mutate({ title }); }}>重命名</button>
     <button className="button" disabled={metadata.isPending} onClick={() => metadata.mutate({ archived: !meta.data?.archived })}><Archive size={15} />{meta.data?.archived ? "恢复归档" : "归档"}</button><button className="button" onClick={() => showPanel("results")}><FileText size={15} />结果</button><button className="button" onClick={() => showPanel("materials")}>材料</button></div></header>
     <ResearchDetails details={<><p>{state.messages.find(message => message.role === "user")?.blocks.filter(block => block.channel === "text").map(block => block.text).join("\n") ?? "研究问题尚未提交。"}</p>{results.data && <ResearchContext value={results.data} />}</>} />
@@ -118,25 +133,29 @@ function ResearchSession({ id }: { id: string }) {
     {meta.data?.titleStatus === "pending" && <p className="pi-notice" role="status">正在生成研究标题…</p>}
     {meta.data?.titleStatus === "failed" && <p className="pi-notice">标题生成未完成，当前显示问题摘要。<button className="text-button" disabled={retryTitle.isPending} onClick={() => retryTitle.mutate()}>重新生成标题</button></p>}
     {retryTitle.isError && <ErrorNotice message={messageOf(retryTitle.error)} />}
-    <PiActivityNetwork sessionId={id} messages={state.messages} tools={state.tools} run={state.run} busy={busy} waiting={state.approvals.some(item => item.status === "pending")} openTool={toolId => { const element = document.getElementById(`pi-tool-${toolId}`); if (element instanceof HTMLDetailsElement) { element.open = true; element.scrollIntoView?.({ block: "center" }); element.focus(); } }} />
+    <PiActivityNetwork sessionId={id} messages={state.messages} tools={state.tools} run={state.run} busy={researchBusy} waiting={state.approvals.some(item => item.status === "pending")} openTool={toolId => { const element = document.getElementById(`pi-tool-${toolId}`); if (element instanceof HTMLDetailsElement) { element.open = true; element.scrollIntoView?.({ block: "center" }); element.focus(); } }} />
     <ResearchLayout open={panelOpen} conversation={<>
       <div className="pi-messages" ref={viewport} onScroll={() => { const element = viewport.current!; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; if (follow.current) setUnread(false); }}>
-        {!state.messages.length && <div className="pi-empty"><h2>{busy ? "正在开始研究" : "提出研究问题"}</h2><p>说明需要检验的判断、资料范围，以及希望获得的结果。</p>{!busy && !state.run && meta.data?.title && meta.data.title !== "新研究" && <button className="button button-primary" onClick={() => send(meta.data!.title)}>以当前名称作为问题开始研究</button>}</div>}
+        {!state.messages.length && <div className="pi-empty"><h2>{manualCompaction ? "正在压缩上下文" : handoff ? "正在开始排队研究" : busy ? "正在开始研究" : "提出研究问题"}</h2><p>说明需要检验的判断、资料范围，以及希望获得的结果。</p>{!busy && !state.run && meta.data?.title && meta.data.title !== "新研究" && <button className="button button-primary" onClick={() => send(meta.data!.title)}>以当前名称作为问题开始研究</button>}</div>}
         {state.messages.map(item => <Fragment key={item.id}>{(item.error || item.blocks.some(block => block.text)) && <article className={`pi-message pi-message-${item.role}`}><div className="eyebrow">{item.role === "user" ? "你" : "Consensus"}</div>{[...item.blocks].sort((a, b) => a.index - b.index).map(block => block.channel === "thinking" ? <details className="pi-thinking" key={`${block.index}-${block.channel}`}><summary>思考内容</summary><Markdown sessionId={id} text={block.text} openMaterial={openMaterial} /></details> : <Markdown key={`${block.index}-${block.channel}`} text={block.text} sessionId={id} openMaterial={openMaterial} />)}{item.error && <ErrorNotice message={item.error} />}</article>}{state.tools.filter(value => value.afterMessageId === item.id).map(tool)}</Fragment>)}
         <section aria-label="工具执行过程">{state.tools.filter(value => !value.afterMessageId || !state.messages.some(message => message.id === value.afterMessageId)).map(tool)}</section>
         {state.approvals.filter(item => item.status === "pending").map(item => <Approval key={item.id} value={item} sessionId={id} />)}
         {pendingForms.map(document => <ResearchInteraction key={`${document.id}:${document.version ?? 1}`} document={document} sessionId={id} submit={submitForm} quote={quote} />)}
         {deliveries.length > 0 && <section aria-label="最新研究成果"><DeliveryLink delivery={deliveries.at(-1)!} open={openArtifact} /></section>}
-        {state.run && <details className="pi-tool"><summary>运行用量</summary><p>模型请求：{state.run.used.modelRequests}{state.run.limits.modelRequests !== undefined ? ` / ${state.run.limits.modelRequests}` : ""}</p><p>工具调用：{state.run.used.toolCalls}{state.run.limits.toolCalls !== undefined ? ` / ${state.run.limits.toolCalls}` : ""}</p><p>计算次数：{state.run.used.calculations}{state.run.limits.calculations !== undefined ? ` / ${state.run.limits.calculations}` : ""}</p></details>}
-        {Object.entries(state.notices).map(([name, value]) => <p className="pi-notice" key={name}>{value}</p>)}{state.run?.reason && <p className="pi-notice">{state.run.reason}</p>}{notice && <p role="status" className="pi-notice">{notice}</p>}
-        {error && <ErrorNotice message={error} retry={() => void stream(signal => client.events(id, undefined, { signal, maxReconnects: 32 }))} />}
+        {state.run && <details className="pi-tool"><summary>{operation?.kind === "compact" ? "上次研究用量" : "运行用量"}</summary><p>模型请求：{state.run.used.modelRequests}{state.run.limits.modelRequests !== undefined ? ` / ${state.run.limits.modelRequests}` : ""}</p><p>工具调用：{state.run.used.toolCalls}{state.run.limits.toolCalls !== undefined ? ` / ${state.run.limits.toolCalls}` : ""}</p><p>计算次数：{state.run.used.calculations}{state.run.limits.calculations !== undefined ? ` / ${state.run.limits.calculations}` : ""}</p></details>}
+        {Object.entries(state.notices).map(([name, value]) => <p className="pi-notice" key={name}>{value}</p>)}{state.run?.reason && <p className="pi-notice">{state.run.reason}</p>}
+        {state.activity.retry && <p role="status" className="pi-notice">模型请求正在重试（第 {state.activity.retry.attempt} 次{state.activity.retry.maxAttempts !== undefined ? `，共 ${state.activity.retry.maxAttempts} 次` : ""}）…{state.activity.retry.delayMs !== undefined ? ` 本次等待 ${Math.ceil(state.activity.retry.delayMs / 1000)} 秒。` : ""}</p>}
+        {state.activity.compaction && <p role="status" className="pi-notice">正在压缩会话上下文…</p>}
+        {visibleError && <ErrorNotice message={visibleError} retry={() => void stream(signal => client.events(id, undefined, { signal, maxReconnects: 32 }))} />}
       </div>
       {unread && <button className="button pi-latest" onClick={() => { follow.current = true; setUnread(false); if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight; }}>查看最新进展</button>}
-      <div className="pi-inputs">{inputs.data?.filter(input => ["queued", "interrupted"].includes(input.status)).map(input => <div className="pi-input" key={input.requestId}><p>{input.message}</p><span className="muted">{input.status === "interrupted" ? "处理结束前尚未确认投递，请检查对话后重新发送" : input.priority === "steer" ? "等待当前工具完成后处理" : "等待当前研究完成后处理"}</span><div className="pi-actions">{input.status === "queued" ? <><button className="text-button" disabled={inputAction.isPending} onClick={() => inputAction.mutate({ id: input.requestId, action: "cancel" })}>撤回</button>{input.priority === "followUp" && <button className="text-button" disabled={inputAction.isPending} onClick={() => inputAction.mutate({ id: input.requestId, action: "promote" })}>提前处理</button>}</> : <button className="text-button" onClick={() => quote(input.message)}>放回输入框</button>}</div></div>)}{(inputs.isError || inputAction.isError) && <ErrorNotice message={messageOf(inputs.error ?? inputAction.error)} />}</div>
+      <div className="pi-inputs">{inputs.data?.filter(input => ["queued", "interrupted"].includes(input.status)).map(input => <div className="pi-input" key={input.requestId}><p>{input.message}</p><span className="muted">{input.status === "interrupted" ? input.operationRequestId && !input.runId ? "消息尚未投递，已保留；请确认后再发送。" : "处理结束前尚未确认投递，请检查对话后重新发送"
+          : input.operationRequestId && !input.runId ? "等待压缩完成，成功后自动发送" : input.priority === "steer" ? "等待当前工具完成后处理" : "等待当前研究完成后处理"}</span><div className="pi-actions">{input.status === "queued" ? <><button className="text-button" disabled={inputAction.isPending} onClick={() => inputAction.mutate({ id: input.requestId, action: "cancel" })}>撤回</button>{input.priority === "followUp" && <button className="text-button" disabled={inputAction.isPending} onClick={() => inputAction.mutate({ id: input.requestId, action: "promote" })}>提前处理</button>}</> : <button className="text-button" onClick={() => quote(input.message)}>放回输入框</button>}</div></div>)}{(inputs.isError || inputAction.isError) && <ErrorNotice message={messageOf(inputs.error ?? inputAction.error)} />}</div>
+      {manualCompaction && <p className="pi-notice" role="status">压缩期间发送的消息会先保存，压缩成功后自动开始研究。</p>}
       <form className="pi-composer" onSubmit={event => { event.preventDefault(); if (!enqueue.isPending && draft.message.trim()) send(); }}>
         <label className="sr-only" htmlFor="research-message">研究消息</label><textarea id="research-message" placeholder="输入研究问题或补充要求…" value={draft.message} onChange={event => setDraft({ ...draft, message: event.target.value })} maxLength={120000} rows={3} onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) { event.preventDefault(); if (!enqueue.isPending) send(); } }} />
         <div className="pi-actions"><button className="button button-primary" disabled={!draft.message.trim() || enqueue.isPending}><ArrowUp size={16} />{enqueue.isPending ? "正在发送…" : "发送"}</button>
-          {busy ? <><label className="pi-input-priority">处理顺序<select value={draft.priority} onChange={event => setDraft({ ...draft, priority: event.target.value })}><option value="steer">尽快处理</option><option value="followUp">当前研究结束后</option></select></label><button type="button" className="button" disabled={!requestId.current || cancel.isPending} onClick={() => cancel.mutate()}><Square size={15} />{cancel.isPending ? "正在停止…" : "停止"}</button></> : <>{state.run && state.run.status !== "completed" && <button type="button" className="button" onClick={() => { const current = crypto.randomUUID(); requestId.current = current; void stream(signal => client.resume(id, { requestId: current, runId: state.run!.id }, { signal, maxReconnects: 32 })); }}><RefreshCw size={15} />恢复研究</button>}<button type="button" className="text-button" disabled={!state.messages.length} onClick={() => { const current = crypto.randomUUID(); requestId.current = current; void stream(signal => client.compact(id, current, { signal })); }}>压缩上下文</button></>}
+          {busy ? <><label className="pi-input-priority">处理顺序<select value={draft.priority} onChange={event => setDraft({ ...draft, priority: event.target.value })}><option value="steer">尽快处理</option><option value="followUp">当前研究结束后</option></select></label><button type="button" className="button" disabled={!activeRequestId || cancel.isPending} onClick={() => cancel.mutate()}><Square size={15} />{cancel.isPending ? "正在停止…" : "停止"}</button></> : <>{state.run && state.run.status !== "completed" && <button type="button" className="button" onClick={() => { const current = crypto.randomUUID(); requestId.current = current; void stream(signal => client.resume(id, { requestId: current, runId: state.run!.id }, { signal, maxReconnects: 32 })); }}><RefreshCw size={15} />恢复研究</button>}<button type="button" className="text-button" disabled={!state.messages.length} onClick={() => { const current = crypto.randomUUID(); requestId.current = current; void stream(signal => client.compact(id, current, { signal })); }}>压缩上下文</button></>}
         </div>
       </form>
     </>} result={<><header className="pi-heading"><h2>{panel === "materials" ? "研究材料" : "研究结果"}</h2><button aria-label="关闭阅读区域" onClick={() => showPanel("closed")}><X size={18} /></button></header>

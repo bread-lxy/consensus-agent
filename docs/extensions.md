@@ -102,7 +102,7 @@ try {
 
 2026-12-11 验证通过：类型检查、构建、离线检查；91 项单元与协议测试、12 项 PostgreSQL 测试、4 项 S3 测试。进程中断测试分别验证检查点已保存与尚未保存时的恢复。存储验证使用独立 PostgreSQL 17 与 SeaweedFS 3.80；测试没有调用真实模型。
 
-Web 登录、审批弹窗、事件推送与告警接收渠道仍由应用接入；真实搜索、OpenSandbox 和云端部署验收见 [Web 部署事项](file-inventory.md)。
+Web 已接入登录、审批、事件推送和告警展示；断线恢复与压缩期间消息处理见 [Web 流式状态与压缩消息交接](web-streaming-reliability.md)，云端部署验收见 [Web 部署事项](file-inventory.md)。
 
 依据：[Pi 1.8.0 扩展类型](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/src/core/extensions/types.ts)、[Pi 会话实现](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/src/core/agent-session.ts)、[已有调研](extension-research.ipynb)。
 

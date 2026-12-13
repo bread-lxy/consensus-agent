@@ -24,7 +24,7 @@
 
 ## 数据与发布
 
-`008_web_title_retries.sql` 增加标题任务的恢复字段。`009_web_research_tools.sql` 保存按账户加密的工具配置。发布前执行数据库迁移，再发布同一提交的后端与网页。迁移保持旧材料快照可读，运行账户需要新表的业务读写权限。
+`008_web_title_retries.sql` 增加标题任务的恢复字段。`009_web_research_tools.sql` 保存按账户加密的工具配置。`010_web_request_handoff.sql` 保存压缩后请求关联和自动压缩告警，具体行为见 [流式状态与消息交接](web-streaming-reliability.md)。发布前执行数据库迁移，再发布同一提交的后端与网页。迁移保持旧材料快照可读，运行账户需要新表的业务读写权限。
 
 ## 检查记录
 
