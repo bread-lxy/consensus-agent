@@ -1,3 +1,4 @@
+import { materialDate } from "../src/material-display";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -66,4 +67,11 @@ test("报告图表经认证下载内嵌并展示真实计算依据，外部图�
   await user.click(screen.getByText("查看图表数据与计算依据"));
   await screen.findByText("来源 m2：计算代码");
   expect(client.materialText).toHaveBeenCalledWith("session", "m2", expect.any(AbortSignal));
+});
+
+
+test("来源声明的日期不因浏览器语言或时区改变，带时刻的记录使用中文格式", () => {
+  expect(materialDate("2026-12-10")).toBe("2026-12-10");
+  expect(materialDate("2026-12-10T08:30:00Z")).toBe(new Date("2026-12-10T08:30:00Z").toLocaleString("zh-CN"));
+  expect(materialDate(undefined)).toBe("未记录");
 });
