@@ -140,6 +140,23 @@ test("新研究入口保存首条问题、标题和提交编号，重试不重�
   assert.equal((await reloaded.createdResearch(owner, payload.requestId))?.sessionId, id);
 });
 
+test("旧体验标题重新生成，迁移重复执行与手动名称保持安全", async () => {
+  const { app, pool, store } = fixture;
+  const create = async () => (await app.inject({ method: "POST", url: "/api/v2/sessions", headers: headers(), payload: { selection: { mode: "auto" } } })).json().sessionId as string;
+  const automatic = await create(), manual = await create();
+  await pool.query(`UPDATE web_sessions SET binding=jsonb_set(binding,'{source}','"trial"'), initial_question='研究一下 agent 的最新动态',title='研究一下 agent 的最新动态',title_status='ready',title_source=CASE WHEN session_id=$1 THEN 'automatic' ELSE 'manual' END WHERE session_id=ANY($2::text[])`, [automatic, [automatic, manual]]);
+  await migrateWeb(pool); await migrateWeb(pool);
+  assert.equal(await store.pendingTitle({ ownerId: owner, sessionId: automatic }), "研究一下 agent 的最新动态");
+  assert.equal(await store.pendingTitle({ ownerId: owner, sessionId: manual }), undefined);
+  await store.finishTitle({ ownerId: other, sessionId: automatic }, "研究一下 agent 的最新动态", "越权名称");
+  assert.ok(await store.pendingTitle({ ownerId: owner, sessionId: automatic }));
+  await store.finishTitle({ ownerId: owner, sessionId: automatic }, "研究一下 agent 的最新动态", "Agent 近期进展");
+  await migrateWeb(pool);
+  const saved = (await pool.query("SELECT title,title_status,title_generated_at FROM web_sessions WHERE session_id=$1", [automatic])).rows[0];
+  assert.equal(saved.title, "Agent 近期进展"); assert.equal(saved.title_status, "ready"); assert.ok(saved.title_generated_at);
+  assert.equal((await pool.query("SELECT title,title_source FROM web_sessions WHERE session_id=$1", [manual])).rows[0].title_source, "manual");
+});
+
 test("真实数据库发布交接：新实例等待，旧实例释放后独占执行权", async () => {
   const next = new PostgresWebStore(fixture.pool), stop = new AbortController(); let ready = false;
   const waiting = acquireExecution(next, stop.signal, () => { ready = true; }, 10);

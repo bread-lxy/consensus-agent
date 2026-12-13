@@ -69,7 +69,8 @@ export class PostgresWebStore implements WebStore {
   }
   async finishTitle(scope: FileScope, question: string, title?: string) {
     // 用户在生成期间重命名后，条件更新不会覆盖手动名称。
-    await this.writer().query(`UPDATE web_sessions SET title=COALESCE($4,title),title_status=$5,updated_at=clock_timestamp()
+    await this.writer().query(`UPDATE web_sessions SET title=COALESCE($4,title),title_status=$5,updated_at=clock_timestamp(),
+      title_generated_at=CASE WHEN $4::text IS NOT NULL THEN clock_timestamp() ELSE title_generated_at END
       WHERE owner_id=$1 AND session_id=$2 AND initial_question=$3 AND title_source='automatic' AND title_status='pending'`,
     [scope.ownerId, scope.sessionId, question, title ?? null, title ? "ready" : "failed"]);
   }

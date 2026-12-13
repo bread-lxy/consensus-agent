@@ -176,7 +176,7 @@ export class SessionProjection {
       if (!block) { block = { index: body.data.contentIndex, channel: body.data.channel, text: "" }; message.blocks.push(block); }
       block.text += body.data.delta;
     } else if (body.type === "message.end") {
-      const message = this.messages.find(value => value.id === body.data.messageId); if (message) { message.finished = true; message.error = body.data.error; }
+      const message = this.messages.find(value => value.id === body.data.messageId); if (message) { message.finished = true; message.error = body.data.error; message.hasTools = body.data.hasTools; }
     } else if (body.type === "tool.start" || body.type === "tool.progress" || body.type === "tool.end") {
       const index = this.tools.findIndex(value => value.id === body.data.id);
       if (index < 0) this.tools.push(body.data); else this.tools[index] = body.data;

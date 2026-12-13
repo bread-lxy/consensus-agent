@@ -11,6 +11,7 @@ import type { RunLimits, StoredSession } from "../sessions/types.js";
 import { publicError, WebError } from "./errors.js";
 import { historyTools, publicMessage, redactor, RunStream } from "./events.js";
 import { WebInputs } from "./inputs.js";
+import { researchDocuments } from "./results.js";
 import type { ModelBinding, WebRequest, WebStore } from "./store.js";
 import type { StartResearchInput, StartedResearch } from "@consensus/web-contracts";
 import { WebTitles } from "./titles.js";
@@ -123,9 +124,10 @@ export class WebCoordinator {
   }
   async results(scope: FileScope): Promise<ResearchResults> {
     const { stored, bound } = await this.load(scope), workspace = await this.workspace(scope);
+    const history = messages(stored).flatMap((value, index) => { const result = publicMessage(value, `m${index}`); return result ? [result] : []; });
     return { sessionId: scope.sessionId, context: stored.researchContext,
       model: { source: bound.source, modelId: bound.modelId, providerId: bound.providerId }, parentSessionId: await this.store.parent(scope),
-      messages: await this.history(scope), tools: historyTools(messages(stored), await this.research.options.store.operations(scope)),
+      messages: history, ...researchDocuments(history, workspace), tools: historyTools(messages(stored), await this.research.options.store.operations(scope)),
       run: (await this.view(scope)).run, materials: workspace.exportRecoveryState().materials.map(item => workspace.describe(workspace.get(item.id))) };
   }
   async inputs(scope: FileScope) {

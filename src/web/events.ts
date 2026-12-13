@@ -120,7 +120,7 @@ export class RunStream {
     for (const block of message.blocks) for (let at = 0; at < block.text.length; at += 16000) {
       yield { type: "message.delta", data: { messageId: message.id, contentIndex: block.index, channel: block.channel, delta: block.text.slice(at, at + 16000) } };
     }
-    if (message.finished) yield { type: "message.end", data: { messageId: message.id, error: message.error } };
+    if (message.finished) yield { type: "message.end", data: { messageId: message.id, error: message.error, hasTools: message.hasTools } };
   }
   subscribe(overflow: () => void) {
     const queue = new EventQueue(() => { this.subscribers.delete(queue); overflow(); });
@@ -186,7 +186,7 @@ export class RunStream {
       this.messages.set(id, message);
       if (JSON.stringify(previous?.blocks) !== JSON.stringify(message.blocks)) {
         for (const body of this.messageFrames(message)) this.emit(body);
-      } else this.emit({ type: "message.end", data: { messageId: id, error: message.error } });
+      } else this.emit({ type: "message.end", data: { messageId: id, error: message.error, hasTools: message.hasTools } });
       if (event.message.role === "assistant") {
         const usage = event.message.usage;
         this.emit({ type: "usage", data: { input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite,
