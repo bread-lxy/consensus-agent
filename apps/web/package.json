@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@radix-ui/react-dialog": "1.1.15",
     "@consensus/web-client": "workspace:*",
     "@tanstack/react-query": "5.90.12",
     "lucide-react": "0.468.0",
@@ -21,7 +22,9 @@
     "react-resizable-panels": "4.24.3",
     "react-router-dom": "7.9.6",
     "remark-gfm": "4.0.1",
-    "unist-util-visit": "5.0.0"
+    "unist-util-visit": "5.0.0",
+    "zod": "4.6.7",
+    "@radix-ui/react-dropdown-menu": "2.2.1"
   },
   "devDependencies": {
     "@testing-library/react": "16.3.3",

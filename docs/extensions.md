@@ -105,3 +105,14 @@ try {
 Web 登录、审批弹窗、事件推送与告警接收渠道仍由应用接入；真实搜索、OpenSandbox 和云端部署验收见 [Web 部署事项](file-inventory.md)。
 
 依据：[Pi 1.8.0 扩展类型](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/src/core/extensions/types.ts)、[Pi 会话实现](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/src/core/agent-session.ts)、[已有调研](extension-research.ipynb)。
+
+
+## Web 成果与协作接口
+
+`GET /api/v2/sessions/:id/results` 保留对话原文，另外提供正式报告、笔记、结构化成果及按需问卷/计划。成果数据只描述已保存内容，`AgentSession.prompt()`、订阅事件和取消方式沿用现有会话服务。
+
+`GET /api/v2/sessions/:id/export?format=markdown` 默认导出最新正式报告。`documentId=material:m1` 或 `documentId=answer:m2` 指定完整版本；旧 `messageId` 参数继续有效。Markdown 导出统一附带材料索引。`GET /api/v2/sessions/:id/materials/:materialId/text` 返回提取后的完整来源正文或完整计算文本文件，原始文件继续由下载接口提供。
+
+问卷与计划编辑沿用 `POST /chat` 和运行中的 `POST /sessions/:id/inputs`；浏览器为相同内容重试保留 requestId，修改内容后使用新编号。`POST /sessions/:id/title/retry` 可重新安排失败标题；后台自动重试最多两次，手动名称优先。
+
+模型状态通过 `GET /models/auto` 读取，查询不消耗模型请求。`PATCH /models/connections/:id/enabled` 只启停已有连接并验证版本时间，服务商不可用时也能停用。

@@ -1,4 +1,4 @@
-import type { MessageView, ResearchSection, RunView, ToolView } from "@consensus/web-client";
+import type { MessageView, ResearchDocument, ResearchSection, RunView, ToolView } from "@consensus/web-client";
 
 // 原图只需要这些显示字段。Pi 的数据在此转换，原图的节点、坐标和交互保持原样。
 export type NetworkStageStatus = "idle" | "queued" | "active" | "waiting" | "waiting_provider" | "completed" | "failed" | "cancelled";
@@ -15,9 +15,9 @@ export const operationActivity = (events: ResearchEvent[], fallback: string) => 
 export const phaseLabel = (phase: string) => ({ scope: "研究范围", evidence: "证据资料", consensus: "共识与分歧", hypotheses: "待验证判断", report: "报告与核查" }[phase] ?? phase);
 const phaseOf = (tool: ToolView) => tool.name === "save_note" ? "report" : "evidence";
 const stageStatus = (tools: ToolView[]): NetworkStageStatus => tools.some(tool => tool.status === "running") ? "active" : tools.some(tool => tool.status === "failed" || tool.status === "unknown") ? "failed" : tools.length ? "completed" : "idle";
-export interface PiNetworkInput { sessionId: string; messages: MessageView[]; tools: ToolView[]; run?: RunView | null; busy: boolean; waiting: boolean; sections?: ResearchSection[] }
-export function projectPiNetwork({ sessionId, messages, tools, run, busy, waiting, sections = [] }: PiNetworkInput) {
-  const hasAnswer = messages.some(message => message.role === "assistant" && message.finished && !message.hasTools && !message.error && message.blocks.some(block => block.channel === "text" && block.text.trim()));
+export interface PiNetworkInput { sessionId: string; messages: MessageView[]; tools: ToolView[]; run?: RunView | null; busy: boolean; waiting: boolean; sections?: ResearchSection[]; documents?: ResearchDocument[] }
+export function projectPiNetwork({ sessionId, messages, tools, run, busy, waiting, sections = [], documents }: PiNetworkInput) {
+  const hasAnswer = documents ? documents.some(document => document.role === "report" || document.role === undefined && document.kind === "answer") : messages.some(message => message.role === "assistant" && message.finished && !message.hasTools && !message.error && message.blocks.some(block => block.channel === "text" && block.text.trim()));
   const hasQuestion = messages.some(message => message.role === "user");
   const runningTool = tools.findLast(tool => tool.status === "running");
   const status: ResearchTask["status"] = waiting ? "waiting_user" : busy ? "running" : run?.status ?? (hasAnswer || tools.length ? "completed" : "queued");
@@ -32,8 +32,8 @@ export function projectPiNetwork({ sessionId, messages, tools, run, busy, waitin
   } }));
   // 没有对应内容时保留未开始状态，不根据旧引擎的阶段顺序推断研究已完成。
   const stageStatuses: NetworkStageStatus[] = [hasQuestion ? "completed" : "idle", stageStatus(tools.filter(tool => phaseOf(tool) === "evidence")),
-    sections.some(section => section.category === "consensus") ? "completed" : "idle", sections.some(section => section.category === "hypotheses") ? "completed" : "idle",
-    busy && !runningTool ? waiting ? "waiting" : "active" : hasAnswer ? "completed" : stageStatus(tools.filter(tool => phaseOf(tool) === "report"))];
+    documents?.some(document => Boolean(document.result?.consensus)) || sections.some(section => section.category === "consensus") ? "completed" : "idle", documents?.some(document => Boolean(document.result?.hypotheses?.length)) || sections.some(section => section.category === "hypotheses") ? "completed" : "idle",
+    busy && !runningTool ? waiting ? "waiting" : "active" : hasAnswer || documents?.some(document => Boolean(document.result?.assessment)) ? "completed" : documents ? "idle" : stageStatus(tools.filter(tool => phaseOf(tool) === "report"))];
   if (waiting) stageStatuses[runningTool ? phaseOf(runningTool) === "evidence" ? 1 : 4 : 4] = "waiting";
   return { task, events, runs, stage: phase, stageStatuses };
 }

@@ -34,3 +34,6 @@
 
 
 .pi-sidebar > .pi-brand, .pi-sidebar > .button, .pi-sidebar > .pi-account { flex-shrink: 0; }
+
+/* 原账户菜单嵌入移动端导航网格，清除旧绝对定位偏移。 */
+@media(max-width:900px){.pi-account{inset:auto;align-self:center}}

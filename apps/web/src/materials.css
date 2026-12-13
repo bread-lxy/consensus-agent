@@ -1,0 +1,20 @@
+/* ReportFigure 样式直接来自旧版 research.css。 */
+.report-figure { margin: 24px 0; max-width: 100%; }
+.report-figure > img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 4px; }
+.report-figure figcaption { font-size: 12px; color: var(--muted); margin-top: 10px; line-height: 1.7; }
+.report-figure figcaption > span { display: block; margin-bottom: 7px; }
+.report-figure-unavailable { border-left: 2px solid var(--border); padding-left: 12px; }
+.report-figure-expand { float: right; margin: 0 0 8px 14px; font-size: 12px; min-height: 26px; }
+.report-figure .research-table-scroll { overflow: auto; }
+.report-figure table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.report-figure td,.report-figure th { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); }
+.report-figure pre { overflow: auto; max-height: 320px; white-space: pre-wrap; }
+.evidence-sheet .sheet-body { min-height: 0; }
+.evidence-sheet .section-heading { flex-wrap: wrap; gap: 8px; }
+.evidence-sheet .pi-material-content { max-height: none; }
+.material-reading-modes { margin: 16px 0; }
+.material-reading-modes [aria-pressed=true] { text-decoration: underline; font-weight: 600; }
+.material-highlight { background: #e3eddd; }
+.material-line-number { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.material-document { overflow-wrap: anywhere; }
+@media print { .dialog-overlay,.evidence-sheet { display: none !important; } .report-figure { break-inside: avoid; } .report-figure-expand { display: none; } }
