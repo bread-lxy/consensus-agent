@@ -16,3 +16,13 @@ test("审批和进行中的工具使用实际状态，不改变 Pi 的执行顺�
   expect(result.task.status).toBe("waiting_user"); expect(result.stageStatuses[1]).toBe("waiting");
   expect(result.events[0]?.data.runId).toBe("run"); expect(result.runs[0]?.activity).toBe("正在下载原文");
 });
+
+test("普通回答和普通保存笔记不点亮报告阶段，明确保存的成果才归入对应节点", () => {
+  const input = { sessionId: "research", messages: [{ id: "reply", role: "assistant" as const, finished: true, blocks: [{ index: 0, channel: "text" as const, text: "# 研究报告\n请先确认范围。" }] }], busy: false, waiting: false };
+  const ordinary = projectPiNetwork({ ...input, tools: [{ id: "note", name: "save_note", status: "completed", result: '{"material_id":"m1"}' }],
+    documents: [{ id: "material:m1", materialId: "m1", kind: "note", title: "调查记录", markdown: "记录" }, { id: "answer:reply", kind: "answer", title: "研究报告", markdown: "请先确认范围。" }] });
+  expect(ordinary.stageStatuses[4]).toBe("idle"); expect(ordinary.events[0]?.data.phase).toBe("evidence");
+  const saved = projectPiNetwork({ ...input, tools: [{ id: "saved", name: "save_note", status: "completed", result: '{"material_id":"m2"}' }],
+    documents: [{ id: "material:m2", materialId: "m2", kind: "note", title: "交付", markdown: "正文", result: { kind: "report" } }] });
+  expect(saved.stageStatuses[4]).toBe("completed"); expect(saved.events[0]?.data.phase).toBe("report");
+});

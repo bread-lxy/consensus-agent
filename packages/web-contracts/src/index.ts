@@ -120,9 +120,10 @@ export interface ResearchResults extends ResearchDetails {
   documents: ResearchDocument[]; sections: ResearchSection[];
 }
 export interface ResearchDocument { id: string; kind: "answer" | "note"; title: string; markdown: string; createdAt?: string; messageId?: string; materialId?: string;
-  role?: "report" | "note" | "response"; version?: number; result?: import("./research-results.js").SavedResearchResult }
+  role?: "report" | "note" | "response" | "record"; version?: number; result?: import("./research-results.js").SavedResearchResult }
 export interface ResearchSection { id: string; documentId: string; title: string; category: "consensus" | "hypotheses" | "revisions"; markdown: string; line: number }
 export * from "./research-results.js";
+export * from "./research-notebook.js";
 export * from "./research-tools.js";
 export interface ModelPreset { id: string; name: string; api: PublicConnection["api"]; regions: { id: string; name: string; providerId: string; baseUrl: string; models: { id: string; name: string; profile: PublicConnection["profile"] }[] }[] }
 export type JsonValue = z.infer<ReturnType<typeof z.json>>;
@@ -132,10 +133,12 @@ export interface VerificationResult { streaming: true; toolRoundTrip: true }
 export interface MaterialDescription {
   material_id: string; kind: "source" | "search" | "note" | "calculation" | "artifact"; title: string;
   url?: string; retrieved_at?: string; published_at?: string; author?: string; extraction?: string; media_type?: string;
+  publisher?: string; source_group?: string; purpose?: "sampling" | "directed" | "counter_evidence";
   created_at: string; sha256: string; total_lines: number; total_pages?: number; references?: string[]; warnings?: string[];
   file?: { id: string; name: string; mediaType: string; size: number; sha256: string }; indexed_text: "full" | "preview";
+  figure?: import("./research-results.js").ResultFigure & { noteId: string };
 }
 export interface MaterialSearch { matches: (MaterialDescription & { line: number; page?: number; excerpt: string })[]; total: number; next_offset: number | null; search_scope: string }
-export interface MaterialRead extends MaterialDescription { lines: { line: number; text: string; page?: number }[]; next_line: number | null; citation: string; read_scope?: "full_file" }
+export interface MaterialRead extends MaterialDescription { lines: { line: number; text: string; page?: number }[]; next_line: number | null; citation: string; read_scope?: "full_file"; result?: import("./research-results.js").SavedResearchResult }
 
 export interface AutoModelStatus { source: "personal" | "trial" | "none"; available: boolean; modelId?: string; displayName?: string; message: string; remainingRequests?: number; remainingMinuteRequests?: number; resetAt?: string; minuteResetAt?: string | null }

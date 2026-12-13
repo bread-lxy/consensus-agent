@@ -20,11 +20,12 @@ export function researchDocuments(messages: MessageView[], workspace: ResearchWo
   for (const material of workspace.exportRecoveryState().materials) {
     // 来源文件即使转换为 Markdown，也只是来源；原始 HTML 不会成为报告版本。
     if (material.kind === "note") documents.push({ id: `material:${material.id}`, kind: "note", materialId: material.id,
-      role: material.result?.kind === "report" ? "report" : material.result?.kind === "questions" || material.result?.kind === "plan" ? "response" : "note",
+      role: material.result?.kind === "report" ? "report" : material.result?.kind === "record" ? "record" : material.result?.kind === "questions" || material.result?.kind === "plan" ? "response" : "note",
       result: material.result, title: material.title, markdown: material.text, createdAt: material.createdAt });
   }
   const sections: ResearchSection[] = [];
   for (const document of documents) {
+    if (document.role === "record") continue;
     const headings = fromMarkdown(document.markdown).children.flatMap(node => {
       if (node.type === "heading") return [{ title: textOf(node), depth: node.depth, position: node.position }];
       // 模型常使用独立加粗行表示小节；按 Markdown AST 确认边界，代码块不会被误识别。
@@ -44,15 +45,12 @@ export function researchDocuments(messages: MessageView[], workspace: ResearchWo
     if (category && !sections.some(section => section.documentId === document.id && section.category === category)) {
       sections.push({ id: `${document.id}:whole`, documentId: document.id, title: document.title, category, markdown: document.markdown, line: 1 });
     }
-    if (document.kind === "answer" && (headings.some(heading => /^(?:研究报告|研究成果|research report|final report|最终报告|完整报告)/i.test(heading.title)) || new Set(sections.filter(section => section.documentId === document.id).map(section => section.category)).size >= 2)) {
-      document.role = "report";
-      document.title = headings[0]?.title ?? "研究报告";
-    }
+    // 章节只用于阅读分区。正式报告由保存记录的 result.kind 明确标记。
   }
   documents.sort((left, right) => (left.createdAt ? Date.parse(left.createdAt) : 0) - (right.createdAt ? Date.parse(right.createdAt) : 0));
   const versions = new Map<string, number>();
   for (const document of documents) {
-    if (document.role === "response") continue;
+    if (document.role === "response" || document.role === "record") continue;
     const key = document.result?.kind ?? document.role ?? document.kind;
     document.version = (versions.get(key) ?? 0) + 1; versions.set(key, document.version);
   }

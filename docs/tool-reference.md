@@ -223,52 +223,19 @@
 - `name`：`save_note`
 - `label`：保存研究笔记
 - `executionMode`：`sequential`
-- `execute`：[实现源码](../src/tools/save-note.ts)
+- 工具说明与参数定义：[实现源码](../src/tools/save-note.ts)
+- 成果字段与验证：[共享数据契约](../packages/web-contracts/src/research-results.ts)
 
-`description`：
+工具追加当前会话的 Markdown 笔记和成果快照。Web 会话通过 PostgreSQL 保存记录；引用的原始文件由 S3 保存。更新判断时创建新记录，保留已有来源和报告版本。
 
-保存当前会话中的分析笔记，例如共识样本、竞争解释、反证、未解决问题或验证指标，便于长研究中重新读取。title 写清主题，content 使用 Markdown；需要证据的结论写明材料 ID 和行号或页码，references 列出相关材料 ID。返回新 material_id，追加独立快照，不覆盖来源或旧笔记。更新判断时说明哪些内容发生变化并引用旧笔记。笔记是 Agent 的记录，不视为外部证据；来源读取和计算会自动保存，无需重复抄写全文。本会话结束后不持久保存。
+| 参数 | 约束与用途 |
+|---|---|
+| `title` | 必填，非空，最多 160 字符 |
+| `content` | 必填，非空，最多 20000 字符；区分事实、推断和待验证问题 |
+| `references` | 可选，最多 30 个唯一的当前会话材料编号 |
+| `result` | 可选，严格遵循共享成果契约；序列化后最多 100000 字节 |
 
-`parameters`：
-
-```json
-{
-  "type": "object",
-  "required": [
-    "title",
-    "content"
-  ],
-  "properties": {
-    "title": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 160,
-      "pattern": "\\S",
-      "description": "笔记主题。"
-    },
-    "content": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 20000,
-      "pattern": "\\S",
-      "description": "Markdown 正文；区分原始事实、推断、假设和待验证问题。"
-    },
-    "references": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "maxLength": 16,
-        "pattern": "^m[1-9][0-9]*$",
-        "description": "当前会话工具返回的 material_id，例如 m3；不能使用 URL、路径或其他会话的 ID。"
-      },
-      "maxItems": 30,
-      "uniqueItems": true,
-      "description": "本文依据的当前会话材料 ID；省略表示无关联材料。"
-    }
-  },
-  "additionalProperties": false
-}
-```
+完整报告使用 `result.kind=report`。共识、假设、自查、问题和计划分别使用对应类别；材料标注、图表说明与调查记录可使用 `record`。原有普通笔记可以省略 `result`。所有材料引用都要在当前会话中存在，图表说明只能关联已保存的图像；缺失数据不得编造。详细字段说明见[成果输出格式](research-tools.md#成果输出格式)。
 
 ## view_pdf_page
 

@@ -5,9 +5,33 @@ import type { ResearchResults } from "@consensus/web-client";
 import { ConsensusView } from "../src/ConsensusView";
 import { HypothesesView, RevisionsView } from "../src/ResearchViews";
 import { Markdown, ResultSession } from "../src/result-components";
-import { projectResults } from "../src/result-model";
+import { isReport, projectResults } from "../src/result-model";
+import { Overview } from "../src/ResearchArtifacts";
 
 afterEach(cleanup);
+test("材料标注和调查记录不会替换最新成果卡或增加报告版本", () => {
+  const value = results();
+  value.documents.push({ id: "material:m3", materialId: "m3", kind: "note", role: "record", title: "核查记录", markdown: "记录正文", result: { kind: "record", materialAnnotations: [{ materialId: "m1", publisher: "真实机构" }] } });
+  const projected = projectResults(value, "研究");
+  expect(projected.conversation.deliveries.map(item => item.id)).toEqual(["material:m2"]);
+  expect(projected.bundle.task.reportMarkdown).toBe("已完成的研究正文");
+});
+test("旧无role回答和仅有报告字样的回复不计入正式成果", () => {
+  const value = results();
+  value.documents = [{ id: "answer:legacy", kind: "answer", title: "研究报告", markdown: "完整普通回答" }, { id: "answer:label", kind: "answer", role: "report", title: "计划", markdown: "研究计划" }];
+  expect(value.documents.map(isReport)).toEqual([false, false]);
+  const { bundle, conversation } = projectResults(value, "研究");
+  expect(bundle.task.reportMarkdown).toBe(""); expect(conversation.deliveries).toEqual([]);
+});
+test("总览仅把真实来源计入已引用证据，计算与笔记引用不增加证据数量", () => {
+  const value = results();
+  value.materials.push({ ...value.materials[0], material_id: "m3", kind: "calculation", title: "计算" }, { ...value.materials[0], material_id: "m4", kind: "note", title: "笔记" }, { ...value.materials[0], material_id: "m5", title: "尚未引用来源" });
+  value.documents[0].markdown = "报告引用 m1、m3、m4。";
+  value.documents[0].result!.materialAnnotations = [{ materialId: "m5", purpose: "sampling" }];
+  const { bundle, conversation } = projectResults(value, "研究");
+  render(<Overview bundle={bundle} conversation={conversation} open={vi.fn()} />);
+  expect(screen.getByText(/2 条证据 · 0 个已记录发布者 · 1 条已引用 · 1 条已保存未引用/)).toBeTruthy();
+});
 function results(): ResearchResults {
   return {sessionId:"session",context:{},model:{source:"trial",providerId:"test",modelId:"test"},run:null,messages:[],tools:[],sections:[],
     materials:[{material_id:"m1",kind:"source",title:"原始证据",indexed_text:"full",total_lines:1}],

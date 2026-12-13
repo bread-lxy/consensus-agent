@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { SavedResearchResultSchema, resultMaterialIds, type SavedResearchResult } from "@consensus/web-contracts";
+import { SavedResearchResultSchema, resultMaterialIds, validateNotebookReferences, type SavedResearchResult } from "@consensus/web-contracts";
 import { ResearchError } from "./errors.js";
 import { MemoryFileStore, type FileStore, type FileScope, type FileRef, type FileWrite } from "./file-store.js";
 import { ARTIFACT_PREVIEW_CHARS, CALCULATION_RECORD_BYTES, defaultResearchLimits, type ResearchLimits } from "./limits.js";
@@ -188,9 +188,12 @@ export class ResearchWorkspace {
       }) || JSON.stringify(calculationSchema.parse(JSON.parse(item.text))) !== JSON.stringify(record)) throw new Error("计算记录与文件索引不一致。");
     }
     if (state.materials.some(item => item.result && (item.kind !== "note" || resultMaterialIds(item.result).some(id => !ids.has(id))))) throw new Error("研究成果的类型或材料引用无效。");
+    if (state.materials.some(item => item.result?.figures?.some(figure => !/^image\/(png|jpeg|webp|gif)$/.test(state.materials.find(candidate => candidate.id === figure.materialId)?.file?.mediaType ?? "")))) throw new Error("图表说明没有关联已保存的图像材料。");
     const bytes = state.materials.reduce((sum, item) => sum + materialSize(item), 0);
     if (state.materials.length > this.limits.maxMaterials || bytes > this.limits.maxTextBytes) throw new Error("材料快照超过当前配置的容量。");
     const prepared = state.materials.map(item => ({ ...this.prepare(item), id: item.id, createdAt: item.createdAt, sha256: item.sha256 }));
+    const byId = new Map(prepared.map(item => [item.id, item]));
+    for (const item of prepared) if (item.result?.notebook) validateNotebookReferences(item.result.notebook, id => byId.get(id)!);
     for (const item of prepared) { this.items.set(item.id, item); this.allocations.set(item.id, materialSize(item)); }
     this.bytes = bytes; this.nextId = state.nextId;
   }
@@ -206,13 +209,23 @@ export class ResearchWorkspace {
   }
 
   describe(material: Material) {
+    // 研究用途与来源关系来自已保存标注；按时间应用更新，不按执行阶段推断。
+    const annotation: { publisher?: string; sourceGroup?: string; purpose?: "sampling" | "directed" | "counter_evidence" } = {};
+    for (const record of this.items.values()) {
+      const saved = record.result?.materialAnnotations?.find(item => item.materialId === material.id);
+      if (saved) for (const key of ["publisher", "sourceGroup", "purpose"] as const) if (saved[key] !== undefined) Object.assign(annotation, { [key]: saved[key] });
+    }
+    const figureNote = [...this.items.values()].findLast(item => item.result?.figures?.some(figure => figure.materialId === material.id));
+    const figure = figureNote?.result?.figures?.find(item => item.materialId === material.id);
     return {
       material_id: material.id, kind: material.kind, title: material.title,
+      publisher: annotation.publisher, source_group: annotation.sourceGroup, purpose: annotation.purpose,
       url: material.url, retrieved_at: material.retrievedAt, published_at: material.publishedAt,
       author: material.author, extraction: material.method, media_type: material.mediaType,
       created_at: material.createdAt, sha256: material.sha256, total_lines: material.lines.length,
       total_pages: material.pages?.length, references: material.references, warnings: material.warnings,
       file: material.file, indexed_text: material.textScope ?? "full",
+      ...(figure && figureNote ? { figure: { ...structuredClone(figure), noteId: figureNote.id } } : {}),
     };
   }
 
@@ -233,6 +246,7 @@ export class ResearchWorkspace {
     const next = startLine + selected.length;
     return {
       ...this.describe(material), lines: selected,
+      ...(material.kind === "note" && material.result ? { result: structuredClone(material.result) } : {}),
       next_line: next <= material.lines.length ? next : null,
       citation: material.url ? `[${material.title}](${material.url})，${material.id}:L${startLine}` : `${material.id}:L${startLine}`,
     };

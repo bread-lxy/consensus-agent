@@ -190,6 +190,7 @@ export function ConsensusView({ bundle, openEvidence }: Props) {
               text={snapshot.summary}
               evidence={bundle.evidence}
               onEvidence={openEvidence}
+              figures={snapshot.figures ?? []}
             />
           );
           return (

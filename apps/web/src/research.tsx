@@ -38,7 +38,7 @@ function ResearchSession({ id }: { id: string }) {
   });
   const meta = useQuery({ queryKey: ["session-metadata", id], queryFn: () => client.sessionMetadata(id), refetchInterval: query => query.state.data?.titleStatus === "pending" ? 2000 : false });
   const metadata = useMutation({ mutationFn: (input: { title?: string; archived?: boolean }) => client.updateSession(id, input), onSuccess: data => { queries.setQueryData(["session-metadata", id], data); void queries.invalidateQueries({ queryKey: ["sessions"] }); } });
-  const refresh = useCallback(() => { for (const key of ["materials", "results", "inputs", "session-metadata"]) void queries.invalidateQueries({ queryKey: [key, id] }); void queries.invalidateQueries({ queryKey: ["sessions"] }); }, [id, queries]);
+  const refresh = useCallback(() => { for (const key of ["materials", "results", "inputs", "session-metadata", "research-figure", "figure-basis", "notebook"]) void queries.invalidateQueries({ queryKey: [key, id] }); void queries.invalidateQueries({ queryKey: ["sessions"] }); }, [id, queries]);
   const stream = useCallback(async (events: (signal: AbortSignal) => AsyncGenerator<WebEvent>, sentText?: string) => {
     controller.current?.abort();
     const active = new AbortController(); controller.current = active;

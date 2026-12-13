@@ -55,6 +55,7 @@ export function HypothesesView({ bundle, openEvidence }: ViewProps) {
               text={item.statement}
               evidence={bundle.evidence}
               onEvidence={openEvidence}
+              figures={item.figures ?? []}
             />
             <dl className="hypothesis-fields">
               <div>

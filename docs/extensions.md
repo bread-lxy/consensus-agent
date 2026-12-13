@@ -109,7 +109,7 @@ Web 登录、审批弹窗、事件推送与告警接收渠道仍由应用接入�
 
 ## Web 成果与协作接口
 
-`GET /api/v2/sessions/:id/results` 保留对话原文，另外提供正式报告、笔记、结构化成果及按需问卷/计划。成果数据只描述已保存内容，`AgentSession.prompt()`、订阅事件和取消方式沿用现有会话服务。
+`GET /api/v2/sessions/:id/results` 保留对话原文，另外提供正式报告、笔记、结构化成果及按需问卷/计划。`GET /api/v2/sessions/:id/notebook` 返回同一账户会话的调查记录、覆盖、检索、计算、核查与用量，不产生模型请求。成果数据只描述已保存内容，`AgentSession.prompt()`、订阅事件和取消方式沿用现有会话服务。
 
 `GET /api/v2/sessions/:id/export?format=markdown` 默认导出最新正式报告。`documentId=material:m1` 或 `documentId=answer:m2` 指定完整版本；旧 `messageId` 参数继续有效。Markdown 导出统一附带材料索引。`GET /api/v2/sessions/:id/materials/:materialId/text` 返回提取后的完整来源正文或完整计算文本文件，原始文件继续由下载接口提供。
 

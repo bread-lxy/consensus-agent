@@ -316,12 +316,17 @@ restored.restoreState(scope, JSON.parse(serialized));
 | `result.kind` | 对应字段 | 网页用途 |
 |---|---|---|
 | `report` | 正文、可选 `summary` 与其他成果字段 | 正式报告、版本和总览 |
+| `record` | 可选材料标注、图表说明与调查记录 | 保存研究记录，不增加正式报告版本 |
 | `consensus` | `claims`、`consensus` | 命题、主体、立场与分歧卡片 |
 | `hypothesis` | `hypotheses` | 待验证判断、证伪条件、支持与反对证据 |
 | `assessment` | `assessment` | Agent 自查、问题、依据和建议 |
 | `questions` | `questions` | 按需问卷；用户回答通过原消息接口提交 |
 | `plan` | `plan` | 可编辑的目标、范围、步骤、交付与限制；确认内容通过消息提交 |
 
-完整字段及校验见 `packages/web-contracts/src/research-results.ts`。证据编号必须属于当前会话；共识中的命题编号必须在同一成果内定义。未知字段不编造，网页显示未提供。问题与计划作为协作记录保存，不列为正式报告。
+完整字段及校验见 `packages/web-contracts/src/research-results.ts`。证据编号必须属于当前会话；共识中的命题编号必须在同一成果内定义。未知字段不编造，网页显示未提供。问题与计划作为协作记录保存，不列为正式报告。正式报告由已保存的 `result.kind=report` 标识；普通回答中的标题或章节不会自动创建报告版本。普通回答继续保留在对话中，并可单独阅读与导出。
 
-Markdown 图表可用 `![图表标题](#material:m3)` 引用当前会话的图像材料。网页通过已认证的材料接口取得图像，并可打开对应计算记录和数据文件。
+Markdown 图表可用 `![图表标题](#material:m3)` 引用当前会话的图像材料。`result.figures` 为图像登记 `materialId`、可选 `period`、`unit`、`evidenceIds` 和 `points`；每个数据点包含 `label`、`value`、`evidenceIds`，未知数值用 `null`。网页复用旧图表的逐点表格和证据入口，通过已认证接口读取图片、计算代码和日志。报告、章节与笔记阅读使用各自保存的图表说明，不混用后续版本。
+
+`result.materialAnnotations` 可为当前会话已有材料登记 `purpose`（`sampling`、`directed`、`counter_evidence`）、`publisher` 与 `sourceGroup`。标注必须来自实际调查，不按工具调用次序推测；没有标注时显示未标注。网页支持正文、摘录、发布者与来源的检索，并组合类型、用途和来源筛选。CSV 同时导出这些标注。标注关联本身不代表报告已引用该材料。
+
+`result.notebook` 保存可选的调查覆盖与逐条论断核查记录。网页的调查记录组件同时读取实际搜索、Python 执行及用量。最近一次运行计数和已保存消息用量分别展示；模型费用为 SDK 估算，不作为服务商账单。

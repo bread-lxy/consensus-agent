@@ -104,6 +104,7 @@ export class ConsensusClient {
   session(sessionId: string, signal?: AbortSignal) { return this.json<SessionView>(`/sessions/${segment(sessionId)}`, "GET", undefined, signal); }
   messages(sessionId: string, signal?: AbortSignal) { return this.json<MessageView[]>(`/sessions/${segment(sessionId)}/messages`, "GET", undefined, signal); }
   results(sessionId: string) { return this.json<import("@consensus/web-contracts").ResearchResults>(`/sessions/${segment(sessionId)}/results`); }
+  notebook(sessionId: string, signal?: AbortSignal) { return this.json<import("@consensus/web-contracts").ResearchNotebookState>(`/sessions/${segment(sessionId)}/notebook`, "GET", undefined, signal); }
   inputs(sessionId: string) { return this.json<import("@consensus/web-contracts").QueuedInput[]>(`/sessions/${segment(sessionId)}/inputs`); }
   submitInput(sessionId: string, input: import("@consensus/web-contracts").ResearchInput) { return this.json<import("@consensus/web-contracts").QueuedInput>(`/sessions/${segment(sessionId)}/inputs`, "POST", input); }
   changeInput(sessionId: string, inputId: string, action: "cancel" | "promote") { return this.json<import("@consensus/web-contracts").QueuedInput>(`/sessions/${segment(sessionId)}/inputs/${segment(inputId)}`, "PUT", { action }); }

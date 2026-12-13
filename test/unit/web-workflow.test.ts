@@ -22,6 +22,10 @@ test("完整流程：首条研究、追加回答、工具历史、结果版本�
     assert.ok(results.tools[0]?.result?.includes("m1")); assert.equal(snapshot.tools[0]?.result, results.tools[0]?.result);
     assert.ok(snapshot.tools[0]?.afterMessageId); assert.equal(typeof results.tools[0]?.durationMs, "number");
     assert.equal(results.context.purpose, "判断依据"); assert.equal(results.model.modelId, "mock");
+    const notebook = await c.notebook(id);
+    assert.equal(notebook.sessionId, id); assert.equal(notebook.investigations[0]?.status, "saved");
+    assert.equal(notebook.usage?.scope, "saved_messages"); assert.equal(notebook.usage?.toolCalls, 1);
+    assert.equal(notebook.run?.used.toolCalls, 0);
     assert.equal((await c.materials(id, { query: "m1" })).total, 1);
     const material = await c.material(id, "m1", 2); assert.equal(material.lines[0]?.line, 2); assert.match(material.citation, /m1:L2/);
     assert.equal(await (await c.download(id, "m1")).text(), "第一行\n第二行，引用材料");
@@ -36,7 +40,7 @@ test("完整流程：首条研究、追加回答、工具历史、结果版本�
     assert.match(await (await c.exportResearch(id, "csv")).text(), /'=?研究,笔记/);
     const child = await c.startResearch({ ...input, requestId: randomUUID(), question: "继续核查其他范围", parentSessionId: id });
     await finish(c.events(child.sessionId)); assert.equal((await c.results(child.sessionId)).parentSessionId, id);
-    for (const call of [() => f.client("b").results(id), () => f.client("b").exportResearch(id, "json"), () => f.client("b").inputs(id),
+    for (const call of [() => f.client("b").results(id), () => f.client("b").notebook(id), () => f.client("b").exportResearch(id, "json"), () => f.client("b").inputs(id),
       () => f.client("b").startResearch({ ...input, requestId: randomUUID(), parentSessionId: id })]) await assert.rejects(call(), denied);
   } finally { await f.close(); }
 });
@@ -80,6 +84,7 @@ test("取消保留尚未投递的消息；重连不会重放；结果和导出�
     assert.equal((await c.inputs(id))[0]?.status, "interrupted");
     const requests = f.server.requests.length; await finish(c.events(id)); assert.equal(f.server.requests.length, requests);
     f.removeModel(); assert.ok((await c.results(id)).messages.length > 0);
+    assert.equal((await c.notebook(id)).sessionId, id);
     assert.equal(JSON.parse(await (await c.exportResearch(id, "json")).text()).sessionId, id);
     await assert.rejects(c.exportResearch(id, "markdown", "m999"), denied);
   } finally { await f.close(); }

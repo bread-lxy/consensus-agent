@@ -16,6 +16,35 @@ function note(workspace: ResearchWorkspace, params: Record<string, unknown>) {
   const tool: ToolDefinition = createSaveNoteTool(() => workspace);
   return tool.execute("result-test", params, undefined, undefined, {} as Parameters<ToolDefinition["execute"]>[4]);
 }
+test("研究记录保存真实核查引用，恢复保持版本且不产生报告或表单", async () => {
+  const workspace = new ResearchWorkspace();
+  workspace.add({ kind: "source", title: "来源", text: "原文第一行\n公开记录支持这一项判断。" });
+  const notebook = { claimAudits: [{ statement: "该判断有公开记录", verdict: "supported", reason: "已核对原文",
+    evidenceLocations: [{ materialId: "m1", quote: "公开记录支持这一项判断。", startLine: 2 }] }] };
+  await note(workspace, { title: "论断核查", content: "## 核查结果\n逐条记录。", result: { kind: "record", notebook } });
+  await note(workspace, { title: "完整报告", content: "完整研究正文", result: { kind: "report" } });
+  const restored = new ResearchWorkspace(workspace.scope); restored.restoreState(workspace.exportState());
+  assert.deepEqual(restored.read("m2").result?.notebook, notebook);
+  assert.deepEqual(restored.get("m2").references, ["m1"]);
+  const value = researchDocuments([], restored), record = value.documents.find(item => item.materialId === "m2")!;
+  assert.equal(record.role, "record"); assert.equal(record.version, undefined);
+  assert.equal(value.sections.some(item => item.documentId === record.id), false);
+  assert.equal(value.documents.find(item => item.role === "report")?.version, 1);
+  assert.equal(SavedResearchResultSchema.safeParse({ kind: "record", questions: { title: "范围", questions: [{ id: "one", prompt: "范围？", options: [] }] } }).success, false);
+  assert.equal(SavedResearchResultSchema.safeParse({ kind: "record", plan: { title: "计划", objective: "目标", scope: "范围", steps: [{ id: "one", title: "任务", description: "说明" }], deliverables: ["结果"], constraints: [] } }).success, false);
+});
+test("研究记录拒绝错行引文和错误材料种类，快照恢复再次校验", async () => {
+  const workspace = new ResearchWorkspace(); workspace.add({ kind: "source", title: "来源", text: "第一行\n第二行" });
+  const result = { kind: "record", notebook: { claimAudits: [{ statement: "判断", verdict: "uncertain", reason: "记录",
+    evidenceLocations: [{ materialId: "m1", quote: "第二行", startLine: 1 }] }] } };
+  await assert.rejects(note(workspace, { title: "记录", content: "正文", result }), /RESULT_INVALID/);
+  result.notebook.claimAudits[0]!.evidenceLocations[0]!.startLine = 2;
+  await note(workspace, { title: "记录", content: "正文", result });
+  const snapshot = workspace.exportState(); snapshot.materials[1]!.result!.notebook!.claimAudits![0]!.evidenceLocations[0]!.quote = "原文不存在";
+  assert.throws(() => new ResearchWorkspace(workspace.scope).restoreState(snapshot), /核查引文/);
+  await assert.rejects(note(workspace, { title: "计算标注", content: "记录", result: { kind: "record", notebook: { calculations: [{ materialId: "m1", unit: "个" }] } } }), /RESULT_INVALID/);
+  await assert.rejects(note(workspace, { title: "调查", content: "记录", result: { kind: "record", notebook: { investigations: [{ question: "问题", findings: { summary: "概要", findings: [], searchIds: ["m1"], gaps: [] } }] } } }), /RESULT_INVALID/);
+});
 test("成果使用现有保存工具，真实材料引用和结构化记录可随会话恢复", async () => {
   const workspace = new ResearchWorkspace();
   workspace.add({kind:"source",title:"原始记录",text:"记录了明确的公开观点。"});
@@ -52,7 +81,7 @@ test("独立加粗标题可进入分区，普通澄清不被识别为报告，�
     {id:"report",role:"assistant" as const,finished:true,blocks:[{index:0,channel:"text" as const,text:"**共识与分歧**\n\n已记录观点。\n\n**验证方向**\n\n继续核查。\n\n```md\n## 核查\n```"}]}];
   const value=researchDocuments(messages,new ResearchWorkspace());
   assert.deepEqual(value.sections.map(item=>item.category),["consensus","hypotheses"]);
-  assert.deepEqual(value.documents.map(item=>item.role),["response","report"]);
+  assert.deepEqual(value.documents.map(item=>item.role),["response","response"]);
 });
 test("交互成果不成为报告版本，问题和计划的编号必须唯一", async () => {
   const questions={title:"需要明确的范围",questions:[{id:"scope",prompt:"选择范围",options:[{label:"全球"}]}]};
@@ -95,4 +124,30 @@ test("默认导出正式报告，指定版本可导出笔记和普通回复，�
   assert.match(exportResearch(results,workspace,"markdown","m2").body,/还需要其他信息/);
   assert.throws(()=>exportResearch(results,workspace,"markdown",undefined,"material:m99"),/选定的结果版本不存在/);
   assert.throws(()=>exportResearch({...results,documents:results.documents.filter(item=>item.role==="response")},workspace,"markdown"),/尚无可导出的正式研究报告/);
+});
+
+test("图表说明保存真实期间、单位与逐点证据，材料读取和恢复保留注释来源与旧版本", async () => {
+  const workspace=new ResearchWorkspace();
+  workspace.add({kind:"source",title:"原始数据",text:"2025年12件，2026年0件。"});
+  const bytes=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZ8AAAAASUVORK5CYII=","base64");
+  const image=await workspace.addFile({kind:"artifact",title:"统计图",text:"计算生成图像"},{name:"chart.png",mediaType:"image/png",bytes},1024);
+  const figure={materialId:image.id,period:"2025—2026年",unit:"件",evidenceIds:["m1"],points:[{label:"2025",value:12,evidenceIds:["m1"]},{label:"2026",value:0,evidenceIds:["m1"]}]};
+  await note(workspace,{title:"带图研究",content:"![统计图](#material:m2)",result:{kind:"report",figures:[figure]}});
+  assert.deepEqual(workspace.describe(image).figure,{...figure,noteId:"m3"});
+  assert.deepEqual(workspace.read(image.id).figure,{...figure,noteId:"m3"});
+  assert.deepEqual(workspace.get("m3").references,["m2","m1"]);
+  const updated={...figure,period:"修订后的2025—2026年"};
+  await note(workspace,{title:"更新研究",content:"![统计图](#material:m2)",result:{kind:"report",figures:[updated]}});
+  const restored=new ResearchWorkspace(workspace.scope,workspace.files);restored.restoreState(workspace.exportState());
+  assert.deepEqual(restored.read(image.id).figure,{...updated,noteId:"m4"});
+  assert.deepEqual(researchDocuments([],restored).documents[0]?.result?.figures,[figure]);
+});
+
+test("图表说明拒绝非图像目标、外部会话材料及不存在的逐点证据", async () => {
+  const workspace=new ResearchWorkspace();workspace.add({kind:"source",title:"文本",text:"没有图像"});
+  await assert.rejects(note(workspace,{title:"错误图表",content:"正文",result:{kind:"report",figures:[{materialId:"m1",points:[]}]}}),/RESULT_INVALID/);
+  await assert.rejects(note(workspace,{title:"错误引用",content:"正文",result:{kind:"report",figures:[{materialId:"m99"}]}}),/MATERIAL_NOT_FOUND/);
+  await assert.rejects(note(workspace,{title:"错误证据",content:"正文",result:{kind:"report",figures:[{materialId:"m1",points:[{label:"数据",value:12,evidenceIds:["m99"]}]}]}}),/MATERIAL_NOT_FOUND/);
+  assert.equal(SavedResearchResultSchema.safeParse({kind:"report",figures:[{materialId:"m1",points:[{label:"空白",value:Number.NaN,evidenceIds:[]}]}]}).success,false);
+  assert.equal(workspace.exportState().materials.length,1);
 });

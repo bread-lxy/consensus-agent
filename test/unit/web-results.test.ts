@@ -5,6 +5,21 @@ import { researchDocuments } from "../../src/web/results.js";
 import type { MessageView } from "@consensus/web-contracts";
 const answer = (id: string, text: string): MessageView => ({ id, role: "assistant", finished: true, blocks: [{ index: 0, channel: "text", text }] });
 
+test("澄清、计划和完整普通回答均不推断为正式报告，章节原文继续可读", () => {
+  const workspace = new ResearchWorkspace();
+  workspace.add({ kind: "note", title: "普通研究笔记", text: "# 研究报告\n仅为工作记录。" });
+  const messages = [answer("clarify", "# 研究报告需要明确的问题\n\n请先确认研究时间范围。"),
+    answer("plan", "# 研究报告\n\n## 共识与分歧\n计划调查不同观点。\n\n## 验证方向\n待用户确认。"),
+    answer("full", "# 最终报告\n\n## 共识与分歧\n完整的普通回答。\n\n## 待验证判断\n保留建议。")];
+  let result = researchDocuments(messages, workspace);
+  assert.deepEqual(result.documents.slice(0, 3).map(document => [document.role, document.version]), [["response", undefined], ["response", undefined], ["response", undefined]]);
+  assert.equal(result.documents[3]?.role, "note");
+  assert.equal(result.sections.filter(section => section.documentId === "answer:full").length, 2);
+  workspace.add({ kind: "note", title: "已保存报告", text: "正式交付正文", result: { kind: "report" } });
+  result = researchDocuments(messages, workspace);
+  assert.deepEqual(result.documents.filter(document => document.role === "report").map(document => [document.title, document.version]), [["已保存报告", 1]]);
+});
+
 test("报告版本排除转为 Markdown 的原始来源，只保留完成的回答与笔记", () => {
   const workspace = new ResearchWorkspace();
   workspace.add({ kind: "source", title: "网页来源", text: "# 提取正文", mediaType: "text/markdown", file: { id: "file", name: "source.html", mediaType: "text/markdown", size: 28, sha256: "hash" } });
