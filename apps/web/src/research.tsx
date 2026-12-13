@@ -8,7 +8,7 @@ import { ErrorNotice, Markdown } from "./components";
 import { messageOf, statusLabels } from "./model";
 import { Materials } from "./materials";
 import { ResultPanel } from "./results";
-import { AgentActivityNetwork } from "./AgentActivityNetwork";
+import { PiActivityNetwork } from "./PiActivityNetwork";
 import { ResearchLayout, useMedia } from "./layout";
 import { useDraft } from "./drafts";
 const toolLabels: Record<string, string> = { search_web: "搜索公开资料", read_source: "读取原始来源", read_material: "读取研究材料", search_materials: "检索研究材料", view_pdf_page: "查看 PDF 原页", save_note: "保存研究笔记", run_python: "执行研究计算" };
@@ -86,7 +86,7 @@ function ResearchSession({ id }: { id: string }) {
     {(meta.isError || metadata.isError) && <ErrorNotice message={messageOf(meta.error ?? metadata.error)} />}
     {meta.data?.titleStatus === "pending" && <p className="pi-notice" role="status">正在生成研究标题…</p>}
     {meta.data?.titleStatus === "failed" && <p className="pi-notice">标题生成未完成，当前显示问题摘要；可以随时重命名。</p>}
-    <AgentActivityNetwork messages={state.messages} tools={state.tools} busy={busy} waiting={state.approvals.some(item => item.status === "pending")} openResults={() => showPanel("results")} openTool={toolId => { const element = document.getElementById(`pi-tool-${toolId}`); if (element instanceof HTMLDetailsElement) { element.open = true; element.scrollIntoView?.({ block: "center" }); element.focus(); } }} />
+    <PiActivityNetwork sessionId={id} messages={state.messages} tools={state.tools} run={state.run} busy={busy} waiting={state.approvals.some(item => item.status === "pending")} openTool={toolId => { const element = document.getElementById(`pi-tool-${toolId}`); if (element instanceof HTMLDetailsElement) { element.open = true; element.scrollIntoView?.({ block: "center" }); element.focus(); } }} />
     <ResearchLayout open={panelOpen} conversation={<>
       <div className="pi-messages" ref={viewport} onScroll={() => { const element = viewport.current!; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; if (follow.current) setUnread(false); }}>
         {!state.messages.length && <div className="pi-empty"><h2>{busy ? "正在开始研究" : "提出研究问题"}</h2><p>说明需要检验的判断、资料范围，以及希望获得的结果。</p>{!busy && !state.run && meta.data?.title && meta.data.title !== "新研究" && <button className="button button-primary" onClick={() => send(meta.data!.title)}>以当前名称作为问题开始研究</button>}</div>}

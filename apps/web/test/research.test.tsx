@@ -161,7 +161,7 @@ test("阅读早期内容时保持位置，工具完成后保留展开状态", as
     yield frame({ type: "tool.end", data: { id: "tool", name: "search_web", status: "completed", result: "取得来源" } }, 2);
     await new Promise(resolve => options.signal.addEventListener("abort", resolve, { once: true }));
   });
-  const view = mount(`/research/${id}`); await screen.findByRole("button", { name: "查看操作：搜索公开资料（执行中）" });
+  const view = mount(`/research/${id}`); await screen.findByRole("button", { name: "搜索公开资料，进行中。点击查看详细事件" });
   const viewport = view.container.querySelector(".pi-messages") as HTMLDivElement;
   Object.defineProperties(viewport, { scrollHeight: { value: 1200 }, clientHeight: { value: 300 } }); viewport.scrollTop = 75; fireEvent.scroll(viewport);
   await act(async () => { advance(); });
@@ -220,14 +220,14 @@ test("左侧节点图使用恢复的真实工具记录，点击节点打开对�
   client.events.mockImplementation(() => stream("原研究问题"));
   try {
     mount(`/research/${id}`);
-    const graph = await within(portal).findByRole("region", { name: "研究节点图" });
-    const node = await within(graph).findByRole("button", { name: "查看操作：搜索公开资料（已完成）" });
+    const graph = await within(portal).findByRole("region", { name: "执行脉络" });
+    const node = await within(graph).findByRole("button", { name: "搜索公开资料，已完成。点击查看详细事件" });
     const details = document.getElementById("pi-tool-search") as HTMLDetailsElement;
     details.open = false;
     fireEvent.keyDown(node, { key: "Enter" });
     expect(details.open).toBe(true); expect(details.textContent).toContain("已找到公开来源");
-    expect(within(graph).getByRole("button", { name: "分析与计算，0 条记录" }).getAttribute("class")).toContain("status-idle");
-    await userEvent.click(within(graph).getByRole("button", { name: "折叠研究节点图" }));
-    expect(within(graph).queryByRole("group", { name: "研究活动节点" })).toBeNull();
+    expect(within(graph).getByRole("button", { name: "待验证判断，未开始。点击聚焦" }).getAttribute("class")).toContain("status-idle");
+    await userEvent.click(within(graph).getByRole("button", { name: "收起" }));
+    expect(within(graph).queryByRole("group", { name: "研究执行脉络" })).toBeNull();
   } finally { portal.remove(); }
 });
