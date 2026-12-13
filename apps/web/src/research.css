@@ -358,6 +358,13 @@
 .research-calculations tbody th {
   font-weight: 500;
 }
+.research-calculations pre {
+  max-width: 420px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .research-calculations small {
   display: block;
   margin-top: 4px;

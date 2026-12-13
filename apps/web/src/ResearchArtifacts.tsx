@@ -96,6 +96,7 @@ export function Overview({
     bundle.evidence.map((item) => item.publisher).filter(Boolean),
   ).size;
   const conclusion = reportSummary(bundle.task.reportMarkdown);
+  const evidenceIds = new Set(bundle.evidence.map(item => item.id));
   const usedEvidenceIds = new Set([
     ...bundle.claims.flatMap((claim) => claim.evidenceIds),
     ...bundle.consensus.flatMap((snapshot) => snapshot.evidenceIds),
@@ -110,7 +111,7 @@ export function Overview({
     ...(conversation?.deliveries ?? []).flatMap(
       (delivery) => delivery.evidenceIds,
     ),
-  ]);
+  ].filter(id => evidenceIds.has(id)));
   const stanceCounts = latestConsensus?.positions.reduce(
     (counts, position) => {
       counts[position.stance] += 1;

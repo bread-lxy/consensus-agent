@@ -1,4 +1,5 @@
 import type { MessageView, ResearchDocument, ResearchSection, RunView, ToolView } from "@consensus/web-client";
+import { isReport } from "./result-model";
 
 // 原图只需要这些显示字段。Pi 的数据在此转换，原图的节点、坐标和交互保持原样。
 export type NetworkStageStatus = "idle" | "queued" | "active" | "waiting" | "waiting_provider" | "completed" | "failed" | "cancelled";
@@ -13,27 +14,39 @@ export const operationStatus = (event: ResearchEvent, _runStatus?: string) => St
 export const projectOperations = (events: ResearchEvent[], run?: WorkRun) => run ? events.filter(event => event.data.runId === run.id) : events;
 export const operationActivity = (events: ResearchEvent[], fallback: string) => ({ description: eventSummary(events.findLast(event => event.data.status === "running") ?? { id: "", type: "", data: { detail: fallback } }).detail || fallback });
 export const phaseLabel = (phase: string) => ({ scope: "研究范围", evidence: "证据资料", consensus: "共识与分歧", hypotheses: "待验证判断", report: "报告与核查" }[phase] ?? phase);
-const phaseOf = (tool: ToolView) => tool.name === "save_note" ? "report" : "evidence";
+function phaseOf(tool: ToolView, documents: ResearchDocument[] = []) {
+  if (tool.name !== "save_note" || !tool.result || tool.truncated) return "evidence";
+  try {
+    const result: unknown = JSON.parse(tool.result);
+    const id = result && typeof result === "object" && "material_id" in result ? result.material_id : undefined;
+    const document = documents.find(value => value.materialId === id);
+    if (document && isReport(document) || document?.result?.kind === "assessment") return "report";
+    if (document?.result?.kind === "consensus") return "consensus";
+    if (document?.result?.kind === "hypothesis") return "hypotheses";
+    if (document?.result?.kind === "questions" || document?.result?.kind === "plan") return "scope";
+  } catch { /* 工具摘要可能不完整，已有材料仍按普通记录显示。 */ }
+  return "evidence";
+}
 const stageStatus = (tools: ToolView[]): NetworkStageStatus => tools.some(tool => tool.status === "running") ? "active" : tools.some(tool => tool.status === "failed" || tool.status === "unknown") ? "failed" : tools.length ? "completed" : "idle";
 export interface PiNetworkInput { sessionId: string; messages: MessageView[]; tools: ToolView[]; run?: RunView | null; busy: boolean; waiting: boolean; sections?: ResearchSection[]; documents?: ResearchDocument[] }
 export function projectPiNetwork({ sessionId, messages, tools, run, busy, waiting, sections = [], documents }: PiNetworkInput) {
-  const hasAnswer = documents ? documents.some(document => document.role === "report" || document.role === undefined && document.kind === "answer") : messages.some(message => message.role === "assistant" && message.finished && !message.hasTools && !message.error && message.blocks.some(block => block.channel === "text" && block.text.trim()));
+  const hasAnswer = documents?.some(isReport) ?? false;
   const hasQuestion = messages.some(message => message.role === "user");
   const runningTool = tools.findLast(tool => tool.status === "running");
   const status: ResearchTask["status"] = waiting ? "waiting_user" : busy ? "running" : run?.status ?? (hasAnswer || tools.length ? "completed" : "queued");
-  const phase = runningTool ? phaseOf(runningTool) : hasAnswer || hasQuestion && busy ? "report" : "scope";
+  const phase = runningTool ? phaseOf(runningTool, documents) : hasAnswer || hasQuestion && busy ? "report" : "scope";
   const activity = runningTool?.progress?.message ?? (runningTool ? toolLabels[runningTool.name] ?? runningTool.name : "正在生成研究回复");
   const task: ResearchTask = { id: sessionId, phase, status };
   const runs: WorkRun[] = run ? [{ ...run, activity }] : [];
   const events: ResearchEvent[] = tools.map(tool => ({ id: tool.id, type: "tool", data: {
     label: toolLabels[tool.name] ?? tool.name, detail: tool.progress?.message ?? (tool.status === "failed" ? "工具执行失败，请查看详情" : tool.status === "unknown" ? "执行状态待确认" : tool.status === "running" ? "正在执行" : "执行记录已保存"),
-    phase: phaseOf(tool), status: tool.status === "unknown" ? "unconfirmed" : tool.status,
+    phase: phaseOf(tool, documents), status: tool.status === "unknown" ? "unconfirmed" : tool.status,
     ...(tool.status === "running" && run ? { runId: run.id } : {}),
   } }));
   // 没有对应内容时保留未开始状态，不根据旧引擎的阶段顺序推断研究已完成。
-  const stageStatuses: NetworkStageStatus[] = [hasQuestion ? "completed" : "idle", stageStatus(tools.filter(tool => phaseOf(tool) === "evidence")),
+  const stageStatuses: NetworkStageStatus[] = [hasQuestion ? "completed" : "idle", stageStatus(tools.filter(tool => phaseOf(tool, documents) === "evidence")),
     documents?.some(document => Boolean(document.result?.consensus)) || sections.some(section => section.category === "consensus") ? "completed" : "idle", documents?.some(document => Boolean(document.result?.hypotheses?.length)) || sections.some(section => section.category === "hypotheses") ? "completed" : "idle",
-    busy && !runningTool ? waiting ? "waiting" : "active" : hasAnswer || documents?.some(document => Boolean(document.result?.assessment)) ? "completed" : documents ? "idle" : stageStatus(tools.filter(tool => phaseOf(tool) === "report"))];
-  if (waiting) stageStatuses[runningTool ? phaseOf(runningTool) === "evidence" ? 1 : 4 : 4] = "waiting";
+    busy && !runningTool ? waiting ? "waiting" : "active" : hasAnswer || documents?.some(document => Boolean(document.result?.assessment)) ? "completed" : "idle"];
+  if (waiting) stageStatuses[runningTool ? ["scope", "evidence", "consensus", "hypotheses", "report"].indexOf(phaseOf(runningTool, documents)) : 4] = "waiting";
   return { task, events, runs, stage: phase, stageStatuses };
 }

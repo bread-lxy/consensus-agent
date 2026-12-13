@@ -37,3 +37,6 @@
 
 /* 原账户菜单嵌入移动端导航网格，清除旧绝对定位偏移。 */
 @media(max-width:900px){.pi-account{inset:auto;align-self:center}}
+@media print {
+  .research-details-section, .research-stage-bar, .pi-title-status { display: none !important; }
+}

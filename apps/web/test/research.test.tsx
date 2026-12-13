@@ -10,7 +10,7 @@ import { AccountContext } from "../src/account";
 import { Markdown } from "../src/components";
 
 const { client } = vi.hoisted(() => ({ client: { connections: vi.fn(), autoStatus: vi.fn(), startResearch: vi.fn(), sessionMetadata: vi.fn(), events: vi.fn(),
-  chat: vi.fn(), materials: vi.fn(), updateSession: vi.fn(), cancel: vi.fn(), results: vi.fn(), inputs: vi.fn(), submitInput: vi.fn(), changeInput: vi.fn(), material: vi.fn(), materialText: vi.fn(), download: vi.fn(), exportResearch: vi.fn(), resume: vi.fn(), compact: vi.fn(), decide: vi.fn() } }));
+  chat: vi.fn(), materials: vi.fn(), updateSession: vi.fn(), cancel: vi.fn(), results: vi.fn(), notebook: vi.fn(), inputs: vi.fn(), submitInput: vi.fn(), changeInput: vi.fn(), material: vi.fn(), materialText: vi.fn(), download: vi.fn(), exportResearch: vi.fn(), resume: vi.fn(), compact: vi.fn(), decide: vi.fn() } }));
 vi.mock("../src/api", () => ({ client, api: {} }));
 const id = "10000000-0000-4000-8000-000000000001";
 let queries: QueryClient;
@@ -50,6 +50,7 @@ beforeEach(() => {
   });
   client.events.mockImplementation(() => stream());
   client.inputs.mockResolvedValue([]);
+  client.notebook.mockResolvedValue({ sessionId: id, version: 0, run: null, samplingPlans: [], work: null, propositions: [], investigations: [], sourceLinks: [], audits: [], calculations: [], searches: [], usage: null });
   client.results.mockResolvedValue({ sessionId: id, context: {}, model: { source: "personal", modelId: "test", providerId: "test" }, messages: [], tools: [], materials: [], documents: [], sections: [], run: null });
   client.chat.mockImplementation(input => stream(input.message));
 });
@@ -104,9 +105,15 @@ test("结果版本、来源引用行号、导出与关联研究可从阅读区�
   vi.stubGlobal("URL", class extends URL { static createObjectURL() { return "blob:test"; } static revokeObjectURL() {} });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   mount(`/research/${id}`);
+  await user.click(await screen.findByRole("button", { name: "报告与版本", exact: true }));
+  expect(screen.getByText("尚未保存正式报告或研究笔记，可在下方查看对话回答。")).toBeTruthy();
+  expect(screen.queryByLabelText("结果与版本")).toBeNull();
+  expect(screen.queryByRole("region", { name: "最新研究成果" })).toBeNull();
+  await user.click(screen.getByText("对话回答与交互记录（不计入正式报告版本）"));
+  await user.click(screen.getByRole("button", { name: "回答 2", exact: true }));
   expect(await screen.findByText("最新结论")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "报告与版本", exact: true }));
-  await user.selectOptions(screen.getByLabelText("结果与版本"), "answer:m1");
+  expect(screen.getByLabelText("结果与版本")).toHaveProperty("value", "answer:m3");
+  await user.click(screen.getByRole("button", { name: "回答 1", exact: true }));
   await user.click(screen.getByRole("button", { name: "下载 Markdown" }));
   await waitFor(() => expect(client.exportResearch).toHaveBeenCalledWith(id, "markdown", "m1"));
   await user.click(screen.getByRole("button", { name: "m1:L42" }));

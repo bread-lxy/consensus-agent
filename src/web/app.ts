@@ -141,6 +141,7 @@ export async function createWebApp(options: WebAppOptions) {
     api.get("/sessions/:sessionId", request => coordinator.view(scope(request)));
     api.get("/sessions/:sessionId/messages", request => coordinator.history(scope(request)));
     api.get("/sessions/:sessionId/results", request => coordinator.results(scope(request)));
+    api.get("/sessions/:sessionId/notebook", request => coordinator.notebook(scope(request)));
     api.post("/sessions/:sessionId/title/retry", request => coordinator.retryTitle(scope(request)));
     api.get("/sessions/:sessionId/inputs", request => coordinator.inputs(scope(request)));
     api.post("/sessions/:sessionId/inputs", request => coordinator.submitInput(scope(request), InputSchema.parse(request.body)));

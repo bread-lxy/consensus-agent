@@ -12,6 +12,7 @@ import { publicError, WebError } from "./errors.js";
 import { historyTools, publicMessage, redactor, RunStream } from "./events.js";
 import { WebInputs } from "./inputs.js";
 import { researchDocuments } from "./results.js";
+import { researchNotebook } from "./notebook.js";
 import type { ModelBinding, WebRequest, WebStore } from "./store.js";
 import type { StartResearchInput, StartedResearch } from "@consensus/web-contracts";
 import { WebTitles } from "./titles.js";
@@ -131,6 +132,10 @@ export class WebCoordinator {
       model: { source: bound.source, modelId: bound.modelId, providerId: bound.providerId }, parentSessionId: await this.store.parent(scope),
       messages: history, ...researchDocuments(history, workspace), tools: historyTools(messages(stored), await this.research.options.store.operations(scope)),
       run: (await this.view(scope)).run, materials: workspace.exportRecoveryState().materials.map(item => workspace.describe(workspace.get(item.id))) };
+  }
+  async notebook(scope: FileScope) {
+    const { stored } = await this.load(scope);
+    return researchNotebook(scope.sessionId, await this.workspace(scope), messages(stored), (await this.view(scope)).run);
   }
   async inputs(scope: FileScope) {
     await this.load(scope);

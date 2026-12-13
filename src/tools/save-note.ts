@@ -1,7 +1,7 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { z } from "zod";
-import { SavedResearchResultSchema, resultMaterialIds, type SavedResearchResult } from "@consensus/web-contracts";
+import { SavedResearchResultSchema, resultMaterialIds, validateNotebookReferences, type SavedResearchResult } from "@consensus/web-contracts";
 import { ResearchError } from "../research/errors.js";
 import { toolFailure } from "../research/errors.js";
 import { materialId, textResult, type WorkspaceAccess } from "./shared.js";
@@ -9,7 +9,7 @@ import { materialId, textResult, type WorkspaceAccess } from "./shared.js";
 export function createSaveNoteTool(workspace: WorkspaceAccess) {
   return defineTool({
     name: "save_note", label: "保存研究笔记", executionMode: "sequential",
-    description: "保存当前会话中的分析笔记，例如共识样本、竞争解释、反证、未解决问题或验证指标。title 写清主题，content 使用 Markdown；结论写明材料 ID 和行号或页码，references 列出相关材料。返回新 material_id，追加快照，不覆盖来源或旧笔记。笔记是 Agent 的记录，不视为外部证据。形成可交付报告时可用 result.kind=report 标记正式成果；共识、假设、自查可分别用 consensus、hypothesis、assessment 并填写对应字段，缺少证据的可选字段省略或明确未知，不能编造主体、概率、评分或独立评审。按需询问用户或提交可编辑计划可用 questions、plan；该格式不要求固定研究步骤或计划审批。普通笔记省略 result。引用必须属于当前会话，positions.claimIds 必须对应同一次保存的 claims.id。Web 会话会保存笔记及成果数据。",
+    description: "保存当前会话中的分析笔记，例如共识样本、竞争解释、反证、未解决问题或验证指标。title 写清主题，content 使用 Markdown；结论写明材料 ID 和行号或页码，references 列出相关材料。返回新 material_id，追加快照，不覆盖来源或旧笔记。笔记是 Agent 的记录，不视为外部证据。形成需要交付的完整报告时，用 result.kind=report 保存报告正文及已有结构化字段；日常问答仍使用对话消息。共识、假设、自查可分别用 consensus、hypothesis、assessment 并填写对应字段，缺少证据的可选字段省略或明确未知，不能编造主体、概率、评分或独立评审。按需询问用户或提交可编辑计划可用 questions、plan；该格式不要求固定研究步骤或计划审批。图表可用 result.figures 为已保存图像 materialId 登记 period、unit、points（label、value、evidenceIds）；未知 value 用 null，不从图像猜测数值。materialAnnotations 可为已有材料登记研究用途 purpose（sampling、directed、counter_evidence）、发布者 publisher 和来源分组 sourceGroup；只登记实际查明的信息，不按研究阶段推定，未知时省略。调查、采样范围、研究覆盖、来源关系与逐条论断自查可按已有事实保存到 result.notebook；核查引文填写真实 materialId、startLine、可选 endLine 与 quote，原文必须匹配。计算标注只补充已有计算记录的 unit、period，不替代 Python 的真实执行记录。仅保存记录、材料标注或图表说明时使用 result.kind=record，不生成正式报告或交互表单；普通正文笔记也可以省略 result。引用必须属于当前会话，positions.claimIds 必须对应同一次保存的 claims.id。Web 会话会保存笔记及成果数据。",
     parameters: Type.Object({
       title: Type.String({ minLength: 1, maxLength: 160, pattern: "\\S", description: "笔记主题。" }),
       content: Type.String({ minLength: 1, maxLength: 20_000, pattern: "\\S", description: "Markdown 正文；区分原始事实、推断、假设和待验证问题。" }),
@@ -25,8 +25,13 @@ export function createSaveNoteTool(workspace: WorkspaceAccess) {
         if (result) {
           if (Buffer.byteLength(JSON.stringify(result)) > 100_000) throw new ResearchError("RESULT_TOO_LARGE", "成果字段超过容量。", "减少单次保存的条目，正文与原始材料仍分别保存。");
           const required = { consensus: "consensus", hypothesis: "hypotheses", assessment: "assessment", questions: "questions", plan: "plan" } as const;
-          if (result.kind !== "report" && !result[required[result.kind]]) throw new ResearchError("RESULT_INVALID", "缺少对应的成果字段。", "填写 kind 对应的结构化内容，或省略 result 保存普通笔记。");
+          if (result.kind !== "report" && result.kind !== "record" && !result[required[result.kind]]) throw new ResearchError("RESULT_INVALID", "缺少对应的成果字段。", "填写 kind 对应的结构化内容，或省略 result 保存普通笔记。");
           resultMaterialIds(result).forEach(id => store.get(id));
+          if (result.notebook) try { validateNotebookReferences(result.notebook, id => store.get(id)); }
+          catch (error) { throw new ResearchError("RESULT_INVALID", error instanceof Error ? error.message : "研究记录引用无效。", "使用当前会话材料、真实计算和检索编号，并核对核查引文的行号与原文。"); }
+          for (const figure of result.figures ?? []) {
+            if (!/^image\/(png|jpeg|webp|gif)$/.test(store.get(figure.materialId).file?.mediaType ?? "")) throw new ResearchError("RESULT_INVALID", "图表说明必须关联当前会话已保存的图像材料。", "先保存图表，再用它的 material_id 登记期间、单位、逐点数值和证据；未知值省略或使用 null。");
+          }
           const claimIds = new Set(result.claims?.map(claim => claim.id));
           if (claimIds.size !== (result.claims?.length ?? 0) || result.consensus?.positions.some(position => position.claimIds.some(id => !claimIds.has(id)))) throw new ResearchError("RESULT_INVALID", "共识命题引用无效或重复。", "positions.claimIds 应引用本次 claims 内唯一的 id。");
         }
