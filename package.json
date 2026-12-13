@@ -2,7 +2,11 @@
   "name": "consensus-agent",
   "version": "0.1.0",
   "private": true,
-  "files": ["dist", ".pi/SYSTEM.md", "migrations"],
+  "files": [
+    "dist",
+    ".pi/SYSTEM.md",
+    "migrations"
+  ],
   "type": "module",
   "description": "Minimal Pi SDK foundation",
   "packageManager": "pnpm@11.25.0",
@@ -47,6 +51,7 @@
     "fastify": "5.12.7",
     "ipaddr.js": "2.5.0",
     "jsdom": "29.1.1",
+    "mdast-util-from-markdown": "2.0.3",
     "p-queue": "10.0.0",
     "pdf-parse": "2.4.5",
     "pg": "8.23.1",

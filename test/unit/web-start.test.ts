@@ -64,7 +64,7 @@ test("标题使用 Pi 和受保护网络，兼容三种协议且不提供工具"
   }
 });
 
-test("未配置模型时明确返回错误；体验模型不额外调用标题；待生成标题可以在重连后恢复", async () => {
+test("未配置模型时明确返回错误；体验模型同样生成标题并扣除请求额度；待生成标题可以在重连后恢复", async () => {
   const fixture = await webFixture();
   try {
     fixture.removeModel();
@@ -72,11 +72,31 @@ test("未配置模型时明确返回错误；体验模型不额外调用标题�
     assert.equal(fixture.webStore.bindings.size, 0);
     const scope = { ownerId: ownerA, sessionId: randomUUID() };
     fixture.webStore.titles.set(fixture.webStore.key(scope), { title: "暂定名称", question: "体验模型问题", status: "pending", manual: false });
-    const titles = new WebTitles(fixture.webStore, async () => ({ ...selection(), source: "trial" }), fixture.server.network);
+    let charged = 0;
+    const titles = new WebTitles(fixture.webStore, async () => ({ ...selection(), source: "trial", beforeRequest: async () => { charged++; } }), fixture.server.network);
     titles.schedule(scope);
     for (let count = 0; count < 100 && await fixture.webStore.pendingTitle(scope); count++) await setTimeout(10);
     await titles.close();
-    assert.equal(fixture.webStore.titles.get(fixture.webStore.key(scope))?.title, "体验模型问题");
-    assert.equal(fixture.server.requests.length, 0);
+    assert.equal(fixture.webStore.titles.get(fixture.webStore.key(scope))?.title, fixture.server.state.title);
+    assert.equal(charged, 1);
+    assert.equal(fixture.server.requests.length, 1);
   } finally { await fixture.close(); }
+});
+
+test("体验模型标题遵守额度限制，失败不产生额外模型请求", async () => {
+  const fixture = await webFixture();
+  const scope = { ownerId: ownerA, sessionId: randomUUID() };
+  fixture.webStore.titles.set(fixture.webStore.key(scope), { title: "问题摘要", question: "研究问题", status: "pending", manual: false });
+  const titles = new WebTitles(fixture.webStore, async () => ({ ...selection(), source: "trial", beforeRequest: async () => { throw new Error("trial quota exhausted"); } }), fixture.server.network);
+  try {
+    titles.schedule(scope);
+    for (let count = 0; count < 100 && await fixture.webStore.pendingTitle(scope); count++) await setTimeout(10);
+    assert.equal(fixture.webStore.titles.get(fixture.webStore.key(scope))?.status, "failed");
+    assert.equal(fixture.server.requests.length, 0);
+  } finally { await titles.close(); await fixture.close(); }
+});
+
+test("标题兼容模型返回的 JSON 代码块", async () => {
+  const server = modelServer(); server.state.titleFenced = true;
+  assert.equal(await generateTitle(selection(), "研究问题", AbortSignal.timeout(5000), server.network), server.state.title);
 });

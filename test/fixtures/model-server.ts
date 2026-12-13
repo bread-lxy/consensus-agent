@@ -76,7 +76,7 @@ function responses(body: Wire, tool: boolean, answer: string) {
 
 export function modelServer() {
   const requests: { url: string; headers: Headers; body: Wire }[] = [];
-  const state = { failures: 0, status: 503, noTools: false, discoveryStatus: 200, price: "0", streamError: false, invalidTool: false, title: "Agent 最新发展与公开证据", titleError: false, answer: "" };
+  const state = { failures: 0, status: 503, noTools: false, discoveryStatus: 200, price: "0", streamError: false, invalidTool: false, title: "Agent 最新发展与公开证据", titleError: false, titleFenced: false, answer: "" };
   const toolCalls: { name: string; args: Wire }[] = [];
   const toolBatches: { name: string; args: Wire }[][] = [];
   const network: NetworkDependencies = {
@@ -86,7 +86,8 @@ export function modelServer() {
       requests.push({ url: request.url, headers: request.headers, body });
       const titleRequest = JSON.stringify(body.system ?? body.instructions ?? (body.messages ?? body.input)?.filter((message: Wire) => ["system", "developer"].includes(message.role)) ?? "").includes("Generate a concise, neutral research topic title");
       if (titleRequest) {
-        const answer = state.titleError ? "invalid title JSON" : JSON.stringify({ title: state.title });
+        const json = JSON.stringify({ title: state.title });
+        const answer = state.titleError ? "invalid title JSON" : state.titleFenced ? "```json\n" + json + "\n```" : json;
         if (new URL(request.url).pathname.endsWith("/messages")) return anthropic(body, false, answer);
         if (new URL(request.url).pathname.endsWith("/responses")) return responses(body, false, answer);
         return completions(body, false, answer);

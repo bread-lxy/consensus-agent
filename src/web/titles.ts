@@ -5,7 +5,8 @@ import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsMana
 import { createModelRuntime, type NetworkDependencies } from "../models/runtime.js";
 import type { ResolvedConnection } from "../models/types.js";
 import type { FileScope } from "../research/file-store.js";
-import { provisionalTitle, type WebStore } from "./store.js";
+import { type WebStore } from "./store.js";
+import { fromMarkdown } from "mdast-util-from-markdown";
 
 const Title = z.object({ title: z.string().trim().min(2).max(120).refine(value => !/[\r\n]/.test(value)) });
 const cwd = fileURLToPath(new URL("../../", import.meta.url));
@@ -38,7 +39,10 @@ export async function generateTitle(selected: ResolvedConnection, question: stri
     signal.throwIfAborted();
     const last = session.messages.findLast(message => message.role === "assistant");
     if (last?.role !== "assistant" || last.stopReason !== "stop") throw new Error("Title generation incomplete");
-    return Title.parse(JSON.parse(last.content.flatMap(block => block.type === "text" ? [block.text] : []).join(""))).title;
+    const output = last.content.flatMap(block => block.type === "text" ? [block.text] : []).join("");
+    const blocks = fromMarkdown(output).children;
+    const json = blocks.length === 1 && blocks[0]?.type === "code" ? blocks[0].value : output;
+    return Title.parse(JSON.parse(json)).title;
   } finally { signal.removeEventListener("abort", abort); session.dispose(); }
 }
 
@@ -57,9 +61,8 @@ export class WebTitles {
       if (!question) return;
       try {
         const connection = selected ?? await this.resolve(scope);
-        // 与原主分支一致：体验模型的额度留给研究，标题采用问题摘要。
-        const title = connection.source === "trial" ? provisionalTitle(question)
-          : await generateTitle(connection, question, AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(30_000)]), this.network);
+        // 体验模型同样生成主题标题；这一请求仍经过原有免费额度和网络保护。
+        const title = await generateTitle(connection, question, AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(30_000)]), this.network);
         if (!this.shutdown.signal.aborted) await this.store.finishTitle(scope, question, title);
       } catch {
         if (!this.shutdown.signal.aborted) await this.store.finishTitle(scope, question);

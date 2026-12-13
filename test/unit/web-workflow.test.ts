@@ -81,3 +81,28 @@ test("取消保留尚未投递的消息；重连不会重放；结果和导出�
     await assert.rejects(c.exportResearch(id, "markdown", "m999"), denied);
   } finally { await f.close(); }
 });
+
+test("HTML 来源经实际工具提取后只进入证据，原始下载和报告分区分别保留", async () => {
+  const html = '<!DOCTYPE html><html><head><title>原始网页证据</title></head><body><article><h1>原始网页证据</h1><p>这是能够核查的公开证据正文。公开资料包含发布日期和适用范围。研究应检查独立来源。</p></article><script>untrusted()</script></body></html>';
+  const f = await webFixture({ researchDependencies: { network: { resolve: async () => [{ address: "93.184.216.34", family: 4 }], send: async () => new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }) } } });
+  try {
+    f.server.toolCalls.push({ name: "read_source", args: { url: "https://example.com/source.html" } }, { name: "save_note", args: { title: "待验证判断", content: "需要增加独立来源。m1:L1" } });
+    f.server.state.answer = "# 研究报告\n\n## 共识与分歧\n公开证据支持这一观点。m1:L1\n\n## 核查与局限\n目前只有一份来源。";
+    const c = f.client(), created = await c.startResearch({ requestId: randomUUID(), question: "研究公开证据", selection: { mode: "auto" } });
+    await finish(c.events(created.sessionId));
+    const results = await c.results(created.sessionId);
+    assert.equal(results.documents.length, 2);
+    assert.equal(results.documents.some(document => document.materialId === "m1"), false);
+    assert.equal(results.materials.find(material => material.material_id === "m1")?.file?.mediaType, "text/markdown");
+    assert.equal(results.sections.length, 3);
+    const restored = await finish(c.events(created.sessionId));
+    assert.equal(restored.messages.filter(message => message.role === "assistant" && !message.hasTools).length, 1);
+    assert.equal(restored.messages.filter(message => message.hasTools).length, 2);
+    assert.ok(!JSON.stringify(results.documents).includes("<!DOCTYPE"));
+    const source = await c.material(created.sessionId, "m1");
+    assert.ok(source.lines.some(line => line.text.includes("公开证据正文")));
+    assert.ok(!source.lines.some(line => line.text.includes("untrusted")));
+    assert.equal(await (await c.download(created.sessionId, "m1")).text(), html);
+    assert.deepEqual((await c.results(created.sessionId)).documents, results.documents);
+  } finally { await f.close(); }
+});

@@ -32,7 +32,7 @@ PostgreSQL 保存账户、加密模型配置、会话历史、材料索引、运
 | `src/web/index.ts`、`lifecycle.ts` | 服务组装、启动迁移、健康/就绪检查与 Render 新旧实例交接 |
 | `packages/web-contracts`、`packages/web-client` | 共享输入/事件结构、SSE 解析、GET 重连与界面状态投影 |
 | `apps/web/` | 登录、研究列表、流式对话、工具卡片、审批、材料、模型设置、偏好和旧研究 |
-| `migrations/001…006`、`src/web/migrations.ts` | 串行幂等迁移；新增 Web 表、研究提交编号、标题状态、补充输入与关联会话，保留旧业务表 |
+| `migrations/001…007`、`src/web/migrations.ts` | 串行幂等迁移；新增 Web 表、研究提交编号、标题状态、补充输入与关联会话，保留旧业务表 |
 | `src/web/prepare.ts` | 发布时使用所有者连接完成迁移与旧模型准备；生产运行账号仅有业务读写权限 |
 | `Dockerfile`、`render.yaml` | Node.js 24 构建、生产依赖、非 root 入口、单执行实例及资源配置 |
 | `.github/workflows/ci.yml`、`pages.yml` | 回归检查、构建并发布固定 SHA 计算镜像，匹配后端提交后发布 Pages |
@@ -44,6 +44,8 @@ PostgreSQL 保存账户、加密模型配置、会话历史、材料索引、运
 接口细节见 [Web 接口与数据契约](web-api.md)。原功能文档见 [模型配置](model-configuration.md)、[研究工具](research-tools.md)、[扩展与持久会话](extensions.md)。
 
 ## 主分支复用与数据兼容
+
+结果分区使用旧版总览卡片与导航；节点图沿用旧版 SVG 呈现，读取 Pi 实际工具记录。`src/web/results.ts` 使用 Markdown 解析器从保存的回答与笔记提取章节，来源文件不进入报告版本。迁移 007 为旧体验标题补充生成状态，重新打开研究时生成主题标题，手动名称保持原样。
 
 完整功能对应与验证范围见 [Web 迁移功能核查](web-migration-audit.md)。2026-12-13 补齐结果版本阅读、引用材料定位、完整记录与证据导出、补充消息队列、草稿保存、阅读位置、关联研究及旧研究完整字段。Pi 的研究提示词、工具和运行控制保持原样。
 

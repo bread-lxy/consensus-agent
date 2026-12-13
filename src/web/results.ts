@@ -1,0 +1,43 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import type { MessageView, ResearchDocument, ResearchSection } from "@consensus/web-contracts";
+import type { ResearchWorkspace } from "../research/workspace.js";
+
+const categoryOf = (title: string): ResearchSection["category"] | undefined => {
+  if (/(?:非共识|待验证|假设|验证方向|验证条件|检验方向|验证计划|hypothes|non.consensus|validation)/i.test(title)) return "hypotheses";
+  if (/(?:共识|分歧|主流观点|主要观点|竞争解释|consensus|disagreement|competing explanations)/i.test(title)) return "consensus";
+  if (/(?:核查|反证|反对证据|局限|不确定|研究边界|限制条件|待解决|证据缺口|评审|review|limitations|uncertaint|counter.evidence)/i.test(title)) return "revisions";
+  return undefined;
+};
+function textOf(node: { type: string; value?: string; children?: unknown[] }): string {
+  return node.value ?? node.children?.map(child => textOf(child as typeof node)).join("") ?? "";
+}
+/** 只整理已经保存的研究原文；Markdown 解析器提供章节边界，不补写结论或评分。 */
+export function researchDocuments(messages: MessageView[], workspace: ResearchWorkspace) {
+  const documents: ResearchDocument[] = messages.filter(message => message.role === "assistant" && message.finished && !message.error && !message.hasTools)
+    .map((message, index) => ({ id: `answer:${message.id}`, kind: "answer" as const, messageId: message.id, title: `回答 ${index + 1}`,
+      markdown: message.blocks.filter(block => block.channel === "text").map(block => block.text).join("\n\n"),
+      createdAt: message.timestamp ? new Date(message.timestamp).toISOString() : undefined })).filter(document => document.markdown.trim());
+  for (const material of workspace.exportRecoveryState().materials) {
+    // 来源文件即使转换为 Markdown，也只是来源；原始 HTML 不会成为报告版本。
+    if (material.kind === "note") documents.push({ id: `material:${material.id}`, kind: "note", materialId: material.id,
+      title: material.title, markdown: material.text, createdAt: material.createdAt });
+  }
+  const sections: ResearchSection[] = [];
+  for (const document of documents) {
+    const headings = fromMarkdown(document.markdown).children.filter(node => node.type === "heading");
+    const ranges: { category: ResearchSection["category"]; end: number }[] = [];
+    for (const [index, heading] of headings.entries()) {
+      const title = textOf(heading), category = categoryOf(title), start = heading.position?.start.offset;
+      if (!category || start === undefined || ranges.some(range => range.category === category && start < range.end)) continue;
+      const end = headings.slice(index + 1).find(next => next.depth <= heading.depth)?.position?.start.offset ?? document.markdown.length;
+      sections.push({ id: `${document.id}:section:${index}`, documentId: document.id, title, category,
+        markdown: document.markdown.slice(start, end).trim(), line: heading.position!.start.line });
+      ranges.push({ category, end });
+    }
+    const category = categoryOf(document.title);
+    if (category && !sections.some(section => section.documentId === document.id && section.category === category)) {
+      sections.push({ id: `${document.id}:whole`, documentId: document.id, title: document.title, category, markdown: document.markdown, line: 1 });
+    }
+  }
+  return { documents, sections };
+}

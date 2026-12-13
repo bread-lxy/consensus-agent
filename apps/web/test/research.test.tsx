@@ -49,7 +49,7 @@ beforeEach(() => {
   });
   client.events.mockImplementation(() => stream());
   client.inputs.mockResolvedValue([]);
-  client.results.mockResolvedValue({ sessionId: id, context: {}, model: { source: "personal", modelId: "test", providerId: "test" }, messages: [], tools: [], materials: [], run: null });
+  client.results.mockResolvedValue({ sessionId: id, context: {}, model: { source: "personal", modelId: "test", providerId: "test" }, messages: [], tools: [], materials: [], documents: [], sections: [], run: null });
   client.chat.mockImplementation(input => stream(input.message));
 });
 afterEach(() => { cleanup(); queries.clear(); vi.unstubAllGlobals(); });
@@ -60,8 +60,8 @@ test("填写问题后直接开始，名称可以留空；会话显示首条消�
   await user.click(screen.getByRole("button", { name: "开始研究" }));
   expect(await screen.findByText("已经开始研究并取得公开证据。")).toBeTruthy();
   expect(screen.getByText("研究 agent 的最新动态")).toBeTruthy();
-  expect(screen.getByText("搜索公开资料")).toBeTruthy();
-  expect(screen.getByRole("heading", { name: "自动生成的研究标题" })).toBeTruthy();
+  expect(screen.getAllByText("搜索公开资料").length).toBeGreaterThan(0);
+  expect(screen.getByRole("heading", { name: "自动生成的研究标题", level: 1 })).toBeTruthy();
   expect(client.startResearch).toHaveBeenCalledTimes(1);
   expect(client.startResearch.mock.calls[0][0]).toMatchObject({ question: "研究 agent 的最新动态", title: undefined, selection: { mode: "auto" } });
 });
@@ -87,7 +87,7 @@ test("标题完成后页面自动刷新名称，已经创建的空会话可以�
   mount(`/research/${id}`);
   expect(await screen.findByText("正在生成研究标题…")).toBeTruthy();
   metadata.titleStatus = "ready"; metadata.title = "Agent 近期进展";
-  await waitFor(() => expect(screen.getByRole("heading", { name: "Agent 近期进展" })).toBeTruthy(), { timeout: 3500 });
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Agent 近期进展", level: 1 })).toBeTruthy(), { timeout: 3500 });
   await user.click(screen.getByRole("button", { name: "以当前名称作为问题开始研究" }));
   await screen.findByText("已经开始研究并取得公开证据。");
   expect(client.chat.mock.calls[0][0]).toMatchObject({ sessionId: id, message: "Agent 近期进展" });
@@ -96,13 +96,14 @@ test("标题完成后页面自动刷新名称，已经创建的空会话可以�
 test("结果版本、来源引用行号、导出与关联研究可从阅读区域完成", async () => {
   const user = userEvent.setup();
   const answer = (id: string, text: string) => ({ id, role: "assistant", finished: true, blocks: [{ index: 0, channel: "text", text }] });
-  client.results.mockResolvedValue({ sessionId: id, context: { purpose: "核对证据" }, model: { source: "personal", modelId: "test", providerId: "test" }, messages: [answer("m1", "旧结论 m1:L42"), answer("m3", "最新结论")], materials: [{ material_id: "m1", kind: "source", title: "原始记录", url: "https://example.com/record" }], tools: [], run: null });
+  client.results.mockResolvedValue({ sessionId: id, context: { purpose: "核对证据" }, model: { source: "personal", modelId: "test", providerId: "test" }, messages: [answer("m1", "旧结论 m1:L42"), answer("m3", "最新结论")], documents: [{ id: "answer:m1", kind: "answer", title: "回答 1", messageId: "m1", markdown: "旧结论 m1:L42" }, { id: "answer:m3", kind: "answer", title: "回答 2", messageId: "m3", markdown: "最新结论" }], sections: [], materials: [{ material_id: "m1", kind: "source", title: "原始记录", url: "https://example.com/record" }], tools: [], run: null });
   client.material.mockResolvedValue({ title: "原始记录", citation: "m1:L42", lines: [{ line: 42, text: "引用所在原文" }], next_line: null, kind: "source", indexed_text: "full", published_at: "2026-12-10", retrieved_at: "2026-12-13" });
   client.exportResearch.mockResolvedValue(new Blob(["report"]));
   vi.stubGlobal("URL", class extends URL { static createObjectURL() { return "blob:test"; } static revokeObjectURL() {} });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   mount(`/research/${id}`);
   expect(await screen.findByText("最新结论")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "报告与版本", exact: true }));
   await user.selectOptions(screen.getByLabelText("结果与版本"), "answer:m1");
   await user.click(screen.getByRole("button", { name: "下载 Markdown" }));
   await waitFor(() => expect(client.exportResearch).toHaveBeenCalledWith(id, "markdown", "m1"));
@@ -160,12 +161,12 @@ test("阅读早期内容时保持位置，工具完成后保留展开状态", as
     yield frame({ type: "tool.end", data: { id: "tool", name: "search_web", status: "completed", result: "取得来源" } }, 2);
     await new Promise(resolve => options.signal.addEventListener("abort", resolve, { once: true }));
   });
-  const view = mount(`/research/${id}`); await screen.findByText("搜索公开资料");
+  const view = mount(`/research/${id}`); await screen.findByRole("button", { name: "查看操作：搜索公开资料（执行中）" });
   const viewport = view.container.querySelector(".pi-messages") as HTMLDivElement;
   Object.defineProperties(viewport, { scrollHeight: { value: 1200 }, clientHeight: { value: 300 } }); viewport.scrollTop = 75; fireEvent.scroll(viewport);
   await act(async () => { advance(); });
   expect(await screen.findByText("取得来源")).toBeTruthy(); expect(viewport.scrollTop).toBe(75);
-  expect(screen.getByText("搜索公开资料").closest("details")).toHaveProperty("open", true);
+  expect(view.container.querySelector("#pi-tool-tool")).toHaveProperty("open", true);
   await user.click(screen.getByRole("button", { name: "查看最新进展" })); expect(viewport.scrollTop).toBe(1200);
 });
 
@@ -186,4 +187,47 @@ test("阅读区域更新时，已经按下的材料引用仍能完成点击", as
   view.rerender(<Markdown text="依据 m1:L2。" openMaterial={open} />);
   await user.pointer({ keys: "[/MouseLeft]", target: screen.getByRole("button", { name: "m1:L2" }) });
   expect(open).toHaveBeenCalledWith("m1", 2);
+});
+
+test("结果总览恢复全部分区，来源文件不成为报告，章节和引用可打开完整版本", async () => {
+  const user = userEvent.setup();
+  const markdown = "## 共识与分歧\n已有证据支持这一观点。\n\n## 待验证判断\n需要进一步验证。\n\n## 核查与局限\n来源数量有限。";
+  client.results.mockResolvedValue({ sessionId: id, context: {}, model: { source: "trial", modelId: "mock", providerId: "test" }, messages: [], tools: [], run: null,
+    documents: [{ id: "answer:a", kind: "answer", title: "回答 1", markdown, messageId: "a" }],
+    sections: [{ id: "s1", documentId: "answer:a", category: "consensus", title: "共识与分歧", markdown: "## 共识与分歧\n已有证据支持这一观点。", line: 1 }, { id: "s2", documentId: "answer:a", category: "hypotheses", title: "待验证判断", markdown: "需要进一步验证。", line: 4 }, { id: "s3", documentId: "answer:a", category: "revisions", title: "核查与局限", markdown: "来源数量有限。", line: 7 }],
+    materials: [{ material_id: "m1", kind: "source", title: "网页来源", file: { mediaType: "text/markdown", name: "source.html" } }] });
+  client.download.mockResolvedValue(new Blob(['<!DOCTYPE html><html><script>untrusted</script></html>']));
+  client.material.mockResolvedValue({ title: "网页来源", kind: "source", citation: "m1:L1", lines: [{ line: 1, text: "已经提取的来源正文" }], next_line: null, indexed_text: "full" });
+  mount(`/research/${id}`);
+  const navigation = await screen.findByRole("navigation", { name: "研究结果分区" });
+  for (const name of ["研究总览", "报告与版本", "证据与来源", "主要观点与分歧", "待验证判断", "核查结果", "计算与文件"]) expect(within(navigation).getByRole("button", { name, exact: true })).toBeTruthy();
+  await user.click(within(navigation).getByRole("button", { name: "主要观点与分歧" }));
+  expect(await screen.findByText("已有证据支持这一观点。")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "引用并继续核查" }));
+  expect(screen.getByLabelText("研究消息")).toHaveProperty("value", expect.stringContaining("answer:a，第 1 行"));
+  await user.click(screen.getByRole("button", { name: "查看完整版本：回答 1" }));
+  const versions = await screen.findByLabelText("结果与版本");
+  expect(within(versions).getAllByRole("option")).toHaveLength(1);
+  expect(within(versions).queryByText("网页来源")).toBeNull();
+  await user.click(within(navigation).getByRole("button", { name: "证据与来源" }));
+  await user.click(screen.getByRole("button", { name: "查看来源正文" }));
+  expect(await screen.findByText(/已经提取的来源正文/)).toBeTruthy();
+  expect(client.download).not.toHaveBeenCalled(); expect(screen.queryByText(/DOCTYPE/)).toBeNull();
+});
+
+test("左侧节点图使用恢复的真实工具记录，点击节点打开对应结果", async () => {
+  const portal = document.createElement("div"); portal.id = "sidebar-network"; document.body.append(portal);
+  client.events.mockImplementation(() => stream("原研究问题"));
+  try {
+    mount(`/research/${id}`);
+    const graph = await within(portal).findByRole("region", { name: "研究节点图" });
+    const node = await within(graph).findByRole("button", { name: "查看操作：搜索公开资料（已完成）" });
+    const details = document.getElementById("pi-tool-search") as HTMLDetailsElement;
+    details.open = false;
+    fireEvent.keyDown(node, { key: "Enter" });
+    expect(details.open).toBe(true); expect(details.textContent).toContain("已找到公开来源");
+    expect(within(graph).getByRole("button", { name: "分析与计算，0 条记录" }).getAttribute("class")).toContain("status-idle");
+    await userEvent.click(within(graph).getByRole("button", { name: "折叠研究节点图" }));
+    expect(within(graph).queryByRole("group", { name: "研究活动节点" })).toBeNull();
+  } finally { portal.remove(); }
 });

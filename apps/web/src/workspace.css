@@ -13,3 +13,54 @@
 @media(max-width:1100px){.pi-result-overlay{position:absolute;inset:0;z-index:10;background:#fafbf9}.pi-research-workspace>.pi-conversation{width:100%}.pi-output{padding:20px}}
 @media print{@page{size:A4;margin:18mm}body{background:white}.pi-sidebar,.pi-conversation,.pi-research-header,.resize-handle,.pi-output>.pi-heading,.pi-output>.field,.pi-output>.pi-tool,.pi-output>.pi-actions,.pi-output>.muted,.pi-output>.pi-empty,.pi-output>.error-notice{display:none!important}.shell-panels,.shell-content,.pi-main,.pi-research,.pi-research-workspace,.pi-output,.pi-result-overlay{display:block!important;position:static!important;overflow:visible!important;height:auto!important;max-height:none!important;width:100%!important;max-width:none!important;padding:0!important;border:0!important}.pi-print-report{font:11pt/1.75 sans-serif;color:#17231e}.pi-print-report h1,.pi-print-report h2,.pi-print-report h3{break-after:avoid}.pi-print-report table{display:table;width:100%;font-size:9pt}.pi-print-report pre{white-space:pre-wrap}.pi-print-report img{max-width:100%}.pi-print-report a{overflow-wrap:anywhere}.pi-quote-actions{display:none!important}}
 @media(max-width:900px){.pi-sidebar{grid-template-columns:minmax(0,1fr) auto auto}.pi-sidebar>.button{grid-column:3;grid-row:1}.pi-account{position:static;grid-column:2;grid-row:1}.pi-account>span{display:none}}
+
+/* 旧版结果卡片和节点图在 Pi 工作区中的布局。 */
+.pi-sidebar { overflow-y: auto; }
+.pi-sidebar-network:empty { display: none; }
+.pi-network { margin: 0; }
+.pi-network .agent-network-header { padding: 12px; }
+.pi-network .agent-network-header h2 { font-size: 17px; }
+.pi-network .agent-network-summary { padding: 9px 12px; font-size: 12px; gap: 8px; }
+.pi-network .agent-network-canvas { padding: 0 4px; }
+.pi-network .agent-network-canvas svg { display: block; width: 100%; height: auto; }
+.pi-network .agent-network-hub circle { fill: #314438; }
+.pi-network .agent-network-hub text { fill: white; font: 10px sans-serif; }
+.pi-network .agent-network-stage { cursor: pointer; }
+.pi-network .agent-network-stage:focus-visible circle { stroke: #ec7636; stroke-width: 3; }
+.pi-network .agent-network-edge,.pi-network .agent-network-event-edge { stroke: #b9c5ba; stroke-width: 1; }
+.pi-network-groups { display: none; }
+.pi-network-records { display: grid; gap: 5px; padding: 0 12px 12px; max-height: 120px; overflow: auto; }
+.pi-network-records button { display: flex; gap: 7px; align-items: center; text-align: left; font-size: 11px; padding: 4px 0; }
+.pi-network-records p { font-size: 12px; }
+.pi-node-dot { width: 7px; height: 7px; border-radius: 50%; background: #314438; }
+.pi-node-dot.status-running { background: #ec7636; }.pi-node-dot.status-failed { background: #a64d48; }
+.pi-results .artifact-navigation { position: static; display: flex; flex-wrap: wrap; padding: 0 0 12px; gap: 5px; background: transparent; }
+.pi-results .artifact-navigation button { padding: 6px 9px; font-size: 12px; }
+.pi-results .overview-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.pi-results .overview-card { min-width: 0; padding: 16px; }
+.pi-results .overview-card h3 { font-size: 16px; margin: 0; }
+.pi-results .overview-card p { font-size: 13px; }
+.pi-results .overview-card header { align-items: center; gap: 10px; }
+.pi-report-preview { max-height: 230px; overflow: hidden; margin: 14px 0; mask-image: linear-gradient(black 85%,transparent); }
+.pi-result-sections { display: grid; gap: 12px; }
+.pi-result-sections>h3,.pi-result-sections>p { margin: 0; }
+.pi-evidence-card { margin-bottom: 12px; }.pi-evidence-card h4 { margin: 0; }
+@media screen and (max-width:1100px) {
+  .pi-sidebar-network { display: none; }
+  .pi-network { margin: 0 16px 8px; }
+  .pi-network .agent-network-header { padding: 7px 12px; align-items: center; }
+  .pi-network .eyebrow { display: none; }
+  .pi-network .agent-network-summary { padding: 4px 12px; }
+  .pi-network .agent-network-canvas,.pi-network .agent-network-footer { display: none; }
+  .pi-network-groups { display: flex; gap: 4px; overflow: auto; padding: 6px 12px; }
+  .pi-network-groups button { white-space: nowrap; font-size: 11px; padding: 3px; }
+  .pi-network-groups span { margin-left: 5px; }
+  .pi-network-records { display: flex; padding-bottom: 6px; white-space: nowrap; gap: 12px; max-height: 55px; }
+}
+@media screen and (max-width:500px) { .pi-results .overview-grid { grid-template-columns: 1fr; } }
+@media print { .pi-network,.pi-results>:not(.pi-print-report) { display: none!important; } .pi-results { display: block; } }
+.pi-results .artifact-overview { padding: 0; }
+.pi-results .pi-report-preview { max-height: 130px; }
+.pi-network .agent-network-stage.status-failed circle { fill: #a64d48; }
+.pi-network .agent-network-stage.status-failed text { fill: white; }
+@media screen and (min-width:1101px) { .pi-network .agent-network-canvas svg { max-height: 230px; } }

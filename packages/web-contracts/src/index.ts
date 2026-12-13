@@ -83,7 +83,7 @@ export const EventBodySchema = z.discriminatedUnion("type", [
   event("snapshot", z.object({ phase: z.enum(["begin", "end"]), run: RunSchema.nullable().optional(), notices: z.record(z.string(), z.string()).optional(), approvals: z.array(ApprovalSchema).optional() })),
   event("message.start", z.object({ messageId: z.string(), role: z.enum(["user", "assistant"]) })),
   event("message.delta", z.object({ messageId: z.string(), contentIndex: z.number().int().nonnegative(), channel: z.enum(["text", "thinking"]), delta: z.string() })),
-  event("message.end", z.object({ messageId: z.string(), error: z.string().optional() })),
+  event("message.end", z.object({ messageId: z.string(), error: z.string().optional(), hasTools: z.boolean().optional() })),
   event("tool.start", ToolSchema), event("tool.progress", ToolSchema), event("tool.end", ToolSchema),
   event("approval", ApprovalSchema), event("run", RunSchema),
   event("notice", z.object({ name: z.string(), message: z.string().optional() })),
@@ -114,7 +114,10 @@ export interface ResearchDetails {
 }
 export interface ResearchResults extends ResearchDetails {
   sessionId: string; messages: MessageView[]; tools: ToolView[]; run: RunView | null; materials: MaterialDescription[];
+  documents: ResearchDocument[]; sections: ResearchSection[];
 }
+export interface ResearchDocument { id: string; kind: "answer" | "note"; title: string; markdown: string; createdAt?: string; messageId?: string; materialId?: string }
+export interface ResearchSection { id: string; documentId: string; title: string; category: "consensus" | "hypotheses" | "revisions"; markdown: string; line: number }
 export interface ModelPreset { id: string; name: string; api: PublicConnection["api"]; regions: { id: string; name: string; providerId: string; baseUrl: string; models: { id: string; name: string; profile: PublicConnection["profile"] }[] }[] }
 export type JsonValue = z.infer<ReturnType<typeof z.json>>;
 export type DiscoveryInput = z.infer<typeof DiscoverySchema>;
