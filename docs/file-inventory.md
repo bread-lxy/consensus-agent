@@ -20,7 +20,7 @@ flowchart LR
 
 PostgreSQL 保存账户、加密模型配置、会话历史、材料索引、运行、审批、审计和 Web 请求。文件字节保存在 S3。网页取得经过认证的显示数据，不取得存储凭据、模型 Key 或对象路径。断开网页只停止订阅；显式停止操作才取消研究。进程重启后保留中断记录，由用户选择恢复。
 
-本次旧版页面迁移的逐项对应、适配与验证记录见 [Web 功能迁移核查](web-migration-completion.md)。
+本次旧版页面迁移的逐项对应、适配与验证记录见 [Web 功能迁移核查](web-migration-completion.md)。流式状态、终态保存恢复和压缩期间消息处理见 [Web 流式状态与压缩消息交接](web-streaming-reliability.md)。
 
 ## 工程组成
 
@@ -34,7 +34,7 @@ PostgreSQL 保存账户、加密模型配置、会话历史、材料索引、运
 | `src/web/index.ts`、`lifecycle.ts` | 服务组装、启动迁移、健康/就绪检查与 Render 新旧实例交接 |
 | `packages/web-contracts`、`packages/web-client` | 共享输入/事件结构、SSE 解析、GET 重连与界面状态投影 |
 | `apps/web/` | 登录、研究列表、流式对话、工具卡片、审批、材料、模型设置、偏好和旧研究 |
-| `migrations/001…009`、`src/web/migrations.ts` | 串行幂等迁移；新增 Web 表、研究提交编号、标题恢复、账户工具配置、补充输入与关联会话，保留旧业务表 |
+| `migrations/001…010`、`src/web/migrations.ts` | 串行幂等迁移；新增 Web 表、研究提交编号、标题恢复、账户工具配置、补充输入、关联会话与压缩后请求交接，保留旧业务表 |
 | `src/web/prepare.ts` | 发布时使用所有者连接完成迁移与旧模型准备；生产运行账号仅有业务读写权限 |
 | `Dockerfile`、`render.yaml` | Node.js 24 构建、生产依赖、非 root 入口、单执行实例及资源配置 |
 | `.github/workflows/ci.yml`、`pages.yml` | 回归检查、构建并发布固定 SHA 计算镜像，匹配后端提交后发布 Pages |

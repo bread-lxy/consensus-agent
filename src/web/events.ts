@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ApprovalSchema, CalculationSchema, RunSchema, type ApiErrorBody, type ApprovalView, type EventBody, type MessageView, type RunView, type ToolView, type WebEvent } from "@consensus/web-contracts";
+import { ApprovalSchema, CalculationSchema, RunSchema, type ApiErrorBody, type ApprovalView, type ActivityView, type OperationView, type EventBody, type MessageView, type RunView, type ToolView, type WebEvent } from "@consensus/web-contracts";
 import type { ResearchSessionEvent } from "../sessions/service.js";
 import type { Operation } from "../sessions/types.js";
 
@@ -92,7 +92,12 @@ export class RunStream {
   private userId?: string;
   private terminal?: Extract<EventBody, { type: "done" }>;
   run: RunView | null = null;
-  constructor(readonly sessionId: string, readonly requestId: string | null, private readonly clean = redactor(), private readonly costKnown = false) {}
+  private operation: OperationView | null;
+  private activity: ActivityView = {};
+  constructor(readonly sessionId: string, readonly requestId: string | null, private readonly clean = redactor(), private readonly costKnown = false, kind?: OperationView["kind"]) {
+    this.operation = kind && requestId ? { requestId, kind, status: "active" } : null;
+  }
+  get state() { return structuredClone({ operation: this.operation, activity: this.activity, notices: this.notices }); }
   seed(messages: unknown[], run: RunView | null, approvals: ApprovalView[] = [], tools: ToolView[] = [], notices: Record<string, string> = {}) {
     for (const item of messages) {
       const message = publicMessage(item, `m${this.messageIndex++}`, this.clean);
@@ -126,7 +131,7 @@ export class RunStream {
     const queue = new EventQueue(() => { this.subscribers.delete(queue); overflow(); });
     // 捕获快照和注册实时队列之间没有 await，后来的事件只会出现在队列中。
     const sequence = this.sequence, runId = this.run?.id ?? null, messages = [...this.messages.values()], tools = [...this.tools.values()];
-    const begin: EventBody = { type: "snapshot", data: { phase: "begin", run: this.run, notices: { ...this.notices }, approvals: [...this.approvals.values()] } };
+    const begin: EventBody = { type: "snapshot", data: { phase: "begin", run: this.run, ...this.state, approvals: [...this.approvals.values()] } };
     const terminal = this.terminal;
     if (terminal) queue.end(); else this.subscribers.add(queue);
     const self = this;
@@ -140,16 +145,18 @@ export class RunStream {
     }
     return { snapshot: snapshot(), queue, close: () => { this.subscribers.delete(queue); queue.close(); } };
   }
-  finish(status: "completed" | "failed" | "cancelled" | "interrupted", run: RunView | null, error?: ApiErrorBody) {
+  finish(status: "completed" | "failed" | "cancelled" | "interrupted", run: RunView | null, error?: ApiErrorBody, nextRequestId?: string) {
     if (this.terminal) return;
-    this.run = run;
+    this.run = run; this.activity = {};
+    if (this.operation) this.operation = { ...this.operation, status };
     if (error) this.emit({ type: "error", data: error });
-    this.terminal = { type: "done", data: { status, run, error } };
+    this.terminal = { type: "done", data: { status, run, error, nextRequestId } };
     this.emit(this.terminal);
     for (const queue of this.subscribers) queue.end();
     this.subscribers.clear();
   }
   observe(value: ResearchSessionEvent) {
+    if (this.terminal) return;
     if (value.type === "run") { this.run = RunSchema.parse(value.run); this.emit({ type: "run", data: this.run }); return; }
     if (value.type === "approval") {
       const approval = ApprovalSchema.parse(value.approval); this.approvals.set(approval.id, approval);
@@ -204,13 +211,25 @@ export class RunStream {
       const tool: ToolView = { ...publicToolResult(event.toolCallId, event.toolName, event.result, event.isError, this.clean), durationMs: event.durationMs, afterMessageId: this.tools.get(event.toolCallId)?.afterMessageId };
       this.tools.set(tool.id, tool); this.emit({ type: "tool.end", data: tool });
     } else if (event.type === "auto_retry_start") {
+      this.activity.retry = { attempt: event.attempt, maxAttempts: event.maxAttempts, delayMs: event.delayMs };
       this.emit({ type: "retry", data: { phase: "start", attempt: event.attempt, maxAttempts: event.maxAttempts, delayMs: event.delayMs } });
     } else if (event.type === "auto_retry_end") {
+      delete this.activity.retry;
       this.emit({ type: "retry", data: { phase: "end", attempt: event.attempt, success: event.success } });
     } else if (event.type === "compaction_start") {
+      this.activity.compaction = { reason: event.reason };
+      if (event.reason !== "manual" && this.notices[`compaction_error:${event.reason}`]) this.notice(`compaction_error:${event.reason}`);
       this.emit({ type: "compaction", data: { phase: "start", reason: event.reason } });
     } else if (event.type === "compaction_end") {
-      this.emit({ type: "compaction", data: { phase: "end", reason: event.reason, aborted: event.aborted, willRetry: event.willRetry } });
+      delete this.activity.compaction;
+      const errorMessage = event.errorMessage ? this.clean(event.errorMessage).slice(0, 4000) : undefined;
+      const hasResult = event.result !== undefined;
+      if (event.reason !== "manual") {
+        const name = `compaction_error:${event.reason}`;
+        if (errorMessage) this.notice(name, `自动压缩未完成：${errorMessage}`);
+        else if (hasResult && !event.aborted && this.notices[name]) this.notice(name);
+      }
+      this.emit({ type: "compaction", data: { phase: "end", reason: event.reason, aborted: event.aborted, willRetry: event.willRetry, errorMessage, hasResult } });
     }
   }
 }

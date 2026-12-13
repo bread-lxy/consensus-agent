@@ -306,3 +306,175 @@ test("左侧节点图使用恢复的真实工具记录，点击节点打开对�
     expect(within(graph).queryByRole("group", { name: "研究执行脉络" })).toBeNull();
   } finally { portal.remove(); }
 });
+
+
+const compactRequest = "20000000-0000-4000-8000-000000000002";
+const nextRequest = "30000000-0000-4000-8000-000000000003";
+const previousRun = { ...running, id: "previous-run", startedAt: "2020-01-01T00:00:00.000Z", status: "completed" as const };
+function operationFrame(body: EventBody, sequence = 0, snapshot = false, requestId = compactRequest): WebEvent {
+  return { ...frame(body, sequence, snapshot), requestId, streamId: requestId };
+}
+function gate() {
+  let release!: () => void;
+  const promise = new Promise<void>(resolve => { release = resolve; });
+  return { promise, release };
+}
+function untilAborted(signal: AbortSignal) {
+  return signal.aborted ? Promise.resolve() : new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+}
+
+test("刷新快照恢复压缩和重试阶段；取消操作不携带旧研究编号，重试结束清除提示", async () => {
+  const user = userEvent.setup(), retryEnded = gate();
+  client.cancel.mockResolvedValue({});
+  client.events.mockImplementation(async function* (_id, _request, options) {
+    yield operationFrame({ type: "snapshot", data: { phase: "begin", run: previousRun,
+      operation: { requestId: compactRequest, kind: "compact", status: "active" },
+      activity: { compaction: { reason: "manual" }, retry: { attempt: 2, maxAttempts: 3, delayMs: 3000 } },
+      notices: { rate_limit: "模型服务出现限流，请留意重试状态。" } } }, 0, true);
+    await retryEnded.promise;
+    yield operationFrame({ type: "retry", data: { phase: "end", attempt: 2, success: true } }, 1);
+    await untilAborted(options.signal);
+  });
+  const view = mount("/research/" + id);
+  expect(await screen.findByText("正在压缩会话上下文…")).toBeTruthy();
+  expect(screen.getByText(/模型请求正在重试（第 2 次，共 3 次）/).textContent).toContain("本次等待 3 秒");
+  const header = view.container.querySelector(".pi-research-header")!;
+  expect(header.textContent).toContain("正在压缩上下文");
+  expect(header.textContent).toContain("上次研究：已完成");
+  expect(header.textContent).not.toMatch(/\d+ 分 \d+ 秒/);
+  await user.click(screen.getByRole("button", { name: "停止", exact: true }));
+  await waitFor(() => expect(client.cancel).toHaveBeenCalledWith(id, compactRequest, undefined));
+  await act(async () => { retryEnded.release(); });
+  await waitFor(() => expect(screen.queryByText(/模型请求正在重试/)).toBeNull());
+  expect(screen.queryByText("模型重试结束")).toBeNull();
+  expect(screen.queryByText("模型服务出现限流，请留意重试状态。")).toBeNull();
+  expect(screen.getByText("正在压缩会话上下文…")).toBeTruthy();
+});
+
+test("只有 done.error 的失败快照显示真实错误，压缩失败与上次研究完成分别显示", async () => {
+  client.events.mockImplementation(async function* () {
+    yield operationFrame({ type: "snapshot", data: { phase: "begin", run: previousRun,
+      operation: { requestId: compactRequest, kind: "compact", status: "failed" },
+      activity: { compaction: { reason: "manual" } } } }, 0, true);
+    yield operationFrame({ type: "done", data: { status: "failed", run: previousRun,
+      error: { code: "COMPACTION_FAILED", message: "摘要服务当前不可用", requestId: compactRequest } } }, 0, true);
+  });
+  const view = mount("/research/" + id);
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("摘要服务当前不可用"));
+  const header = view.container.querySelector(".pi-research-header")!;
+  expect(header.textContent).toContain("上下文压缩失败");
+  expect(header.textContent).toContain("上次研究：已完成");
+  expect(screen.queryByText("正在压缩会话上下文…")).toBeNull();
+  expect(screen.queryByRole("button", { name: "恢复研究" })).toBeNull();
+  expect(client.chat).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["cancelled", "上下文压缩已取消"],
+  ["interrupted", "上下文压缩已中断"],
+] as const)("压缩 %s 后保留未投递消息，用户确认前不自动发送", async (status, label) => {
+  const user = userEvent.setup();
+  client.inputs.mockResolvedValue([{ requestId: nextRequest, operationRequestId: compactRequest,
+    message: "压缩后补充资料", priority: "steer", status: "interrupted", createdAt: new Date().toISOString() }]);
+  client.events.mockImplementation(async function* () {
+    yield operationFrame({ type: "snapshot", data: { phase: "begin", run: previousRun,
+      operation: { requestId: compactRequest, kind: "compact", status } } }, 0, true);
+    yield operationFrame({ type: "done", data: { status, run: previousRun } }, 0, true);
+  });
+  const view = mount("/research/" + id);
+  expect(await screen.findByText("消息尚未投递，已保留；请确认后再发送。")).toBeTruthy();
+  expect(view.container.querySelector(".pi-research-header")?.textContent).toContain(label);
+  expect(client.chat).not.toHaveBeenCalled();
+  expect(client.submitInput).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "放回输入框" }));
+  expect(screen.getByLabelText("研究消息")).toHaveProperty("value", "压缩后补充资料");
+  expect(client.chat).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "发送", exact: true }));
+  await waitFor(() => expect(client.chat).toHaveBeenCalledTimes(1));
+  expect(client.chat.mock.calls[0][0]).toMatchObject({ sessionId: id, message: "压缩后补充资料" });
+});
+
+test("手动压缩期间发送消息先保存队列，失败后保留待确认消息", async () => {
+  const user = userEvent.setup(), failed = gate();
+  let queue: object[] = [];
+  client.inputs.mockImplementation(async () => queue);
+  client.events.mockImplementation(async function* () {
+    yield operationFrame({ type: "snapshot", data: { phase: "begin", run: previousRun,
+      operation: { requestId: compactRequest, kind: "compact", status: "active" },
+      activity: { compaction: { reason: "manual" } } } }, 0, true);
+    await failed.promise;
+    queue = queue.map(input => ({ ...input, status: "interrupted" }));
+    yield operationFrame({ type: "done", data: { status: "failed", run: previousRun,
+      error: { code: "COMPACTION_FAILED", message: "压缩未能完成", requestId: compactRequest } } }, 1);
+  });
+  client.submitInput.mockImplementation(async (_id, input) => {
+    const value = { ...input, operationRequestId: compactRequest, status: "queued", createdAt: new Date().toISOString() };
+    queue = [value]; return value;
+  });
+  mount("/research/" + id);
+  await screen.findByText("压缩期间发送的消息会先保存，压缩成功后自动开始研究。");
+  fireEvent.change(screen.getByLabelText("研究消息"), { target: { value: "等待压缩后查询新资料" } });
+  await user.selectOptions(screen.getByLabelText("处理顺序"), "followUp");
+  await user.click(screen.getByRole("button", { name: "发送", exact: true }));
+  expect(await screen.findByText("等待压缩完成，成功后自动发送")).toBeTruthy();
+  expect(client.submitInput.mock.calls[0]).toEqual([id, expect.objectContaining({ message: "等待压缩后查询新资料", priority: "followUp" })]);
+  expect(screen.getByLabelText("研究消息")).toHaveProperty("value", "");
+  expect(client.chat).not.toHaveBeenCalled();
+  await act(async () => { failed.release(); });
+  expect(await screen.findByText("消息尚未投递，已保留；请确认后再发送。")).toBeTruthy();
+  expect(await screen.findByText("压缩未能完成")).toBeTruthy();
+  expect(client.chat).not.toHaveBeenCalled();
+});
+
+test("压缩成功交接后的事件继续读取，停止按钮使用新请求及新研究编号", async () => {
+  const user = userEvent.setup(), compactDone = gate(), researchStarted = gate();
+  const nextRun = { ...running, id: "next-run" };
+  client.cancel.mockResolvedValue({});
+  client.events.mockImplementation(async function* (_id, _request, options) {
+    yield operationFrame({ type: "snapshot", data: { phase: "begin", run: previousRun,
+      operation: { requestId: compactRequest, kind: "compact", status: "active" } } }, 0, true);
+    await compactDone.promise;
+    yield operationFrame({ type: "done", data: { status: "completed", run: previousRun, nextRequestId: nextRequest } }, 1);
+    await researchStarted.promise;
+    yield operationFrame({ type: "snapshot", data: { phase: "begin", run: nextRun,
+      operation: { requestId: nextRequest, kind: "chat", status: "active" } } }, 0, true, nextRequest);
+    await untilAborted(options.signal);
+  });
+  const view = mount("/research/" + id);
+  await screen.findByText("压缩期间发送的消息会先保存，压缩成功后自动开始研究。");
+  await act(async () => { compactDone.release(); });
+  await waitFor(() => expect(view.container.querySelector(".pi-research-header")?.textContent).toContain("正在开始排队研究"));
+  await user.click(screen.getByRole("button", { name: "停止", exact: true }));
+  await waitFor(() => expect(client.cancel).toHaveBeenLastCalledWith(id, nextRequest, undefined));
+  await act(async () => { researchStarted.release(); });
+  await waitFor(() => expect(view.container.querySelector(".pi-research-header")?.textContent).toContain("正在处理"));
+  expect(screen.queryByText(/上次研究：/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "停止", exact: true }));
+  await waitFor(() => expect(client.cancel).toHaveBeenLastCalledWith(id, nextRequest, "next-run"));
+  expect(client.chat).not.toHaveBeenCalled();
+  expect(client.compact).not.toHaveBeenCalled();
+});
+
+
+test("自动研究交接后的读取失败保留新请求，停止和补充消息不会重新 POST 研究", async () => {
+  const user = userEvent.setup();
+  client.cancel.mockResolvedValue({});
+  client.submitInput.mockResolvedValue({ requestId: "input", status: "queued" });
+  client.events.mockImplementation(async function* () {
+    yield operationFrame({ type: "snapshot", data: { phase: "begin", run: previousRun,
+      operation: { requestId: compactRequest, kind: "compact", status: "active" } } }, 0, true);
+    yield operationFrame({ type: "done", data: { status: "completed", run: previousRun, nextRequestId: nextRequest } }, 1);
+    throw new Error("无法读取后续事件");
+  });
+  const view = mount("/research/" + id);
+  await screen.findByText("无法读取后续事件");
+  expect(view.container.querySelector(".pi-research-header")?.textContent).toContain("后续研究连接中断");
+  await user.click(screen.getByRole("button", { name: "停止", exact: true }));
+  await waitFor(() => expect(client.cancel).toHaveBeenCalledWith(id, nextRequest, undefined));
+  fireEvent.change(screen.getByLabelText("研究消息"), { target: { value: "补充后续研究说明" } });
+  await user.click(screen.getByRole("button", { name: "发送", exact: true }));
+  await waitFor(() => expect(client.submitInput).toHaveBeenCalledWith(id, expect.objectContaining({ message: "补充后续研究说明" })));
+  expect(screen.getByText("无法读取后续事件")).toBeTruthy();
+  expect(client.chat).not.toHaveBeenCalled();
+  expect(client.compact).not.toHaveBeenCalled();
+});

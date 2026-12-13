@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { createWebApp, type WebAppOptions } from "../../src/web/app.js";
 import { provisionalTitle, type ModelBinding, type WebRequest, type WebStore, type ResearchCreation } from "../../src/web/store.js";
 import { WebError } from "../../src/web/errors.js";
@@ -12,6 +13,10 @@ import type { PublicConnection } from "../../src/models/types.js";
 import type { QueuedInput } from "@consensus/web-contracts";
 import { listPresets } from "../../src/models/catalog.js";
 
+function terminalDataEqual(first: WebRequest, second: WebRequest) {
+  const data = (value: WebRequest) => JSON.parse(JSON.stringify({ run: value.run ?? null, error: value.error ?? null, notices: value.notices ?? {} }));
+  return isDeepStrictEqual(data(first), data(second));
+}
 export class MemoryWebStore implements WebStore {
   readonly bindings = new Map<string, ModelBinding>(); readonly requests = new Map<string, WebRequest>();
   readonly creations = new Map<string, { sessionId: string; fingerprint: string }>();
@@ -60,13 +65,42 @@ export class MemoryWebStore implements WebStore {
   }
   async binding(scope: FileScope) { return this.bindings.get(this.key(scope)); }
   async request(scope: FileScope, requestId: string) { return structuredClone(this.requests.get(this.key(scope) + requestId)); }
+  async latestRequest(scope: FileScope) {
+    return structuredClone([...this.requests.values()].filter(item => this.key(item) === this.key(scope)).at(-1));
+  }
+  async interruptOrphans(scope: FileScope) {
+    for (const request of this.requests.values()) if (this.key(request) === this.key(scope) && request.status === "active") request.status = "interrupted";
+  }
+  async handoff(previous: WebRequest, next: WebRequest) {
+    const conflict = () => new WebError("REQUEST_CONFLICT", "请求记录不一致", 409);
+    if (previous.status !== "completed" || next.status !== "active" || this.key(previous) !== this.key(next) || previous.requestId === next.requestId
+      || next.nextRequestId !== undefined || (previous.nextRequestId !== undefined && previous.nextRequestId !== next.requestId)) throw conflict();
+    const previousKey = this.key(previous) + previous.requestId, nextKey = this.key(next) + next.requestId;
+    const saved = this.requests.get(previousKey), successor = this.requests.get(nextKey);
+    if (!saved || saved.fingerprint !== previous.fingerprint || saved.kind !== previous.kind) throw conflict();
+    if (saved.status === "completed" && saved.nextRequestId === next.requestId && terminalDataEqual(saved, previous)
+      && successor?.fingerprint === next.fingerprint && successor.kind === next.kind) return;
+    if (saved.status !== "active" || saved.nextRequestId !== undefined || successor
+      || [...this.requests.values()].some(item => this.key(item) === this.key(next) && item.status === "active" && item.requestId !== previous.requestId)) throw conflict();
+    // 先验证两个记录，再同步替换，模拟数据库单条语句的原子性。
+    this.requests.set(previousKey, structuredClone({ ...previous, notices: previous.notices ?? {}, nextRequestId: next.requestId }));
+    this.requests.set(nextKey, structuredClone({ ...next, notices: next.notices ?? {} }));
+  }
   async claim(request: WebRequest) {
     const id = this.key(request) + request.requestId, previous = this.requests.get(id);
     if (previous) return { created: false, request: structuredClone(previous) };
     if ([...this.requests.values()].some(item => this.key(item) === this.key(request) && item.status === "active")) throw new WebError("SESSION_BUSY", "忙碌", 409);
     this.requests.set(id, structuredClone(request)); return { created: true, request };
   }
-  async update(request: WebRequest) { this.requests.set(this.key(request) + request.requestId, structuredClone(request)); }
+  async update(request: WebRequest) {
+    const key = this.key(request) + request.requestId, previous = this.requests.get(key);
+    if (!previous || previous.fingerprint !== request.fingerprint || previous.kind !== request.kind
+      || (request.nextRequestId !== undefined && request.nextRequestId !== previous.nextRequestId)
+      || (previous.status !== "active" && (previous.status !== request.status || !terminalDataEqual(previous, request)))) {
+      throw new WebError("REQUEST_CONFLICT", "请求记录不一致", 409);
+    }
+    this.requests.set(key, structuredClone({ ...request, notices: request.notices ?? {}, nextRequestId: previous.nextRequestId }));
+  }
   async inputs(scope: FileScope) { return structuredClone(this.queued.get(this.key(scope)) ?? []); }
   async saveInputs(scope: FileScope, inputs: QueuedInput[]) { this.queued.set(this.key(scope), structuredClone(inputs)); }
   async parent(scope: FileScope) { return this.parents.get(this.key(scope)); }
