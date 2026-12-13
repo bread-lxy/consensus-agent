@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { ConsensusClient, ProtocolError, readEvents, SessionProjection, type WebEvent } from "@consensus/web-client";
-import { EventQueue, publicMessage, RunStream } from "../../src/web/events.js";
+import { EventQueue, publicMessage, redactor, RunStream } from "../../src/web/events.js";
 import { webFixture } from "../fixtures/web.js";
 
 const assistant = (): AssistantMessage => ({ role: "assistant", content: [], api: "openai-completions", provider: "test", model: "mock", stopReason: "stop", timestamp: 1,
@@ -35,6 +35,10 @@ test("事件只包含允许的正文与思考字段，agent_end 不触发 done",
   assert.equal(projection.tools[0]?.calculation?.output_files[0]?.status, "failed");
   assert.equal(projection.tools[0]?.durationMs, 25);
   assert.deepEqual(publicMessage({ role: "assistant", content: [{ type: "thinking", thinking: "secret", redacted: true, thinkingSignature: "encrypted" }] }, "id")?.blocks, []);
+  const restored = new RunStream(randomUUID(), randomUUID(), redactor(["private-key"]));
+  restored.seed([{ role: "toolResult", toolCallId: "old-tool", toolName: "search", content: [{ type: "text", text: "结果 private-key" }] }], null);
+  const savedFrames = JSON.stringify([...restored.subscribe(() => {}).snapshot]);
+  assert.equal(savedFrames.includes("private-key"), false); assert.ok(savedFrames.includes("[redacted]"));
 });
 
 test("快照捕获与实时入队没有空隙；慢连接的事件数量和字节受到限制", async () => {

@@ -38,7 +38,7 @@ pnpm start:web
 | `WEB_REQUESTS_PER_MINUTE` | 每个已认证用户 180 次接口请求；与原有模型额度分别计算 |
 | `RESEARCH_MAX_OPEN_SESSIONS` | 原有配置，默认 10；运行结束关闭句柄并释放会话租约 |
 | `WEB_STANDBY` | 默认 false；Render 配置 true，先提供健康检查，再等待数据库执行锁 |
-| `WEB_MIGRATE_ON_START` | 默认 true；启动时串行执行 001 至 005 迁移 |
+| `WEB_MIGRATE_ON_START` | 默认 true；启动时串行执行 001 至 006 迁移 |
 | `WEB_TRUST_PROXY_HOPS` | 默认 0；Render 配置 1，只信任相邻反向代理 |
 | `MODEL_SECRET` | 原部署值，用于准备旧模型导入；缺少时跳过准备，后续可重试 |
 | `SEARXNG_API_KEY` | 仅发往配置的 HTTPS 搜索端点 |
@@ -84,7 +84,7 @@ await web.app.listen({ host: "127.0.0.1", port: 3001 });
 
 | 方法和路径 | 输入或结果 |
 |---|---|
-| `POST /research` | `{ requestId, question, title?, selection, context? }`；创建会话并提交首条问题，返回 `201 { sessionId, requestId }` |
+| `POST /research` | `{ requestId, question, title?, selection, context?, parentSessionId? }`；创建会话并提交首条问题，返回 `201 { sessionId, requestId }`；关联原研究必须属于当前账户 |
 | `GET /sessions?archived=false&offset=0` | 当前账户的会话列表，分页返回 `nextOffset` |
 | `GET /sessions/:sessionId/metadata` | 名称、`titleStatus`（pending/ready/failed）、归档状态和更新时间 |
 | `PUT /sessions/:sessionId/metadata` | 修改 `{ title?, archived? }`，不删除研究与文件 |
@@ -104,6 +104,13 @@ await web.app.listen({ host: "127.0.0.1", port: 3001 });
 | `POST /sessions` | `{ selection, context? }`；返回 `SessionView` |
 | `GET /sessions/:sessionId` | 运行、审批、通知 |
 | `GET /sessions/:sessionId/messages` | 已保存分支中的用户和助手消息，包含压缩前历史 |
+| `GET /sessions/:sessionId/results` | 研究条件、模型公开标识、父会话、消息版本、工具历史与材料索引 |
+| `GET /sessions/:sessionId/export?format=markdown\|json\|csv&messageId=…` | 指定助手回答的 Markdown；完整记录 JSON；证据 CSV。CSV 使用成熟序列化库并防止公式执行 |
+| `GET /sessions/:sessionId/inputs` | 补充消息及 queued/delivered/cancelled/interrupted 状态 |
+| `POST /sessions/:sessionId/inputs` | `{requestId,message,priority:"steer"\|"followUp"}`，只在已有研究执行时投递；先保存原文，同一编号不重复投递 |
+| `PUT /sessions/:sessionId/inputs/:inputId` | `{action:"cancel"\|"promote"}`，修改尚未消费的消息 |
+| `GET /legacy/research/:taskId?kind=assessments&offset=0` | 按类型查看完整旧研究记录，保留嵌套字段和版本 |
+| `GET /legacy/research/:taskId/export?format=json\|csv` | 当前账户的旧研究完整记录或证据导出 |
 | `POST /chat` | `{ sessionId, requestId, message }`；响应 SSE |
 | `GET /sessions/:sessionId/events?requestId=…` | 读取快照并订阅后续事件；`requestId` 可省略 |
 | `POST /sessions/:sessionId/resume` | `{ requestId, runId }`；响应 SSE |
