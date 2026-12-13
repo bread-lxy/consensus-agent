@@ -80,6 +80,35 @@ test("会话列表、名称与归档；旧研究、证据、图表只读且按�
   assert.equal((await get(`/api/v2/legacy/research/${task}/figures/${figure}`)).body, "png-test");
   assert.equal((await get(`/api/v2/legacy/research/${foreign}/figures/${figure}`)).statusCode, 404);
   assert.equal((await app.inject({ method: "DELETE", url: `/api/v2/legacy/research/${task}`, headers: headers() })).statusCode, 404);
+  const review = randomUUID(), delivery = randomUUID();
+  await pool.query("INSERT INTO research_entities VALUES($1,$2,'assessments',$3),($4,$2,'research_deliveries',$5)", [review, task,
+    { title: "历史评审", passed: false, dimensions: [{ key: "evidence", score: 2, reason: "覆盖不足" }], findings: [{ message: "补充独立证据", evidenceIds: [evidence] }] },
+    delivery, { title: "报告版本", version: 2, contentMarkdown: "保存的历史版本" }]);
+  const classified = (await get(`/api/v2/legacy/research/${task}?kind=assessments`)).json();
+  assert.equal(classified.entities.length, 1); assert.equal(classified.entities[0].details.dimensions[0].score, 2);
+  assert.equal((await get(`/api/v2/legacy/research/${task}/entities/${delivery}`)).json().content, "保存的历史版本");
+  const exported = await get(`/api/v2/legacy/research/${task}/export?format=json`);
+  assert.equal(exported.json().entities.length, 3); assert.equal(exported.body.includes("private-metadata"), false);
+  const csv = (await get(`/api/v2/legacy/research/${task}/export?format=csv`)).body;
+  assert.match(csv, /publishedAt/); assert.equal(csv.includes("javascript:"), false);
+  assert.equal((await get(`/api/v2/legacy/research/${foreign}/export?format=json`)).statusCode, 404);
+});
+
+test("新增 Web 输入及关联研究字段重复迁移后保留，按账户隔离", async () => {
+  const { app, store } = fixture;
+  const parent = (await app.inject({ method: "POST", url: "/api/v2/sessions", headers: headers(), payload: { selection: { mode: "auto" } } })).json().sessionId;
+  const scope = { ownerId: owner, sessionId: parent };
+  const input = { requestId: randomUUID(), message: "保存的补充要求", priority: "followUp" as const, runId: "test-run", createdAt: new Date().toISOString(), status: "queued" as const };
+  await store.saveInputs(scope, [input]); await migrateWeb(fixture.pool);
+  assert.deepEqual(await store.inputs(scope), [input]); assert.deepEqual(await store.inputs({ ...scope, ownerId: other }), []);
+  const view = await app.inject({ url: `/api/v2/sessions/${parent}/inputs`, headers: headers() });
+  assert.equal(view.json()[0].status, "interrupted");
+  const requestId = randomUUID();
+  const child = (await app.inject({ method: "POST", url: "/api/v2/research", headers: headers(), payload: { requestId, question: "关联研究问题", title: "关联研究", selection: { mode: "auto" }, parentSessionId: parent } })).json().sessionId;
+  const childScope = { ownerId: owner, sessionId: child };
+  for (let count = 0; count < 300 && (await store.request(childScope, requestId))?.status === "active"; count++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal((await store.request(childScope, requestId))?.status, "completed");
+  assert.equal(await store.parent({ ownerId: owner, sessionId: child }), parent);
 });
 
 test("新研究入口保存首条问题、标题和提交编号，重试不重复运行，手动标题不会被覆盖", async () => {

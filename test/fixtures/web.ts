@@ -9,16 +9,19 @@ import { modelServer, selection, ownerA, ownerB } from "./model-server.js";
 import { ConsensusClient } from "@consensus/web-client";
 import type { WebModels } from "../../src/web/coordinator.js";
 import type { PublicConnection } from "../../src/models/types.js";
+import type { QueuedInput } from "@consensus/web-contracts";
 import { listPresets } from "../../src/models/catalog.js";
 
 export class MemoryWebStore implements WebStore {
   readonly bindings = new Map<string, ModelBinding>(); readonly requests = new Map<string, WebRequest>();
   readonly creations = new Map<string, { sessionId: string; fingerprint: string }>();
   readonly titles = new Map<string, { question?: string; title: string; status: string; manual: boolean }>();
+  readonly queued = new Map<string, QueuedInput[]>(); readonly parents = new Map<string, string>();
   key(scope: FileScope) { return JSON.stringify([scope.ownerId, scope.sessionId]); }
   async start() { for (const request of this.requests.values()) if (request.status === "active") request.status = "interrupted"; }
   async bind(scope: FileScope, binding: ModelBinding, creation?: ResearchCreation) {
     this.bindings.set(this.key(scope), structuredClone(binding));
+    if (creation?.parentSessionId) this.parents.set(this.key(scope), creation.parentSessionId);
     if (creation) this.creations.set(scope.ownerId + creation.requestId, { sessionId: scope.sessionId, fingerprint: creation.fingerprint });
     this.titles.set(this.key(scope), { question: creation?.question, title: creation?.title ?? (creation ? provisionalTitle(creation.question) : "新研究"),
       status: creation && !creation.title ? "pending" : "ready", manual: !creation || Boolean(creation.title) });
@@ -38,9 +41,12 @@ export class MemoryWebStore implements WebStore {
     this.requests.set(id, structuredClone(request)); return { created: true, request };
   }
   async update(request: WebRequest) { this.requests.set(this.key(request) + request.requestId, structuredClone(request)); }
+  async inputs(scope: FileScope) { return structuredClone(this.queued.get(this.key(scope)) ?? []); }
+  async saveInputs(scope: FileScope, inputs: QueuedInput[]) { this.queued.set(this.key(scope), structuredClone(inputs)); }
+  async parent(scope: FileScope) { return this.parents.get(this.key(scope)); }
   async close() {}
 }
-export async function webFixture(extra: Partial<ResearchSessionOptions> = {}, appOptions: Partial<WebAppOptions> = {}) {
+export async function webFixture(extra: Partial<ResearchSessionOptions> = {}, appOptions: Partial<WebAppOptions> = {}, port = 0) {
   const sessionStore = new MemorySessionStore(), files = new MemoryFileStore(), server = modelServer(), webStore = new MemoryWebStore();
   const selected = selection(); let resolves = 0, unavailable = false;
   const connection = (): PublicConnection => ({ ...selected.connection, keyConfigured: true, verifiedAt: new Date().toISOString(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
@@ -54,7 +60,7 @@ export async function webFixture(extra: Partial<ResearchSessionOptions> = {}, ap
   const research = new ResearchSessionService({ store: sessionStore, files, network: server.network, ...extra });
   const web = await createWebApp({ authenticate: request => request.headers.authorization === "Bearer a" ? { ownerId: ownerA } : request.headers.authorization === "Bearer b" ? { ownerId: ownerB } : null,
     models, research, store: webStore, allowedOrigins: ["https://web.example"], ...appOptions });
-  const address = await web.app.listen({ host: "127.0.0.1", port: 0 });
+  const address = await web.app.listen({ host: "127.0.0.1", port });
   const client = (user = "a") => new ConsensusClient({ baseUrl: address + "/api/v2", headers: () => ({ Authorization: `Bearer ${user}` }) });
   return { ...web, client, address, sessionStore, files, server, selected, models, webStore, research, resolves: () => resolves, removeModel: () => { unavailable = true; },
     close: async () => { await web.app.close(); await research.close(); } };

@@ -76,7 +76,7 @@ function responses(body: Wire, tool: boolean, answer: string) {
 
 export function modelServer() {
   const requests: { url: string; headers: Headers; body: Wire }[] = [];
-  const state = { failures: 0, status: 503, noTools: false, discoveryStatus: 200, price: "0", streamError: false, invalidTool: false, title: "Agent 最新发展与公开证据", titleError: false };
+  const state = { failures: 0, status: 503, noTools: false, discoveryStatus: 200, price: "0", streamError: false, invalidTool: false, title: "Agent 最新发展与公开证据", titleError: false, answer: "" };
   const toolCalls: { name: string; args: Wire }[] = [];
   const toolBatches: { name: string; args: Wire }[][] = [];
   const network: NetworkDependencies = {
@@ -109,7 +109,7 @@ export function modelServer() {
       if (nextCall) return completions(body, true, "", nextCall.name, nextCall.args);
       const token = toolOutput(body);
       const tool = Boolean(body.tools?.some((entry: Wire) => (entry.name ?? entry.function?.name) === "connection_probe")) && !token && !state.noTools;
-      const answer = token ?? "mock-answer";
+      const answer = state.answer || token || "mock-answer";
       if (new URL(request.url).pathname.endsWith("/messages")) return anthropic(body, tool, answer);
       if (new URL(request.url).pathname.endsWith("/responses")) return responses(body, tool, answer);
       return completions(body, tool, answer);

@@ -1,10 +1,10 @@
 import type { Pool, PoolClient } from "pg";
-import type { ApiErrorBody, RunView } from "@consensus/web-contracts";
+import type { ApiErrorBody, QueuedInput, RunView } from "@consensus/web-contracts";
 import type { FileScope } from "../research/file-store.js";
 import { WebError } from "./errors.js";
 
 export interface ModelBinding { source: "personal" | "trial"; connectionId: string; providerId: string; modelId: string; identity: string }
-export interface ResearchCreation { requestId: string; fingerprint: string; question: string; title?: string }
+export interface ResearchCreation { requestId: string; fingerprint: string; question: string; title?: string; parentSessionId?: string }
 export interface CreatedResearch { sessionId: string; fingerprint: string }
 export interface WebRequest extends FileScope {
   requestId: string; fingerprint: string; kind: "chat" | "resume" | "compact";
@@ -22,6 +22,9 @@ export interface WebStore {
   request(scope: FileScope, requestId: string): Promise<WebRequest | undefined>;
   claim(request: WebRequest): Promise<{ created: boolean; request: WebRequest }>;
   update(request: WebRequest): Promise<void>;
+  inputs(scope: FileScope): Promise<QueuedInput[]>;
+  saveInputs(scope: FileScope, inputs: QueuedInput[]): Promise<void>;
+  parent(scope: FileScope): Promise<string | undefined>;
   close(): Promise<void>;
 }
 export class PostgresWebStore implements WebStore {
@@ -51,10 +54,10 @@ export class PostgresWebStore implements WebStore {
     return this.lease;
   }
   async bind(scope: FileScope, binding: ModelBinding, creation?: ResearchCreation) {
-    await this.writer().query(`INSERT INTO web_sessions(owner_id,session_id,binding,title,creation_request_id,creation_fingerprint,initial_question,title_source,title_status)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [scope.ownerId, scope.sessionId, binding,
+    await this.writer().query(`INSERT INTO web_sessions(owner_id,session_id,binding,title,creation_request_id,creation_fingerprint,initial_question,title_source,title_status,parent_session_id)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [scope.ownerId, scope.sessionId, binding,
       creation?.title ?? (creation ? provisionalTitle(creation.question) : "新研究"), creation?.requestId ?? null, creation?.fingerprint ?? null,
-      creation?.question ?? null, creation && !creation.title ? "automatic" : "manual", creation && !creation.title ? "pending" : "ready"]);
+      creation?.question ?? null, creation && !creation.title ? "automatic" : "manual", creation && !creation.title ? "pending" : "ready", creation?.parentSessionId ?? null]);
   }
   async createdResearch(ownerId: string, requestId: string): Promise<CreatedResearch | undefined> {
     const row = (await this.pool.query("SELECT session_id,creation_fingerprint FROM web_sessions WHERE owner_id=$1 AND creation_request_id=$2", [ownerId, requestId])).rows[0];
@@ -94,6 +97,15 @@ export class PostgresWebStore implements WebStore {
   async update(request: WebRequest) {
     await this.writer().query("UPDATE web_requests SET status=$4,run=$5,error=$6,updated_at=clock_timestamp() WHERE owner_id=$1 AND session_id=$2 AND request_id=$3",
       [request.ownerId, request.sessionId, request.requestId, request.status, request.run ?? null, request.error ?? null]);
+  }
+  async inputs(scope: FileScope): Promise<QueuedInput[]> {
+    return (await this.pool.query("SELECT inputs FROM web_sessions WHERE owner_id=$1 AND session_id=$2", [scope.ownerId, scope.sessionId])).rows[0]?.inputs ?? [];
+  }
+  async saveInputs(scope: FileScope, inputs: QueuedInput[]) {
+    await this.writer().query("UPDATE web_sessions SET inputs=$3,updated_at=clock_timestamp() WHERE owner_id=$1 AND session_id=$2", [scope.ownerId, scope.sessionId, JSON.stringify(inputs)]);
+  }
+  async parent(scope: FileScope): Promise<string | undefined> {
+    return (await this.pool.query("SELECT parent_session_id FROM web_sessions WHERE owner_id=$1 AND session_id=$2", [scope.ownerId, scope.sessionId])).rows[0]?.parent_session_id ?? undefined;
   }
   async close() {
     const client = this.lease; this.lease = undefined;

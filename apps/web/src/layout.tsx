@@ -22,6 +22,16 @@ function saveSize(key: string, value: number) {
 function useSizeKey(area: string) {
   return accountStorageKey(useAccount()?.id ?? "anonymous", `layout:${area}`);
 }
+export function ResearchLayout({ conversation, result, open }: { conversation: ReactNode; result: ReactNode; open: boolean }) {
+  const mobile = useMedia("screen and (max-width: 1100px)"), key = useSizeKey("research");
+  const panel = usePanelRef();
+  const [initial] = useState(() => readSize(key, 52, 30, 75));
+  if (mobile) return <div className="pi-research-workspace"><div className="pi-conversation">{conversation}</div>{open && <aside className="pi-result-overlay pi-output">{result}</aside>}</div>;
+  return <Group orientation="horizontal" className="pi-research-workspace" onLayoutChanged={(_layout, meta) => { if (meta.isUserInteraction && panel.current) saveSize(key, panel.current.getSize().asPercentage); }}>
+    <Panel id="conversation" panelRef={panel} className="pi-conversation" defaultSize={`${initial}%`} minSize="30%">{conversation}</Panel>
+    {open && <><Separator className="resize-handle resize-horizontal" aria-label="调整对话和结果宽度" title="拖动调整宽度；双击恢复默认" onDoubleClick={() => { panel.current?.resize("52%"); saveSize(key, 52); }} /><Panel id="results" minSize="25%" className="pi-output">{result}</Panel></>}
+  </Group>;
+}
 export function useMedia(query: string) {
   const [matches, setMatches] = useState(
     () => window.matchMedia?.(query).matches ?? false,
@@ -44,7 +54,7 @@ export function ShellLayout({
   sidebar: ReactNode;
   children: ReactNode;
 }) {
-  const mobile = useMedia("(max-width: 900px)");
+  const mobile = useMedia("screen and (max-width: 900px)");
   const key = useSizeKey("sidebar");
   const [initialWidth] = useState(() => readSize(key, 228, 192, 320));
   const panel = usePanelRef();

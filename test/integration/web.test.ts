@@ -1,7 +1,6 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
@@ -15,6 +14,7 @@ import { KeyCipher } from "../../src/models/crypto.js";
 import { defaultResearchLimits } from "../../src/research/limits.js";
 import { createWebApp } from "../../src/web/app.js";
 import { startWebServer } from "../../src/web/index.js";
+import { migrateWeb } from "../../src/web/migrations.js";
 import { ApiError, ConsensusClient, type WebEvent } from "@consensus/web-client";
 import { draft, modelServer, ownerA, ownerB } from "../fixtures/model-server.js";
 
@@ -26,7 +26,7 @@ const sessions = new PostgresSessionStore(pool), server = modelServer(), cipher 
 const models = new ModelService(new ModelRepository(pool), cipher, { network: server.network });
 before(async () => {
   await admin.query("CREATE SCHEMA " + schema);
-  for (const file of ["001_models.sql", "002_research_sessions.sql", "003_web.sql", "003_web.sql", "004_web_product.sql", "005_web_research_start.sql"]) await pool.query(await readFile(new URL("../../migrations/" + file, import.meta.url), "utf8"));
+  await migrateWeb(pool); await migrateWeb(pool);
 });
 after(async () => { await pool.end(); await admin.query("DROP SCHEMA " + schema + " CASCADE"); await admin.end(); });
 
@@ -61,11 +61,12 @@ test("真实 PostgreSQL + HTTP：保存后重新启动，默认模型改变不�
   const web = await createWebApp({ authenticate: () => ({ ownerId: ownerA }), models, research, store });
   const address = await web.app.listen({ host: "127.0.0.1", port: 0 });
   const client = new ConsensusClient({ baseUrl: address + "/api/v2" });
-  const session = await client.createSession({ selection: { mode: "auto" } }), requestId = randomUUID();
+  const requestId = randomUUID(); let sessionId = "";
   try {
+    sessionId = (await client.createSession({ selection: { mode: "auto" } })).sessionId;
     const response: WebEvent[] = [];
-    for await (const event of client.chat({ sessionId: session.sessionId, requestId, message: "保存消息" })) response.push(event);
-    assert.equal((await store.request({ ownerId: ownerA, sessionId: session.sessionId }, requestId))?.status, "completed");
+    for await (const event of client.chat({ sessionId, requestId, message: "保存消息" })) response.push(event);
+    assert.equal((await store.request({ ownerId: ownerA, sessionId }, requestId))?.status, "completed");
     assert.equal(response.at(-1)?.body.type, "done");
   } finally { await web.app.close(); await research.close(); await store.close(); }
   const alternative = await models.saveConnection(ownerA, { ...draft, name: "new default", modelId: "different" }); await models.setDefaultConnection(ownerA, alternative.id);
@@ -75,13 +76,13 @@ test("真实 PostgreSQL + HTTP：保存后重新启动，默认模型改变不�
   const resumedAddress = await resumed.app.listen({ host: "127.0.0.1", port: 0 }), resumedClient = new ConsensusClient({ baseUrl: resumedAddress + "/api/v2" });
   try {
     const calls = server.requests.length;
-    for await (const _event of resumedClient.chat({ sessionId: session.sessionId, requestId, message: "保存消息" })) {}
+    for await (const _event of resumedClient.chat({ sessionId, requestId, message: "保存消息" })) {}
     assert.equal(server.requests.length, calls);
-    for await (const _event of resumedClient.chat({ sessionId: session.sessionId, requestId: randomUUID(), message: "继续消息" })) {}
+    for await (const _event of resumedClient.chat({ sessionId, requestId: randomUUID(), message: "继续消息" })) {}
     assert.equal(server.requests.at(-1)?.body.model, "mock");
-    assert.ok((await resumedClient.messages(session.sessionId)).length >= 4);
+    assert.ok((await resumedClient.messages(sessionId)).length >= 4);
     await models.saveConnection(ownerA, { ...draft, modelId: "changed" }, { connectionId: connection.id, expectedUpdatedAt: connection.updatedAt });
-    await assert.rejects(async () => { for await (const _event of resumedClient.chat({ sessionId: session.sessionId, requestId: randomUUID(), message: "cannot run" })) {} },
+    await assert.rejects(async () => { for await (const _event of resumedClient.chat({ sessionId, requestId: randomUUID(), message: "cannot run" })) {} },
       (error: unknown) => error instanceof ApiError && error.body.code === "MODEL_BINDING_CHANGED");
   } finally { await resumed.app.close(); await resumedResearch.close(); await resumedStore.close(); }
 });

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ApprovalSchema, CalculationSchema, RunSchema, type ApiErrorBody, type ApprovalView, type EventBody, type MessageView, type RunView, type ToolView, type WebEvent } from "@consensus/web-contracts";
 import type { ResearchSessionEvent } from "../sessions/service.js";
+import type { Operation } from "../sessions/types.js";
 
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
 export function redactor(secrets: string[] = []) {
@@ -16,7 +17,39 @@ export function publicMessage(value: unknown, id: string, clean = redactor()): M
     if (block.type === "text" && typeof block.text === "string") blocks.push({ index, channel: "text", text: clean(block.text) });
     if (block.type === "thinking" && typeof block.thinking === "string" && !block.redacted) blocks.push({ index, channel: "thinking", text: clean(block.thinking) });
   });
-  return { id, role: message.role, blocks, finished: true, ...(typeof message.errorMessage === "string" ? { error: clean(message.errorMessage) } : {}) };
+  return { id, role: message.role, blocks, finished: true, timestamp: typeof message.timestamp === "number" ? message.timestamp : undefined,
+    hasTools: Array.isArray(content) && content.some(item => record(item).type === "toolCall"),
+    ...(typeof message.errorMessage === "string" ? { error: clean(message.errorMessage) } : {}) };
+}
+
+export function historyTools(messages: unknown[], operations: Operation[] = [], clean = redactor()): ToolView[] {
+  const tools = new Map<string, ToolView>();
+  const anchors = new Map<string, string>();
+  messages.forEach((value, index) => {
+    const message = record(value);
+    if (message.role === "assistant" && Array.isArray(message.content)) for (const block of message.content.map(record)) {
+      if (block.type === "toolCall" && typeof block.id === "string") anchors.set(block.id, `m${index}`);
+    }
+  });
+  for (const operation of operations) tools.set(operation.toolCallId, {
+    id: operation.toolCallId, name: operation.toolName,
+    status: operation.status === "succeeded" ? "completed" : operation.status === "started" ? "unknown" : operation.status,
+    result: operation.error && clean(operation.error), durationMs: operation.endedAt ? Date.parse(operation.endedAt) - Date.parse(operation.startedAt) : undefined,
+  });
+  for (const value of messages) {
+    const message = record(value);
+    if (message.role !== "toolResult" || typeof message.toolCallId !== "string" || typeof message.toolName !== "string") continue;
+    tools.set(message.toolCallId, { ...tools.get(message.toolCallId), ...publicToolResult(message.toolCallId, message.toolName, message, Boolean(message.isError), clean),
+      durationMs: tools.get(message.toolCallId)?.durationMs });
+  }
+  return [...tools.values()].map(tool => ({ ...tool, afterMessageId: anchors.get(tool.id) }));
+}
+function publicToolResult(id: string, name: string, value: unknown, failed: boolean, clean = redactor()): ToolView {
+  const result = record(value), content = Array.isArray(result.content) ? result.content : [];
+  const text = clean(content.map(record).filter(item => item.type === "text" && typeof item.text === "string").map(item => item.text).join("\n"));
+  const calculation = CalculationSchema.safeParse(record(result.details).calculation);
+  return { id, name, status: failed ? "failed" : "completed", result: text.slice(0, 16000), truncated: text.length > 16000,
+    calculation: calculation.success ? calculation.data : undefined };
 }
 
 /** 每个连接独立限流；订阅回调只入队，不等待网络，慢连接不会拖慢 Agent。 */
@@ -67,6 +100,7 @@ export class RunStream {
     }
     this.run = run ? RunSchema.parse(run) : null; this.notices = { ...notices };
     for (const approval of approvals) this.approvals.set(approval.id, ApprovalSchema.parse(approval));
+    for (const tool of historyTools(messages, [], this.clean)) this.tools.set(tool.id, tool);
     for (const tool of tools) this.tools.set(tool.id, tool);
   }
   private wrap(body: EventBody, snapshot = false, sequence = this.sequence): WebEvent {
@@ -159,7 +193,7 @@ export class RunStream {
           totalTokens: usage.totalTokens, cost: this.costKnown ? usage.cost.total : null } });
       }
     } else if (event.type === "tool_execution_start") {
-      const tool: ToolView = { id: event.toolCallId, name: event.toolName, status: "running" };
+      const tool: ToolView = { id: event.toolCallId, name: event.toolName, status: "running", afterMessageId: this.assistantId };
       this.tools.set(tool.id, tool); this.emit({ type: "tool.start", data: tool });
     } else if (event.type === "tool_execution_update") {
       const progress = record(record(event.partialResult).details).progress, p = record(progress);
@@ -167,11 +201,7 @@ export class RunStream {
       const tool: ToolView = { ...this.tools.get(event.toolCallId), id: event.toolCallId, name: event.toolName, status: "running", progress: { phase: p.phase, message: this.clean(p.message) } };
       this.tools.set(tool.id, tool); this.emit({ type: "tool.progress", data: tool });
     } else if (event.type === "tool_execution_end") {
-      const result = record(event.result), content = Array.isArray(result.content) ? result.content : [];
-      const text = this.clean(content.map(record).filter(item => item.type === "text" && typeof item.text === "string").map(item => item.text).join("\n"));
-      const parsed = CalculationSchema.safeParse(record(result.details).calculation);
-      const tool: ToolView = { id: event.toolCallId, name: event.toolName, status: event.isError ? "failed" : "completed",
-        result: text.slice(0, 16000), truncated: text.length > 16000, durationMs: event.durationMs, calculation: parsed.success ? parsed.data : undefined };
+      const tool: ToolView = { ...publicToolResult(event.toolCallId, event.toolName, event.result, event.isError, this.clean), durationMs: event.durationMs, afterMessageId: this.tools.get(event.toolCallId)?.afterMessageId };
       this.tools.set(tool.id, tool); this.emit({ type: "tool.end", data: tool });
     } else if (event.type === "auto_retry_start") {
       this.emit({ type: "retry", data: { phase: "start", attempt: event.attempt, maxAttempts: event.maxAttempts, delayMs: event.delayMs } });

@@ -82,7 +82,11 @@ export class ConsensusClient {
   modelImports() { return this.json<import("@consensus/web-contracts").ModelImport[]>("/models/imports"); }
   importModel(id: string) { return this.json<PublicConnection>(`/models/imports/${segment(id)}`, "POST", {}); }
   legacyResearch(offset = 0) { return this.json<import("@consensus/web-contracts").Page<import("@consensus/web-contracts").LegacySummary>>(`/legacy/research?offset=${offset}`); }
-  legacyDetail(id: string, offset = 0) { return this.json<import("@consensus/web-contracts").LegacyDetail>(`/legacy/research/${segment(id)}?offset=${offset}`); }
+  legacyDetail(id: string, offset = 0, kind?: string) { return this.json<import("@consensus/web-contracts").LegacyDetail>(`/legacy/research/${segment(id)}?offset=${offset}${kind ? `&kind=${segment(kind)}` : ""}`); }
+  async exportLegacy(id: string, format: "json" | "csv") {
+    const response = await this.send(`/legacy/research/${segment(id)}/export?format=${format}`, "GET");
+    if (!response.ok) await errorResponse(response); return response.blob();
+  }
   legacyEntity(taskId: string, id: string) { return this.json<import("@consensus/web-contracts").LegacyEntity>(`/legacy/research/${segment(taskId)}/entities/${segment(id)}`); }
   async legacyFigure(taskId: string, figureId: string) {
     const response = await this.send(`/legacy/research/${segment(taskId)}/figures/${segment(figureId)}`, "GET");
@@ -91,6 +95,14 @@ export class ConsensusClient {
   }
   session(sessionId: string, signal?: AbortSignal) { return this.json<SessionView>(`/sessions/${segment(sessionId)}`, "GET", undefined, signal); }
   messages(sessionId: string, signal?: AbortSignal) { return this.json<MessageView[]>(`/sessions/${segment(sessionId)}/messages`, "GET", undefined, signal); }
+  results(sessionId: string) { return this.json<import("@consensus/web-contracts").ResearchResults>(`/sessions/${segment(sessionId)}/results`); }
+  inputs(sessionId: string) { return this.json<import("@consensus/web-contracts").QueuedInput[]>(`/sessions/${segment(sessionId)}/inputs`); }
+  submitInput(sessionId: string, input: import("@consensus/web-contracts").ResearchInput) { return this.json<import("@consensus/web-contracts").QueuedInput>(`/sessions/${segment(sessionId)}/inputs`, "POST", input); }
+  changeInput(sessionId: string, inputId: string, action: "cancel" | "promote") { return this.json<import("@consensus/web-contracts").QueuedInput>(`/sessions/${segment(sessionId)}/inputs/${segment(inputId)}`, "PUT", { action }); }
+  async exportResearch(sessionId: string, format: "markdown" | "json" | "csv", messageId?: string) {
+    const response = await this.send(`/sessions/${segment(sessionId)}/export?format=${format}${messageId ? `&messageId=${segment(messageId)}` : ""}`, "GET");
+    if (!response.ok) await errorResponse(response); return response.blob();
+  }
   preferences(signal?: AbortSignal) { return this.json<Preferences>("/preferences", "GET", undefined, signal); }
   savePreferences(input: Preferences, signal?: AbortSignal) { return this.json<Preferences>("/preferences", "PUT", input, signal); }
   approvals(sessionId: string, signal?: AbortSignal) { return this.json<ApprovalView[]>(`/sessions/${segment(sessionId)}/approvals`, "GET", undefined, signal); }

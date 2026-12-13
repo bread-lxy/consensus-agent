@@ -7,6 +7,8 @@ import { KeyCipher } from "../models/crypto.js";
 import type { ModelService } from "../models/service.js";
 import type { Identity } from "./app.js";
 import { WebError } from "./errors.js";
+import { stringify } from "csv-stringify/sync";
+import { csvOptions } from "./exports.js";
 
 const PageQuery = z.object({ offset: z.coerce.number().int().min(0).max(100000).default(0), limit: z.coerce.number().int().min(1).max(100).default(30) });
 const missing = () => new WebError("NOT_FOUND", "记录不存在或不属于当前账户。", 404);
@@ -17,9 +19,14 @@ function sourceUrl(value: unknown) {
 }
 const entity = (row: { id: string; kind: string; payload: Record<string, unknown> }): LegacyEntity => ({
   id: row.id, kind: row.kind, title: text(row.payload.title) || text(row.payload.subject) || row.kind,
-  content: ["content", "statement", "summary", "markdown", "quote", "divergence", "mechanism", "falsifier", "prediction", "outcome"].map(key => text(row.payload[key])).filter(Boolean).join("\n\n"),
+  content: ["content", "contentMarkdown", "statement", "summary", "markdown", "quote", "divergence", "mechanism", "falsifier", "prediction", "outcome"].map(key => text(row.payload[key])).filter(Boolean).join("\n\n"),
+  details: publicLegacy(row.payload),
   url: sourceUrl(row.payload.url),
 });
+function publicLegacy(payload: Record<string, unknown>): Record<string, unknown> {
+  // 历史业务记录完整保留；凭据及服务端文件地址不进入网页或下载内容。
+  return JSON.parse(JSON.stringify(payload, (key, value) => /^(apiKey|encryptedApiKey|authorization|accessToken|secret|password|storagePath|localPath|png)$/i.test(key) ? undefined : /url$/i.test(key) ? sourceUrl(value) : value)) as Record<string, unknown>;
+}
 const summary = (row: { id: string; payload: Record<string, unknown>; created_at: Date }): LegacySummary => ({ id: row.id, title: text(row.payload.title), status: text(row.payload.status), createdAt: date(row.created_at) });
 
 export class ProductService {
@@ -121,13 +128,25 @@ export class ProductService {
       return { items: rows.slice(0, limit).map(summary), nextOffset: rows.length > limit ? offset + limit : null };
     });
     api.get("/legacy/research/:taskId", async request => {
-      const { taskId } = z.object({ taskId: Id }).parse(request.params), { offset, limit } = PageQuery.parse(request.query);
+      const { taskId } = z.object({ taskId: Id }).parse(request.params), { offset, limit, kind } = PageQuery.extend({ kind: z.string().max(100).optional() }).parse(request.query);
       if (!await this.hasLegacy("research_tasks")) throw missing();
       const task = (await this.pool.query("SELECT id,payload,created_at FROM research_tasks WHERE owner_id=$1 AND id=$2", [identity(request).ownerId, taskId])).rows[0];
       if (!task) throw missing();
-      const rows = await this.hasLegacy("research_entities") ? (await this.pool.query("SELECT id,kind,payload FROM research_entities WHERE task_id=$1 ORDER BY kind,id LIMIT $2 OFFSET $3", [taskId, limit + 1, offset])).rows : [];
+      const rows = await this.hasLegacy("research_entities") ? (await this.pool.query("SELECT id,kind,payload FROM research_entities WHERE task_id=$1 AND ($4::text IS NULL OR kind=$4) ORDER BY kind,payload->>'createdAt',id LIMIT $2 OFFSET $3", [taskId, limit + 1, offset, kind ?? null])).rows : [];
       const entities = rows.slice(0, limit).map(entity);
       return { ...summary(task), question: text(task.payload.question), reportMarkdown: text(task.payload.reportMarkdown), entities, nextOffset: rows.length > limit ? offset + limit : null };
+    });
+    api.get("/legacy/research/:taskId/export", async (request, reply) => {
+      const { taskId } = z.object({ taskId: Id }).parse(request.params);
+      const { format } = z.object({ format: z.enum(["json", "csv"]) }).parse(request.query);
+      if (!await this.hasLegacy("research_tasks")) throw missing();
+      const task = (await this.pool.query("SELECT payload FROM research_tasks WHERE owner_id=$1 AND id=$2", [identity(request).ownerId, taskId])).rows[0];
+      if (!task) throw missing();
+      const rows = await this.hasLegacy("research_entities") ? (await this.pool.query("SELECT id,kind,payload FROM research_entities WHERE task_id=$1 ORDER BY kind,id", [taskId])).rows : [];
+      if (format === "json") return reply.type("application/json; charset=utf-8").header("Content-Disposition", 'attachment; filename="legacy-research.json"').send({ task: publicLegacy(task.payload), entities: rows.map(entity) });
+      return reply.type("text/csv; charset=utf-8").header("Content-Disposition", 'attachment; filename="legacy-evidence.csv"').send(stringify(rows.filter(row => row.kind === "evidence").map(row => ({ id: row.id, ...publicLegacy(row.payload) })), {
+        ...csvOptions, columns: ["id", "title", "publisher", "publishedAt", "retrievedAt", "url", "sourceGroup", "content"],
+      }));
     });
     api.get("/legacy/research/:taskId/entities/:entityId", async request => {
       const { taskId, entityId } = z.object({ taskId: Id, entityId: Id }).parse(request.params);

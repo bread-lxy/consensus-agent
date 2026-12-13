@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { EventBody, StartResearchInput, WebEvent } from "@consensus/web-client";
 import { NewResearch } from "../src/App";
 import { Research } from "../src/research";
+import { AccountContext } from "../src/account";
+import { Markdown } from "../src/components";
 
 const { client } = vi.hoisted(() => ({ client: { connections: vi.fn(), startResearch: vi.fn(), sessionMetadata: vi.fn(), events: vi.fn(),
-  chat: vi.fn(), materials: vi.fn(), updateSession: vi.fn(), cancel: vi.fn() } }));
+  chat: vi.fn(), materials: vi.fn(), updateSession: vi.fn(), cancel: vi.fn(), results: vi.fn(), inputs: vi.fn(), submitInput: vi.fn(), changeInput: vi.fn(), material: vi.fn(), download: vi.fn(), exportResearch: vi.fn(), resume: vi.fn(), compact: vi.fn(), decide: vi.fn() } }));
 vi.mock("../src/api", () => ({ client, api: {} }));
 const id = "10000000-0000-4000-8000-000000000001";
 let queries: QueryClient;
@@ -29,13 +31,15 @@ async function* stream(question?: string): AsyncGenerator<WebEvent> {
   bodies.push({ type: "snapshot", data: { phase: "end" } }, { type: "done", data: { status: "completed", run: null } });
   for (const [sequence, body] of bodies.entries()) yield { version: 1, sessionId: id, requestId: id, runId: null, streamId: id, sequence, snapshot: true, body };
 }
-function mount(path = "/new") {
-  return render(<QueryClientProvider client={queries}><MemoryRouter initialEntries={[path]}><Routes>
+function mount(path = "/new", accountId = id) {
+  return render(<AccountContext value={{ id: accountId, username: "test", legacy: false }}><QueryClientProvider client={queries}><MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/new" element={<NewResearch />} /><Route path="/research/:sessionId" element={<Research />} />
-  </Routes></MemoryRouter></QueryClientProvider>);
+  </Routes></MemoryRouter></QueryClientProvider></AccountContext>);
 }
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   queries = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   metadata = { sessionId: id, title: "自动生成的研究标题", titleStatus: "ready", archived: false };
   client.connections.mockResolvedValue([]); client.materials.mockResolvedValue({ matches: [], total: 0, next_offset: null });
@@ -44,9 +48,11 @@ beforeEach(() => {
     client.events.mockImplementation(() => stream(input.question)); return { sessionId: id, requestId: input.requestId };
   });
   client.events.mockImplementation(() => stream());
+  client.inputs.mockResolvedValue([]);
+  client.results.mockResolvedValue({ sessionId: id, context: {}, model: { source: "personal", modelId: "test", providerId: "test" }, messages: [], tools: [], materials: [], run: null });
   client.chat.mockImplementation(input => stream(input.message));
 });
-afterEach(() => { cleanup(); queries.clear(); });
+afterEach(() => { cleanup(); queries.clear(); vi.unstubAllGlobals(); });
 
 test("填写问题后直接开始，名称可以留空；会话显示首条消息、回答和工具结果", async () => {
   const user = userEvent.setup(); mount();
@@ -85,4 +91,99 @@ test("标题完成后页面自动刷新名称，已经创建的空会话可以�
   await user.click(screen.getByRole("button", { name: "以当前名称作为问题开始研究" }));
   await screen.findByText("已经开始研究并取得公开证据。");
   expect(client.chat.mock.calls[0][0]).toMatchObject({ sessionId: id, message: "Agent 近期进展" });
+});
+
+test("结果版本、来源引用行号、导出与关联研究可从阅读区域完成", async () => {
+  const user = userEvent.setup();
+  const answer = (id: string, text: string) => ({ id, role: "assistant", finished: true, blocks: [{ index: 0, channel: "text", text }] });
+  client.results.mockResolvedValue({ sessionId: id, context: { purpose: "核对证据" }, model: { source: "personal", modelId: "test", providerId: "test" }, messages: [answer("m1", "旧结论 m1:L42"), answer("m3", "最新结论")], materials: [{ material_id: "m1", kind: "source", title: "原始记录", url: "https://example.com/record" }], tools: [], run: null });
+  client.material.mockResolvedValue({ title: "原始记录", citation: "m1:L42", lines: [{ line: 42, text: "引用所在原文" }], next_line: null, kind: "source", indexed_text: "full", published_at: "2026-12-10", retrieved_at: "2026-12-13" });
+  client.exportResearch.mockResolvedValue(new Blob(["report"]));
+  vi.stubGlobal("URL", class extends URL { static createObjectURL() { return "blob:test"; } static revokeObjectURL() {} });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  mount(`/research/${id}`);
+  expect(await screen.findByText("最新结论")).toBeTruthy();
+  await user.selectOptions(screen.getByLabelText("结果与版本"), "answer:m1");
+  await user.click(screen.getByRole("button", { name: "下载 Markdown" }));
+  await waitFor(() => expect(client.exportResearch).toHaveBeenCalledWith(id, "markdown", "m1"));
+  await user.click(screen.getByRole("button", { name: "m1:L42" }));
+  expect(await screen.findByText(/引用所在原文/)).toBeTruthy();
+  expect(client.material).toHaveBeenCalledWith(id, "m1", 42);
+  expect(screen.getByText("2026-12-10")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "结果", exact: true }));
+  expect(await screen.findByText(/旧结论/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "新建关联研究" }));
+  expect(await screen.findByLabelText("研究范围")).toHaveProperty("value", expect.stringContaining("旧结论"));
+  click.mockRestore();
+});
+
+test("研究表单和消息草稿跨页面保留，并且隔离不同账户", async () => {
+  const user = userEvent.setup(); let view = mount();
+  await user.type(screen.getByLabelText("研究问题"), "保留的问题");
+  view.unmount(); view = mount(); expect(screen.getByLabelText("研究问题")).toHaveProperty("value", "保留的问题");
+  view.unmount(); view = mount("/new", "another-account"); expect(screen.getByLabelText("研究问题")).toHaveProperty("value", "");
+  view.unmount(); view = mount(`/research/${id}`);
+  fireEvent.change(screen.getByLabelText("研究消息"), { target: { value: "保留的补充要求" } }); view.unmount();
+  view = mount(`/research/${id}`); expect(screen.getByLabelText("研究消息")).toHaveProperty("value", "保留的补充要求");
+  view.unmount(); mount(`/research/${id}`, "another-account"); expect(screen.getByLabelText("研究消息")).toHaveProperty("value", "");
+});
+
+const running = { id: "run", prompt: "研究", startedAt: new Date().toISOString(), status: "running" as const, used: { modelRequests: 1, toolCalls: 0, calculations: 0 }, limits: {}, hardLimits: {} };
+function frame(body: EventBody, sequence = 0, snapshot = false): WebEvent { return { version: 1, sessionId: id, requestId: id, runId: "run", streamId: id, sequence, snapshot, body }; }
+test("运行中可以补充消息、选择顺序、撤回和提前处理，输入失败保留草稿", async () => {
+  const user = userEvent.setup(); let queue: object[] = [];
+  client.inputs.mockImplementation(async () => queue);
+  client.events.mockImplementation(async function* (_id, _request, options) { yield frame({ type: "snapshot", data: { phase: "begin", run: running } }, 0, true); await new Promise(resolve => options.signal.addEventListener("abort", resolve, { once: true })); });
+  client.submitInput.mockRejectedValueOnce(new Error("暂时无法保存输入")).mockImplementation(async (_id, input) => { const value = { ...input, status: "queued", runId: "run", createdAt: new Date().toISOString() }; queue = [value]; return value; });
+  client.changeInput.mockImplementation(async (_id, requestId, action) => { queue = []; return { requestId, status: action === "cancel" ? "cancelled" : "queued" }; });
+  mount(`/research/${id}`); fireEvent.change(screen.getByLabelText("研究消息"), { target: { value: "补充一个来源" } });
+  await user.selectOptions(screen.getByLabelText("处理顺序"), "followUp");
+  await user.click(screen.getByRole("button", { name: "发送", exact: true }));
+  expect(await screen.findByText("暂时无法保存输入")).toBeTruthy(); expect(screen.getByLabelText("研究消息")).toHaveProperty("value", "补充一个来源");
+  await user.click(screen.getByRole("button", { name: "发送", exact: true }));
+  await screen.findByRole("button", { name: "提前处理" });
+  expect(client.submitInput.mock.calls[0][1]).toEqual(client.submitInput.mock.calls[1][1]);
+  expect(screen.getByLabelText("研究消息")).toHaveProperty("value", "");
+  await user.click(screen.getByRole("button", { name: "提前处理" }));
+  await waitFor(() => expect(client.changeInput).toHaveBeenCalledWith(id, client.submitInput.mock.calls[1][1].requestId, "promote"));
+  fireEvent.change(screen.getByLabelText("研究消息"), { target: { value: "撤回此消息" } }); await user.click(screen.getByRole("button", { name: "发送", exact: true }));
+  await user.click(await screen.findByRole("button", { name: "撤回" }));
+  await waitFor(() => expect(client.changeInput.mock.calls.at(-1)?.[2]).toBe("cancel"));
+});
+
+test("阅读早期内容时保持位置，工具完成后保留展开状态", async () => {
+  const user = userEvent.setup(); let advance!: () => void;
+  client.events.mockImplementation(async function* (_id, _request, options) {
+    yield frame({ type: "snapshot", data: { phase: "begin", run: running } }, 0, true);
+    yield frame({ type: "tool.start", data: { id: "tool", name: "search_web", status: "running" } }, 1);
+    await new Promise<void>(resolve => { advance = resolve; });
+    yield frame({ type: "tool.end", data: { id: "tool", name: "search_web", status: "completed", result: "取得来源" } }, 2);
+    await new Promise(resolve => options.signal.addEventListener("abort", resolve, { once: true }));
+  });
+  const view = mount(`/research/${id}`); await screen.findByText("搜索公开资料");
+  const viewport = view.container.querySelector(".pi-messages") as HTMLDivElement;
+  Object.defineProperties(viewport, { scrollHeight: { value: 1200 }, clientHeight: { value: 300 } }); viewport.scrollTop = 75; fireEvent.scroll(viewport);
+  await act(async () => { advance(); });
+  expect(await screen.findByText("取得来源")).toBeTruthy(); expect(viewport.scrollTop).toBe(75);
+  expect(screen.getByText("搜索公开资料").closest("details")).toHaveProperty("open", true);
+  await user.click(screen.getByRole("button", { name: "查看最新进展" })); expect(viewport.scrollTop).toBe(1200);
+});
+
+test("正文引用可点击，代码与普通链接保持 Markdown 含义", async () => {
+  const open = vi.fn(), user = userEvent.setup();
+  render(<Markdown text={'依据 m2:L18-L20。`m3:L2` [已有链接 m4:L1](https://example.com)\n\n```text\nm5:L6\n```'} openMaterial={open} />);
+  await user.click(screen.getByRole("button", { name: "m2:L18-L20" })); expect(open).toHaveBeenCalledWith("m2", 18);
+  expect(screen.queryByRole("button", { name: "m3:L2" })).toBeNull();
+  expect(within(screen.getByRole("link")).queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("button", { name: "m5:L6" })).toBeNull();
+});
+
+test("阅读区域更新时，已经按下的材料引用仍能完成点击", async () => {
+  const open = vi.fn(), user = userEvent.setup();
+  const view = render(<Markdown text="依据 m1:L2。" openMaterial={open} />);
+  const target = screen.getByRole("button", { name: "m1:L2" });
+  await user.pointer({ keys: "[MouseLeft>]", target });
+  view.rerender(<Markdown text="依据 m1:L2。" openMaterial={open} />);
+  await user.pointer({ keys: "[/MouseLeft]", target: screen.getByRole("button", { name: "m1:L2" }) });
+  expect(open).toHaveBeenCalledWith("m1", 2);
 });

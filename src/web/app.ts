@@ -4,13 +4,14 @@ import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import { fastifySSE } from "@fastify/sse";
 import { z } from "zod";
-import { CancelSchema, ChatSchema, ConnectionDraftSchema, CreateSessionSchema, StartResearchSchema, DecisionSchema, DiscoverySchema, Id, PreferencesSchema, ResumeSchema } from "@consensus/web-contracts";
+import { CancelSchema, ChatSchema, ConnectionDraftSchema, CreateSessionSchema, StartResearchSchema, DecisionSchema, DiscoverySchema, Id, InputSchema, PreferencesSchema, ResumeSchema } from "@consensus/web-contracts";
 import { OwnerId } from "../models/types.js";
 import type { ResearchSessionService } from "../sessions/service.js";
 import { WebCoordinator, type RunOptions, type WebModels } from "./coordinator.js";
 import { publicError, WebError } from "./errors.js";
 import type { RunStream } from "./events.js";
 import type { WebStore } from "./store.js";
+import { exportResearch } from "./exports.js";
 
 export interface Identity { ownerId: string }
 /** 由宿主验证登录凭据，返回数据库使用的稳定用户 UUID。 */
@@ -133,6 +134,18 @@ export async function createWebApp(options: WebAppOptions) {
     api.post("/research", async (request, reply) => reply.code(201).send(await coordinator.startResearch(identity(request).ownerId, StartResearchSchema.parse(request.body))));
     api.get("/sessions/:sessionId", request => coordinator.view(scope(request)));
     api.get("/sessions/:sessionId/messages", request => coordinator.history(scope(request)));
+    api.get("/sessions/:sessionId/results", request => coordinator.results(scope(request)));
+    api.get("/sessions/:sessionId/inputs", request => coordinator.inputs(scope(request)));
+    api.post("/sessions/:sessionId/inputs", request => coordinator.submitInput(scope(request), InputSchema.parse(request.body)));
+    api.put("/sessions/:sessionId/inputs/:inputId", request => {
+      const { inputId } = SessionParams.extend({ inputId: Id }).parse(request.params);
+      return coordinator.changeInput(scope(request), inputId, z.strictObject({ action: z.enum(["cancel", "promote"]) }).parse(request.body).action);
+    });
+    api.get("/sessions/:sessionId/export", async (request, reply) => {
+      const { format, messageId } = z.strictObject({ format: z.enum(["markdown", "json", "csv"]), messageId: z.string().regex(/^m[0-9]+$/).optional() }).parse(request.query);
+      const data = exportResearch(await coordinator.results(scope(request)), await coordinator.workspace(scope(request)), format, messageId);
+      return reply.type(data.type).header("Content-Disposition", `attachment; filename="${data.name}"`).send(data.body);
+    });
     api.get("/sessions/:sessionId/events", { sse: "manual" }, async (request, reply) => {
       const { requestId } = z.strictObject({ requestId: Id.optional() }).parse(request.query);
       await sendStream(reply, await coordinator.events(scope(request), requestId));
@@ -164,6 +177,10 @@ export async function createWebApp(options: WebAppOptions) {
     });
     api.get("/sessions/:sessionId/materials", async request => {
       const input = MaterialQuery.parse(request.query), workspace = await coordinator.workspace(scope(request));
+      if (/^m[1-9][0-9]*$/.test(input.query.trim())) {
+        const item = workspace.exportRecoveryState().materials.find(item => item.id === input.query.trim() && (!input.kind || item.kind === input.kind));
+        return { matches: item && input.offset === 0 ? [{ ...workspace.describe(workspace.get(item.id)), line: 1, excerpt: item.text.slice(0, 1000) }] : [], total: item ? 1 : 0, next_offset: null, search_scope: "材料编号" };
+      }
       return workspace.search(input.query, input.kind, input.offset, input.limit);
     });
     api.get("/sessions/:sessionId/materials/:materialId", async request => {
@@ -172,10 +189,9 @@ export async function createWebApp(options: WebAppOptions) {
     });
     api.get("/sessions/:sessionId/materials/:materialId/download", async (request, reply) => {
       const workspace = await coordinator.workspace(scope(request)), material = workspace.get(MaterialParams.parse(request.params).materialId);
-      if (!material.file) throw new WebError("FILE_NOT_FOUND", "该材料没有可下载文件。", 404);
-      const bytes = await workspace.readFile(material);
+      const bytes = material.file ? await workspace.readFile(material) : Buffer.from(material.text);
       // 始终下载，文件内容不会以本站网页执行；对象存储路径保留在服务端。
-      const filename = encodeURIComponent(material.file.name).replaceAll("'", "%27");
+      const filename = encodeURIComponent(material.file?.name ?? `${material.id}.${material.kind === "note" ? "md" : "txt"}`).replaceAll("'", "%27");
       return reply.header("Content-Type", "application/octet-stream").header("Content-Disposition", `attachment; filename="download"; filename*=UTF-8''${filename}`)
         .header("Content-Length", bytes.byteLength).send(Buffer.from(bytes));
     });

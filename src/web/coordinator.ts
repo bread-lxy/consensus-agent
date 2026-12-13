@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { ApprovalSchema, RunSchema, type CreateSessionInput, type RunView, type SessionView, type ToolView } from "@consensus/web-contracts";
+import { ApprovalSchema, RunSchema, type CreateSessionInput, type ResearchInput, type ResearchResults, type RunView, type SessionView } from "@consensus/web-contracts";
 import type { ModelService } from "../models/service.js";
 import type { ResolvedConnection } from "../models/types.js";
 import type { FileScope } from "../research/file-store.js";
@@ -9,7 +9,8 @@ import { ResearchWorkspace } from "../research/workspace.js";
 import type { ResearchSession, ResearchSessionService } from "../sessions/service.js";
 import type { RunLimits, StoredSession } from "../sessions/types.js";
 import { publicError, WebError } from "./errors.js";
-import { publicMessage, redactor, RunStream } from "./events.js";
+import { historyTools, publicMessage, redactor, RunStream } from "./events.js";
+import { WebInputs } from "./inputs.js";
 import type { ModelBinding, WebRequest, WebStore } from "./store.js";
 import type { StartResearchInput, StartedResearch } from "@consensus/web-contracts";
 import { WebTitles } from "./titles.js";
@@ -19,7 +20,7 @@ export interface RunOptions { limits?: RunLimits; hardLimits?: RunLimits }
 type Command = { kind: "chat"; message: string } | { kind: "resume"; runId: string } | { kind: "compact" };
 interface Active {
   request: WebRequest; ready: Promise<RunStream>; task: Promise<void>; handle?: ResearchSession;
-  stream?: RunStream; cancelled: boolean;
+  stream?: RunStream; inputs?: WebInputs; cancelled: boolean;
 }
 const cwd = fileURLToPath(new URL("../../", import.meta.url));
 const key = (scope: FileScope) => JSON.stringify([scope.ownerId, scope.sessionId]);
@@ -90,6 +91,7 @@ export class WebCoordinator {
     this.creating.set(id, { fingerprint, task }); return task;
   }
   private async createAndStart(ownerId: string, input: StartResearchInput, fingerprint: string): Promise<StartedResearch> {
+    if (input.parentSessionId) await this.load({ ownerId, sessionId: input.parentSessionId });
     let saved = await this.store.createdResearch(ownerId, input.requestId);
     if (saved && saved.fingerprint !== fingerprint) throw new WebError("REQUEST_CONFLICT", "相同 requestId 不能用于不同内容。", 409);
     if (!saved) {
@@ -97,7 +99,7 @@ export class WebCoordinator {
       this.available();
       const handle = await this.research.create(selected, input.context);
       try {
-        await this.store.bind(handle.scope, binding(selected), { requestId: input.requestId, fingerprint, question: input.question, title: input.title });
+        await this.store.bind(handle.scope, binding(selected), { requestId: input.requestId, fingerprint, question: input.question, title: input.title, parentSessionId: input.parentSessionId });
         saved = { sessionId: handle.scope.sessionId, fingerprint };
       } finally { await handle.close(); }
     }
@@ -117,18 +119,41 @@ export class WebCoordinator {
   }
   async history(scope: FileScope) {
     const { stored } = await this.load(scope);
-    return messages(stored).flatMap((value, index) => { const result = publicMessage(value, `h${index}`); return result ? [result] : []; });
+    return messages(stored).flatMap((value, index) => { const result = publicMessage(value, `m${index}`); return result ? [result] : []; });
+  }
+  async results(scope: FileScope): Promise<ResearchResults> {
+    const { stored, bound } = await this.load(scope), workspace = await this.workspace(scope);
+    return { sessionId: scope.sessionId, context: stored.researchContext,
+      model: { source: bound.source, modelId: bound.modelId, providerId: bound.providerId }, parentSessionId: await this.store.parent(scope),
+      messages: await this.history(scope), tools: historyTools(messages(stored), await this.research.options.store.operations(scope)),
+      run: (await this.view(scope)).run, materials: workspace.exportRecoveryState().materials.map(item => workspace.describe(workspace.get(item.id))) };
+  }
+  async inputs(scope: FileScope) {
+    await this.load(scope);
+    const active = this.active.get(key(scope));
+    return active?.inputs ? structuredClone(active.inputs.values) : (await this.store.inputs(scope)).map(value => ({ ...value, status: value.status === "queued" ? "interrupted" as const : value.status }));
+  }
+  async submitInput(scope: FileScope, input: ResearchInput) {
+    this.available(); await this.load(scope);
+    const active = this.active.get(key(scope));
+    if (active) await active.ready;
+    if (active?.inputs && !active.cancelled) return active.inputs.add(input);
+    const previous = (await this.store.inputs(scope)).find(value => value.requestId === input.requestId);
+    if (previous && previous.message === input.message && (previous.originalPriority ?? previous.priority) === input.priority) return { ...previous, status: previous.status === "queued" ? "interrupted" as const : previous.status };
+    throw new WebError("RUN_NOT_ACTIVE", "当前处理已结束，请重新发送消息。", 409);
+  }
+  async changeInput(scope: FileScope, inputId: string, action: "cancel" | "promote") {
+    this.available(); await this.load(scope);
+    const active = this.active.get(key(scope));
+    if (!active?.inputs || active.cancelled) throw new WebError("RUN_NOT_ACTIVE", "当前处理已结束，未投递的文本仍保留在消息记录中。", 409);
+    return active.inputs.change(inputId, action);
   }
   private async snapshot(scope: FileScope, request?: WebRequest) {
     const { stored } = await this.load(scope);
     const view = await this.view(scope);
     const run = recoveredRun(request?.run ?? stored.run);
     const operations = await this.research.options.store.operations(scope);
-    const tools: ToolView[] = operations.filter(operation => operation.runId === run?.id).map(operation => ({
-      id: operation.toolCallId, name: operation.toolName,
-      status: operation.status === "succeeded" ? "completed" : operation.status === "started" ? "unknown" : operation.status,
-      result: operation.error,
-    }));
+    const tools = historyTools(messages(stored), operations);
     const stream = new RunStream(scope.sessionId, request?.requestId ?? null);
     stream.seed(messages(stored), run, view.approvals, tools, view.notices);
     stream.finish(request ? request.status === "active" ? "interrupted" : request.status : run?.status === "running" ? "interrupted" : run?.status ?? "completed", run, request?.error);
@@ -185,7 +210,10 @@ export class WebCoordinator {
       const stream = entry.stream = new RunStream(request.sessionId, request.requestId, redactor([selected.apiKey]), Boolean(selected.connection.profile.pricing));
       stream.seed(handle.session.sessionManager.getBranch().flatMap(item => item.type === "message" ? [item.message] : []),
         handle.status.run ?? null, (await handle.pendingApprovals()).map(value => ApprovalSchema.parse(value)), [], handle.status.notices);
-      unsubscribe = handle.subscribe(event => stream.observe(event));
+      entry.inputs = new WebInputs(request, (await this.store.inputs(request)).map(value => ({ ...value, status: value.status === "queued" ? "interrupted" : value.status })),
+        this.store, handle.session, () => handle.status.run?.status === "running" ? handle.status.run.id : undefined,
+        () => stream.notice("inputs", "补充消息状态暂时无法保存，请检查消息记录。"));
+      unsubscribe = handle.subscribe(event => { stream.observe(event); if (event.type === "pi") entry.inputs?.observe(event.event); });
       const options = command.kind === "chat" ? await this.runOptions(request.ownerId) : {};
       this.available();
       if (entry.cancelled) throw new WebError("RUN_CANCELLED", "请求已取消。", 409);
@@ -208,6 +236,7 @@ export class WebCoordinator {
       if (!entry.stream) ready.reject(error);
       else ready.resolve(entry.stream);
     } finally {
+      await entry.inputs?.close().catch(() => entry.stream?.notice("inputs", "部分补充消息的保存状态未确认，请重新连接查看。"));
       // close 会等待原有检查点及审计处理完成，再释放执行租约。
       try { await entry.handle?.close(); } catch { entry.stream?.notice("checkpoint", "关闭时未能确认全部状态已保存。" ); }
       unsubscribe?.();

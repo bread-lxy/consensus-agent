@@ -8,7 +8,7 @@ export interface SessionSummary { sessionId: string; title: string; archived: bo
 export interface Page<T> { items: T[]; nextOffset: number | null }
 export interface ModelImport { id: string; name: string; draft: ConnectionDraft | null; issue: string | null; importedAt: string | null }
 export interface LegacySummary { id: string; title: string; status: string; createdAt: string }
-export interface LegacyEntity { id: string; kind: string; title: string; content: string; url?: string }
+export interface LegacyEntity { id: string; kind: string; title: string; content: string; url?: string; details?: Record<string, unknown> }
 export interface LegacyDetail extends LegacySummary { question: string; reportMarkdown: string; entities: LegacyEntity[]; nextOffset: number | null }
 export const SessionMetadataSchema = z.strictObject({ title: z.string().trim().min(1).max(160).optional(), archived: z.boolean().optional() });
 export const Id = z.uuid().transform(value => value.toLowerCase());
@@ -42,6 +42,7 @@ export const CreateSessionSchema = z.strictObject({ selection: ModelSelectionSch
 export type CreateSessionInput = z.infer<typeof CreateSessionSchema>;
 export const StartResearchSchema = CreateSessionSchema.extend({
   requestId: Id, question: z.string().trim().min(1).max(120000), title: z.string().trim().min(1).max(160).optional(),
+  parentSessionId: Id.optional(),
 });
 export type StartResearchInput = z.infer<typeof StartResearchSchema>;
 export interface StartedResearch { sessionId: string; requestId: string }
@@ -67,12 +68,13 @@ export type ApprovalView = z.infer<typeof ApprovalSchema>;
 export const ApiErrorSchema = z.object({ code: z.string(), message: z.string(), requestId: z.string() });
 export type ApiErrorBody = z.infer<typeof ApiErrorSchema>;
 export const BlockSchema = z.object({ index: z.number().int().nonnegative(), channel: z.enum(["text", "thinking"]), text: z.string() });
-export const MessageSchema = z.object({ id: z.string(), role: z.enum(["user", "assistant"]), blocks: z.array(BlockSchema), finished: z.boolean(), error: z.string().optional() });
+export const MessageSchema = z.object({ id: z.string(), role: z.enum(["user", "assistant"]), blocks: z.array(BlockSchema), finished: z.boolean(), error: z.string().optional(), timestamp: z.number().optional(), hasTools: z.boolean().optional() });
 export type MessageView = z.infer<typeof MessageSchema>;
 export const CalculationSchema = z.object({ material_id: z.string(), execution: z.string(), files_status: z.string(),
   output_files: z.array(z.object({ name: z.string(), status: z.string(), material_id: z.string().optional(), reason: z.string().optional() })),
   cleanup: z.string(), cleanup_error: z.string().optional(), error: z.string().optional(), finished: z.boolean() });
 export const ToolSchema = z.object({ id: z.string(), name: z.string(), status: z.enum(["running", "completed", "failed", "unknown"]),
+  afterMessageId: z.string().optional(),
   progress: z.object({ phase: z.string(), message: z.string() }).optional(), result: z.string().optional(), truncated: z.boolean().optional(),
   durationMs: z.number().optional(), calculation: CalculationSchema.optional() });
 export type ToolView = z.infer<typeof ToolSchema>;
@@ -103,6 +105,16 @@ export interface PublicConnection {
   enabled: boolean; verifiedAt: string; createdAt: string; updatedAt: string; keyConfigured: boolean;
 }
 export interface SessionView { sessionId: string; run: RunView | null; notices: Record<string, string>; approvals: ApprovalView[] }
+export const InputSchema = z.strictObject({ requestId: Id, message: z.string().trim().min(1).max(120000), priority: z.enum(["steer", "followUp"]) });
+export type ResearchInput = z.infer<typeof InputSchema>;
+export interface QueuedInput extends ResearchInput { runId: string; createdAt: string; originalPriority?: ResearchInput["priority"]; status: "queued" | "delivered" | "cancelled" | "interrupted" }
+export interface ResearchDetails {
+  context: z.infer<typeof ResearchContextSchema>; model: { source: "personal" | "trial"; modelId: string; providerId: string };
+  parentSessionId?: string;
+}
+export interface ResearchResults extends ResearchDetails {
+  sessionId: string; messages: MessageView[]; tools: ToolView[]; run: RunView | null; materials: MaterialDescription[];
+}
 export interface ModelPreset { id: string; name: string; api: PublicConnection["api"]; regions: { id: string; name: string; providerId: string; baseUrl: string; models: { id: string; name: string; profile: PublicConnection["profile"] }[] }[] }
 export type JsonValue = z.infer<ReturnType<typeof z.json>>;
 export type DiscoveryInput = z.infer<typeof DiscoverySchema>;
