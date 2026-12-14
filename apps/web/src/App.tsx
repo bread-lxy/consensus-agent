@@ -1,11 +1,11 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Plus, Settings, Archive, History } from "lucide-react";
+import { BookOpen, Plus, Settings, Archive, History, ChartNoAxesCombined } from "lucide-react";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, client } from "./api";
 import { AccountContext } from "./account";
 import { AuthPage } from "./AuthPage";
-import { ShellLayout } from "./layout";
+import { ShellLayout, useMedia } from "./layout";
 import { ErrorNotice, Loading } from "./components";
 import { informationCutoff as cutoffValue, localDateTime, messageOf } from "./model";
 import { AccountMenu } from "./AccountMenu";
@@ -18,7 +18,11 @@ import { ResearchList } from "./ResearchList";
 import { LegacyResearch } from "./legacy";
 import { useDraft } from "./drafts";
 
+const Evaluations = lazy(() => import("./evaluations/Evaluations").then(module => ({ default: module.Evaluations })));
+
 export function App() {
+  const mobile = useMedia("screen and (max-width: 900px)");
+  const evaluationLink = <NavLink to="/evaluations"><ChartNoAxesCombined size={17} />研究评测</NavLink>;
   const queries = useQueryClient();
   const location = useLocation();
   const clearAccount = () => {
@@ -42,13 +46,13 @@ export function App() {
   return <AccountContext value={account}><ShellLayout key={account.id} sidebar={<aside className="pi-sidebar sidebar">
     <Link className="pi-brand" to="/"><span className="brand-mark">c<span>·</span></span>Consensus</Link>
     <Link className="button button-primary" to="/new"><Plus size={17} />新建研究</Link>
-    <nav aria-label="工作区导航"><NavLink to="/" end><BookOpen size={17} />研究会话</NavLink><NavLink to="/archive"><Archive size={17} />已归档</NavLink><NavLink to="/history"><History size={17} />历史研究</NavLink><NavLink to="/models"><Settings size={17} />模型设置</NavLink><NavLink to="/preferences"><Settings size={17} />表达偏好</NavLink><NavLink to="/tools"><Settings size={17} />研究工具</NavLink><NavLink to="/guide"><BookOpen size={17} />使用说明</NavLink></nav>
+    <nav aria-label="工作区导航"><NavLink to="/" end><BookOpen size={17} />研究会话</NavLink>{mobile && evaluationLink}<NavLink to="/archive"><Archive size={17} />已归档</NavLink><NavLink to="/history"><History size={17} />历史研究</NavLink><NavLink to="/models"><Settings size={17} />模型设置</NavLink><NavLink to="/preferences"><Settings size={17} />表达偏好</NavLink><NavLink to="/tools"><Settings size={17} />研究工具</NavLink>{!mobile && evaluationLink}<NavLink to="/guide"><BookOpen size={17} />使用说明</NavLink></nav>
     <div id="sidebar-network" className="sidebar-network" /><div className="pi-account"><span>{account.username}</span><AccountMenu logout={() => logout.mutate()} pending={logout.isPending} /></div>{logout.isError && <ErrorNotice message={messageOf(logout.error)} />}
   </aside>}><main className="pi-main">
     {health.data?.ready !== true ? <div className="pi-wait"><Loading label="服务正在启动或发布交接，保存的研究仍然保留…" />{health.isError && <ErrorNotice message={messageOf(health.error)} retry={() => void health.refetch()} />}</div> : health.data.protocolVersion !== 1 ? <ErrorNotice message="网页与服务版本不一致，请重新加载网页。" /> : <Routes>
       <Route path="/" element={<ResearchList />} /><Route path="/archive" element={<ResearchList archived />} /><Route path="/new" element={<NewResearch />} />
       <Route path="/research/:sessionId" element={<Research />} /><Route path="/history" element={<LegacyResearch />} /><Route path="/history/:taskId" element={<LegacyResearch />} />
-      <Route path="/models" element={<ModelSettings />} /><Route path="/preferences" element={<Preferences />} /><Route path="/tools" element={<ResearchTools />} /><Route path="/guide" element={<UsageGuide />} /><Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="/models" element={<ModelSettings />} /><Route path="/preferences" element={<Preferences />} /><Route path="/tools" element={<ResearchTools />} /><Route path="/evaluations/:runId?" element={<Suspense fallback={<Loading label="正在加载评测…" />}><Evaluations /></Suspense>} /><Route path="/guide" element={<UsageGuide />} /><Route path="*" element={<Navigate to="/" replace />} />
     </Routes>}
   </main></ShellLayout></AccountContext>;
 }
