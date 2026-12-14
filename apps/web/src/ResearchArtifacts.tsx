@@ -52,7 +52,7 @@ function assessmentLabel(passed: boolean) {
 
 function phaseLabel(bundle: ResearchBundle) {
   const phase = bundle.task.phase.toLowerCase();
-  const discussionPhases: Record<string, string> = { waiting_scope: "等待确定研究方向", waiting_focus: "等待选择验证重点", survey: "研究范围", evidence: "证据资料", verify: "待验证判断", complete: "报告与核查" };
+  const discussionPhases: Record<string, string> = { waiting_scope: "等待确定研究方向", waiting_focus: "等待选择验证重点", survey: "研究范围", evidence: "证据资料", verify: "待验证判断", report: "报告与核查", complete: "报告与核查" };
   if (discussionPhases[phase]) return discussionPhases[phase];
   if (
     bundle.task.reportMarkdown.trim() ||
@@ -425,4 +425,3 @@ export function DeliveryLink({
     </button>
   );
 }
-

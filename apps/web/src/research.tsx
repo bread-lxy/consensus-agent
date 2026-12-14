@@ -176,9 +176,9 @@ function ResearchSession({ id }: { id: string }) {
         </div>
       </form>
     </>} result={<><header className="pi-heading"><h2>{panel === "materials" ? "研究材料" : "研究结果"}</h2><button aria-label="关闭阅读区域" onClick={() => showPanel("closed")}><X size={18} /></button></header>
-      {panel !== "materials" && state.tools.filter(tool => tool.status === "running" && tool.preview).map(tool => <section key={tool.id} className="pi-live-draft" aria-label="正在形成的研究草稿"><span className="eyebrow">正在形成的研究草稿 · 尚未保存</span><h3>{tool.preview!.title}</h3><Markdown text={tool.preview!.content} sessionId={id} openMaterial={openMaterial} /></section>)}
+      {panel !== "materials" && state.tools.filter(tool => tool.status === "running" && tool.preview).map(tool => <section key={tool.id} className="pi-live-draft" aria-label="正在形成的研究草稿"><span className="eyebrow">正在形成的研究草稿 · 尚未保存</span>{!tool.preview!.content.trimStart().startsWith("# ") && <h3>{tool.preview!.title}</h3>}<Markdown text={tool.preview!.content} sessionId={id} openMaterial={openMaterial} /></section>)}
       {panel === "materials" ? <Materials sessionId={id} selected={params.get("material")} line={Math.max(1, Number(params.get("line")) || 1)} select={openMaterial} busy={busy} />
-        : <ResultPanel discussion={discussion} sessionId={id} title={meta.data?.title ?? "研究"} selected={params.get("result") ?? ""} select={value => setParams(current => { const next = new URLSearchParams(current); next.set("result", value); return next; })} openMaterial={openMaterial} quote={quote} />}
+        : <ResultPanel reporting={network.stage === "report"} discussion={discussion} sessionId={id} title={meta.data?.title ?? "研究"} selected={params.get("result") ?? ""} select={value => setParams(current => { const next = new URLSearchParams(current); next.set("result", value); return next; })} openMaterial={openMaterial} quote={quote} />}
     </>} />
   </section>;
 }

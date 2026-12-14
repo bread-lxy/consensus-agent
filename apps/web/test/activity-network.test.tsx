@@ -36,4 +36,7 @@ test("两轮讨论的等待优先于已完成运行，证据阶段不误显示�
   expect(focus.task.phase).toBe("hypotheses"); expect(focus.stageStatuses[3]).toBe("waiting");
   const evidence = projectPiNetwork({ ...base, busy: true, waiting: false, discussion: { version: 2, phase: "evidence" } });
   expect(evidence.task.phase).toBe("evidence"); expect(evidence.stageStatuses[1]).toBe("active"); expect(evidence.stageStatuses[4]).toBe("idle");
+  const writing = projectPiNetwork({ ...base, busy: true, waiting: false, discussion: { version: 3, phase: "verify" },
+    tools: [{ id: "draft", name: "save_report", status: "running", preview: { title: "核查", content: "# 核查" } }] });
+  expect(writing.stage).toBe("report"); expect(writing.stageStatuses[4]).toBe("active"); expect(writing.stageStatuses[3]).not.toBe("active");
 });
