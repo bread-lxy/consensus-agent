@@ -34,7 +34,9 @@ PostgreSQL 保存账户、加密模型配置、会话历史、材料索引、运
 | `src/web/index.ts`、`lifecycle.ts` | 服务组装、启动迁移、健康/就绪检查与 Render 新旧实例交接 |
 | `packages/web-contracts`、`packages/web-client` | 共享输入/事件结构、SSE 解析、GET 重连与界面状态投影 |
 | `apps/web/` | 登录、研究列表、流式对话、工具卡片、审批、材料、模型设置、偏好和旧研究 |
-| `migrations/001…010`、`src/web/migrations.ts` | 串行幂等迁移；新增 Web 表、研究提交编号、标题恢复、账户工具配置、补充输入、关联会话与压缩后请求交接，保留旧业务表 |
+| `src/sessions/dialogue.ts`、`src/web/discussion.ts` | 互动研究的方向与验证讨论、用户确认、版本校验和累计预算 |
+| `apps/web/src/ResearchConversation.tsx`、`DiscussionPanel.tsx` | 实时检索记录、来源、可收起的讨论面板、研究计划编辑和多项验证选择 |
+| `migrations/001…011`、`src/web/migrations.ts` | 串行幂等迁移；新增 Web 表、研究提交编号、标题恢复、账户工具配置、补充输入、关联会话、压缩后请求交接与讨论状态，保留旧业务表 |
 | `src/web/prepare.ts` | 发布时使用所有者连接完成迁移与旧模型准备；生产运行账号仅有业务读写权限 |
 | `Dockerfile`、`render.yaml` | Node.js 24 构建、生产依赖、非 root 入口、单执行实例及资源配置 |
 | `.github/workflows/ci.yml`、`pages.yml` | 回归检查、构建并发布固定 SHA 计算镜像，匹配后端提交后发布 Pages |
@@ -49,7 +51,9 @@ PostgreSQL 保存账户、加密模型配置、会话历史、材料索引、运
 
 结果分区使用旧版总览卡片与导航；节点图直接恢复 `986f902` 的原组件与完整 CSS，保留节点位置、18 个外围节点、颜色、动画、鼠标位移、悬停标签及聚焦交互。`PiActivityNetwork.tsx` 与 `activity-network-model.ts` 单独转换 Pi 数据；组件仅增加真实阶段状态输入，不推断未发生的研究步骤。`src/web/results.ts` 使用 Markdown 解析器从保存的回答与笔记提取章节，来源文件不进入报告版本。迁移 007 为旧体验标题补充生成状态，重新打开研究时生成主题标题，手动名称保持原样。
 
-完整功能对应与验证范围见 [Web 迁移功能核查](web-migration-audit.md)。2026-12-13 补齐结果版本阅读、引用材料定位、完整记录与证据导出、补充消息队列、草稿保存、阅读位置、关联研究及旧研究完整字段。Pi 的研究提示词和运行控制保持原样；`save_note` 增加经用户确认的成果格式，供旧版页面读取。
+完整功能对应与验证范围见 [Web 迁移功能核查](web-migration-audit.md)。2026-12-13 补齐结果版本阅读、引用材料定位、完整记录与证据导出、补充消息队列、草稿保存、阅读位置、关联研究及旧研究完整字段。`save_note` 支持结构化成果，供研究结果各分区读取。
+
+2026-12-14 网页新建研究默认采用互动模式，可以选择自主研究。运行中的用户说明、检索关键词、来源链接和报告草稿通过原事件流发送。互动研究在确认方向、选择验证重点时分别等待用户回复，释放 Pi 会话和执行连接。数据库迁移 `011_web_discussion.sql` 必须先于后端发布，已有会话无需补写讨论记录。详细行为见 [Web 流式状态与压缩消息交接](web-streaming-reliability.md)。
 
 新增文件：`src/web/inputs.ts` 保存补充消息并调用 Pi 原生队列，`src/web/exports.ts` 生成导出，`migrations/006_web_workflow.sql` 保存输入及关联关系；网页 `results.tsx`、`materials.tsx`、`material-markdown.ts`、`drafts.ts` 分别处理结果、材料、引用和草稿。
 

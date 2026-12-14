@@ -77,10 +77,10 @@ test("新建模型默认设置失败后重试不会创建第二个连接", async
 
 test("研究列表显示原问题、截止时间与全量计数，并向服务端传递搜索和状态", async () => {
   const user = userEvent.setup();
-  client.sessions.mockResolvedValue({ items: [{ sessionId: id, title: "生成的主题标题", question: "需要核查的研究原问题", status: "completed", informationCutoff: "2026-12-12T00:00:00Z", updatedAt: "2026-12-13T00:00:00Z" }], nextOffset: 30, total: 61, activeCount: 3, matchedTotal: 61 });
+  client.sessions.mockResolvedValue({ items: [{ sessionId: id, title: "生成的主题标题", question: "需要核查的研究原问题", status: "waiting_user", informationCutoff: "2026-12-12T00:00:00Z", updatedAt: "2026-12-13T00:00:00Z" }], nextOffset: 30, total: 61, activeCount: 3, matchedTotal: 61 });
   mount(<ResearchList />);
-  expect(await screen.findByText("需要核查的研究原问题")).toBeTruthy(); expect(screen.getByText("61 项研究 · 3 项进行中")).toBeTruthy();
-  expect(screen.getByText(/信息截止/)).toBeTruthy();
+  expect(await screen.findByText("需要核查的研究原问题")).toBeTruthy(); expect(screen.getByText("61 项研究 · 3 项进行中与等待中")).toBeTruthy();
+  expect(screen.getByText(/信息截止/)).toBeTruthy(); expect(screen.getByText("等待你的回复")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "下一页" }));
   await waitFor(() => expect(client.sessions.mock.lastCall?.[1]).toBe(30));
   await user.type(screen.getByLabelText("搜索研究任务"), "其他页问题");

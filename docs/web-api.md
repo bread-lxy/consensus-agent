@@ -70,6 +70,25 @@ await web.app.listen({ host: "127.0.0.1", port: 3001 });
 
 ## 会话与请求标识
 
+### 互动研究
+
+网页新建研究默认显式传入 `mode: "interactive"`。选择 `"autonomous"` 或旧客户端省略模式时，保留自主研究。互动模式可以通过 `searchLimit` 进一步限制整项研究累计搜索次数。初步调查最多搜索两次、读取两次原文。
+
+`snapshot` 和 `done` 中的 `discussion.phase` 依次表示初步调查（`survey`）、深入取证（`evidence`）、验证与交付（`verify`）、完成（`complete`）。每次请求的结束状态单独记录。出现 `discussion.pending` 时，本次请求已经结束，整项研究等待用户回复。此时会话列表状态为 `waiting_user`。
+
+回复通过 `POST /chat` 提交。保留 `message` 和新生成的 `requestId`，另传入 `discussion` 对象。
+
+| 字段 | 约定 |
+| --- | --- |
+| `id`、`version` | 取自当前 `pending`。过期提案返回 409，未提交讨论回复时返回 `DISCUSSION_WAITING` |
+| `action` | `revise` 继续讨论，`confirm` 确认当前选择，`finish` 仅限第二次讨论，使用已有材料完成 |
+| `selected` | 选项编号数组。方向讨论至多一项，验证讨论可以多选。自定义方向可传空数组并填写 `comment` |
+| `comment`、`plan` | 可选补充文字。只有方向讨论可以采用或编辑计划，未提交计划代表未采用 |
+
+服务端从当前提案查找选项，按用户选择、意见和实际提交的计划组装 Pi 用户消息。讨论期间普通输入框提交 `revise`。确认之后继续使用同一项研究的模型和工具预算，完成后的普通追问使用独立运行。
+
+### 请求与会话
+
 `sessionId` 表示长期保存的研究会话。`requestId` 是浏览器为一次发送、恢复或压缩生成的 UUID。用户重试同一操作时复用该标识；新操作生成新标识。数据库保存操作类型和内容摘要：相同标识、相同内容返回已接受请求的状态；相同标识、不同内容返回 `409 REQUEST_CONFLICT`。同一会话同时只能运行一个操作。
 
 新建会话时解析 Auto 或显式模型选择，保存实际连接 ID 与模型、供应商、协议、地址的摘要。后续更改默认模型不改变已有会话。密钥轮换及名称修改沿用原连接；更改模型或服务地址要求新建会话。平台体验会话继续验证原绑定模型的免费价格、能力和额度。历史和材料读取不解析模型连接，不要求用户保留可用的模型密钥。
@@ -84,7 +103,7 @@ await web.app.listen({ host: "127.0.0.1", port: 3001 });
 
 | 方法和路径 | 输入或结果 |
 |---|---|
-| `POST /research` | `{ requestId, question, title?, selection, context?, parentSessionId? }`；创建会话并提交首条问题，返回 `201 { sessionId, requestId }`；关联原研究必须属于当前账户 |
+| `POST /research` | `{ requestId, question, title?, selection, context?, parentSessionId?, mode?, searchLimit? }`；创建会话并提交首条问题，返回 `201 { sessionId, requestId }`；关联原研究必须属于当前账户 |
 | `GET /sessions?archived=false&offset=0` | 当前账户的会话列表，分页返回 `nextOffset` |
 | `GET /sessions/:sessionId/metadata` | 名称、`titleStatus`（pending/ready/failed）、归档状态和更新时间 |
 | `PUT /sessions/:sessionId/metadata` | 修改 `{ title?, archived? }`，不删除研究与文件 |
@@ -102,7 +121,7 @@ await web.app.listen({ host: "127.0.0.1", port: 3001 });
 | `POST /models/discover` | `{ input: DiscoveryInput, connectionId? }` |
 | `POST /models/test` | `{ draft, connectionId? }` |
 | `POST /sessions` | `{ selection, context? }`；返回 `SessionView` |
-| `GET /sessions/:sessionId` | 运行、审批、通知 |
+| `GET /sessions/:sessionId` | 运行、审批、通知与可选的 `discussion` |
 | `GET /sessions/:sessionId/messages` | 已保存分支中的用户和助手消息，包含压缩前历史 |
 | `GET /sessions/:sessionId/results` | 研究条件、模型公开标识、父会话、消息版本、工具历史与材料索引 |
 | `GET /sessions/:sessionId/export?format=markdown\|json\|csv&messageId=…` | 指定助手回答的 Markdown；完整记录 JSON；证据 CSV。CSV 使用成熟序列化库并防止公式执行 |
@@ -111,7 +130,7 @@ await web.app.listen({ host: "127.0.0.1", port: 3001 });
 | `PUT /sessions/:sessionId/inputs/:inputId` | `{action:"cancel"\|"promote"}`，修改尚未消费的消息 |
 | `GET /legacy/research/:taskId?kind=assessments&offset=0` | 按类型查看完整旧研究记录，保留嵌套字段和版本 |
 | `GET /legacy/research/:taskId/export?format=json\|csv` | 当前账户的旧研究完整记录或证据导出 |
-| `POST /chat` | `{ sessionId, requestId, message }`；响应 SSE |
+| `POST /chat` | `{ sessionId, requestId, message, discussion? }`；响应 SSE |
 | `GET /sessions/:sessionId/events?requestId=…` | 读取快照并订阅后续事件；`requestId` 可省略 |
 | `POST /sessions/:sessionId/resume` | `{ requestId, runId }`；响应 SSE |
 | `POST /sessions/:sessionId/compact` | `{ requestId }`；执行原生手动压缩，响应 SSE |

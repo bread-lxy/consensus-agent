@@ -478,3 +478,59 @@ test("自动研究交接后的读取失败保留新请求，停止和补充消�
   expect(client.chat).not.toHaveBeenCalled();
   expect(client.compact).not.toHaveBeenCalled();
 });
+
+const scopeDiscussion = { version: 1, phase: "survey" as const, pending: { id: "10000000-0000-4000-8000-000000000099", version: 1, kind: "scope" as const, summary: "请确认研究范围", options: [{ id: "scope-a", label: "核查工程能力", description: "从原始文档核查", recommended: true, evidenceIds: [] }] } };
+test("创建默认共同讨论，自主模式明确发送且刷新草稿仍保留", async () => {
+  const user = userEvent.setup(); let view = mount();
+  expect(screen.getByRole("radio", { name: /共同讨论/ })).toHaveProperty("checked", true);
+  await user.click(screen.getByRole("radio", { name: /自主研究/ }));
+  fireEvent.change(screen.getByLabelText("研究问题"), { target: { value: "核查研究方向" } });
+  view.unmount(); view = mount();
+  expect(screen.getByRole("radio", { name: /自主研究/ })).toHaveProperty("checked", true);
+  await user.click(screen.getByRole("button", { name: "开始研究" }));
+  await waitFor(() => expect(client.startResearch).toHaveBeenCalledTimes(1)); expect(client.startResearch.mock.calls[0][0].mode).toBe("autonomous");
+});
+
+test("刷新恢复待讨论状态，普通消息只请求继续讨论，明确确认提交结构化动作", async () => {
+  const user = userEvent.setup();
+  client.events.mockImplementation(async function* () { yield frame({ type: "snapshot", data: { phase: "begin", run: { ...running, status: "completed" }, discussion: scopeDiscussion } }, 0, true); yield frame({ type: "done", data: { status: "completed", run: { ...running, status: "completed" }, discussion: scopeDiscussion } }, 1); });
+  client.chat.mockImplementation(client.events.getMockImplementation());
+  mount(`/research/${id}`);
+  await screen.findByRole("region", { name: "第一轮讨论：确定研究方向" });
+  expect(screen.getByText("等待你的回复：确定研究方向")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("研究消息"), { target: { value: "先讨论研究对象" } });
+  await user.click(screen.getByRole("button", { name: "发送补充" }));
+  await waitFor(() => expect(client.chat).toHaveBeenCalledTimes(1));
+  expect(client.chat.mock.calls[0][0].discussion).toMatchObject({ id: scopeDiscussion.pending.id, version: 1, action: "revise", selected: [], comment: "先讨论研究对象" });
+  expect(client.submitInput).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("radio", { name: /核查工程能力/ }));
+  await user.click(screen.getByRole("button", { name: "确认方向，继续研究" }));
+  await waitFor(() => expect(client.chat).toHaveBeenCalledTimes(2));
+  expect(client.chat.mock.calls[1][0].discussion).toMatchObject({ action: "confirm", selected: ["scope-a"] });
+  expect(client.chat.mock.calls[1][0].message).toBe("我确认研究方向：核查工程能力。");
+});
+
+test("右侧草稿从恢复快照显示，保存完成后清除且不作为正式版本", async () => {
+  let finish!: () => void;
+  client.events.mockImplementation(async function* (_id, _request, options) {
+    yield frame({ type: "snapshot", data: { phase: "begin", run: running } }, 0, true);
+    yield frame({ type: "tool.progress", data: { id: "report", name: "save_report", status: "running", progress: { phase: "writing", message: "正在撰写研究报告" }, preview: { title: "研究报告草稿", content: "## 当前判断\n这些结论仍在形成。" } } }, 1, true);
+    await new Promise<void>(resolve => { finish = resolve; });
+    yield frame({ type: "tool.end", data: { id: "report", name: "save_report", status: "completed", preview: null, summary: { materialId: "m5" } } }, 2);
+    yield frame({ type: "done", data: { status: "completed", run: { ...running, status: "completed" } } }, 3);
+  });
+  mount(`/research/${id}`);
+  const preview = await screen.findByRole("region", { name: "正在形成的研究草稿" });
+  expect(within(preview).getByText("这些结论仍在形成。")).toBeTruthy(); expect(within(preview).queryByRole("button", { name: "下载 Markdown" })).toBeNull();
+  await act(async () => finish());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "正在形成的研究草稿" })).toBeNull());
+});
+
+test("异步结果到达后新增计划提醒阅读旧内容的用户，不改变当前位置", async () => {
+  const view = mount(`/research/${id}`); await waitFor(() => expect(screen.queryByRole("button", { name: "停止" })).toBeNull());
+  const viewport = view.container.querySelector(".pi-messages") as HTMLDivElement;
+  Object.defineProperties(viewport, { scrollHeight: { value: 1400 }, clientHeight: { value: 300 } }); viewport.scrollTop = 40; fireEvent.scroll(viewport);
+  const existing = queries.getQueryData<Record<string, unknown>>(["results", id])!;
+  await act(async () => { queries.setQueryData(["results", id], { ...existing, documents: [{ id: "material:m6", kind: "note", role: "response", title: "新研究计划", markdown: "计划内容", result: { kind: "plan", plan: { title: "新研究计划", objective: "核对资料", scope: "公开来源", steps: [{ id: "read", title: "读取材料", description: "核对原文" }], deliverables: ["证据记录"], constraints: [] } } }] }); });
+  await screen.findByText("新研究计划"); expect(await screen.findByRole("button", { name: "查看最新进展" })).toBeTruthy(); expect(viewport.scrollTop).toBe(40);
+});

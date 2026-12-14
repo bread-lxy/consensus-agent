@@ -9,7 +9,7 @@ import { ResearchNotebook } from "./ResearchNotebook";
 import { isReport, projectResults } from "./result-model";
 import { ResultSession } from "./result-components";
 import "./research.css";
-import type { ResearchResults, ResearchSection } from "@consensus/web-client";
+import type { DiscussionState, ResearchResults, ResearchSection } from "@consensus/web-client";
 import { client } from "./api";
 import { downloadBlob, ErrorNotice, Loading, Markdown } from "./components";
 import { messageOf } from "./model";
@@ -17,9 +17,9 @@ import { messageOf } from "./model";
 const views = { overview: "研究总览", report: "报告与版本", evidence: "证据与来源", consensus: "主要观点与分歧", hypotheses: "待验证判断", revisions: "核查结果", files: "计算与文件" };
 const noFigures: [] = [];
 type View = keyof typeof views;
-export function ResultPanel({ sessionId, title, selected, select, openMaterial, quote }: {
+export function ResultPanel({ sessionId, title, selected, select, openMaterial, quote, discussion }: {
   sessionId: string; title: string; selected: string; select: (id: string) => void;
-  openMaterial: (id: string, line?: number) => void; quote: (text: string) => void;
+  openMaterial: (id: string, line?: number) => void; quote: (text: string) => void; discussion?: DiscussionState;
 }) {
   const result = useQuery({ queryKey: ["results", sessionId], queryFn: () => client.results(sessionId) });
   const navigate = useNavigate(), [params, setParams] = useSearchParams();
@@ -41,6 +41,7 @@ export function ResultPanel({ sessionId, title, selected, select, openMaterial, 
   if (result.isPending) return <Loading />;
   if (result.isError) return <ErrorNotice message={messageOf(result.error)} retry={() => void result.refetch()} />;
   const { bundle, conversation } = projectResults(result.data, title, current);
+  if (discussion) { bundle.task.phase = discussion.pending ? `waiting_${discussion.pending.kind}` : discussion.phase; if (discussion.pending) bundle.task.status = "waiting_user"; }
   const openEvidence = (item: { id: string }) => openMaterial(item.id);
   const openDelivery = (target: string) => { if (target.startsWith("delivery:")) setParams(previous => { const next = new URLSearchParams(previous); next.set("result", target.slice(9)); next.set("view", "report"); return next; }); else show(target as View); };
   return <ResultSession value={{ sessionId, openMaterial }}><div className="pi-results artifact-panel">
