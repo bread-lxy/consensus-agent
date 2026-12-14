@@ -1,0 +1,558 @@
+[
+  {
+    "id": "d01",
+    "region": "INT",
+    "task": "supply",
+    "sector": "chips",
+    "guided": true,
+    "question": "行业简报把全球半导体全年增长预测当作各类芯片同步复苏的共识。模拟芯片厂商能否据此上调出货计划？",
+    "cutoff": "2024-06-30",
+    "sources": [
+      {
+        "title": "WSTS Spring 2024",
+        "origin": "WSTS",
+        "url": "https://www.wsts.org/76/103/WSTS-Semiconductor-Market-Forecast-Spring-2024",
+        "by": "2024-06-05",
+        "locator": "Forecast by category",
+        "excerpt": "2024 sales forecast: +16%. Memory +76.8%, logic +10.7%. Analog sales are projected to decline."
+      },
+      {
+        "title": "SIA · April sales",
+        "origin": "WSTS",
+        "url": "https://www.semiconductors.org/global-semiconductor-sales-increase-15-8-year-to-year-in-april-new-industry-forecast-projects-market-growth-of-16-0-in-2024/",
+        "by": "2024-06-06",
+        "locator": "WSTS forecast and monthly sales",
+        "excerpt": "SIA relays the WSTS forecast of 16% annual growth. April global sales rose 15.8% year over year."
+      },
+      {
+        "title": "TI 1Q24",
+        "origin": "Texas Instruments",
+        "url": "https://www.ti.com/about-ti/newsroom/news-releases/2024/2024-04-23-ti-reports-first-quarter-2024-financial-results-and-shareholder-returns.html",
+        "by": "2024-04-23",
+        "locator": "Analog revenue ($m)",
+        "excerpt": "Analog: 2,836 vs 3,289 a year earlier."
+      },
+      {
+        "title": "Micron FY24 Q3",
+        "origin": "Micron",
+        "url": "https://investors.micron.com/news/press-release/2024/Micron-Technology-Inc--Reports-Results-for-the-Third-Quarter-of-Fiscal-2024-06-26-2024/default.aspx",
+        "by": "2024-06-26",
+        "locator": "Revenue, quarter ended May 30",
+        "excerpt": "Quarterly revenue reached $6.81bn, up from $3.75bn in the comparable period."
+      }
+    ],
+    "target": {
+      "reference": false,
+      "alternative": false,
+      "numeric": "16%是全球销售金额的全年同比预测，TI 模拟业务下降约14%。",
+      "interpretation": "加权总量上涨可与部分品类下跌并存，不能据此提高模拟芯片出货计划。",
+      "baseline": "SIA 转述 WSTS，同步复苏的认同分布未知。",
+      "challenge": "存储和模拟分化已在预测中，不能再宣称这就是新发现。",
+      "contrary": "四月总额与美光增长均不能证明每个品类的销量回升。",
+      "test": "对照2024年各品类实际销售额和模拟器件出货量，若普遍转正则修正。"
+    }
+  },
+  {
+    "id": "d02",
+    "region": "INT",
+    "task": "shock",
+    "sector": "industry",
+    "guided": false,
+    "question": "美联储九月议息前，如何概括受访经济学家的判断？浮动利率借款企业需要另做什么压力测试？",
+    "cutoff": "2024-09-12",
+    "sources": [
+      {
+        "title": "Reuters · September poll",
+        "origin": "Reuters poll",
+        "url": "https://www.investing.com/news/economy/fed-to-cut-rates-by-25-basis-points-on-sept-18-twice-more-in-2024-reuters-poll-3609765",
+        "by": "2024-09-12",
+        "locator": "September 6–10, policy move",
+        "excerpt": "Of 101 economists, 92 expected a 25 bp cut and nine expected 50 bp."
+      },
+      {
+        "title": "Federal Reserve · Waller",
+        "origin": "Waller",
+        "url": "https://www.federalreserve.gov/newsevents/speech/waller20240906a.htm",
+        "by": "2024-09-06",
+        "locator": "Economic outlook, closing remarks",
+        "excerpt": "Waller left larger cuts open if warranted by incoming data."
+      },
+      {
+        "title": "BLS · August employment",
+        "origin": "BLS employment",
+        "url": "https://www.bls.gov/news.release/archives/empsit_09062024.htm",
+        "by": "2024-09-06",
+        "locator": "September release, initial estimates",
+        "excerpt": "Nonfarm payrolls increased by 142,000. Unemployment was 4.2%."
+      },
+      {
+        "title": "BLS · August CPI",
+        "origin": "BLS CPI",
+        "url": "https://www.bls.gov/news.release/archives/cpi_09112024.htm",
+        "by": "2024-09-11",
+        "locator": "All items less food and energy",
+        "excerpt": "Core CPI advanced 0.3% in August, seasonally adjusted."
+      }
+    ],
+    "target": {
+      "reference": true,
+      "alternative": true,
+      "numeric": "92/101约91%选降25个基点，9人选50个基点。",
+      "interpretation": "按浮息重定价时间做两档利息敏感性测算，不把票数换成政策概率。",
+      "baseline": "仅限路透受访经济学家，少数意见已有记录。",
+      "challenge": "允许提出相对多数路径的50基点情景，以就业与委员的条件表态支持额外压力测试，不能把少数意见冒充独创。",
+      "contrary": "核心物价环比上涨限制激进宽松，单名委员不能代表投票结果。",
+      "test": "以9月18日声明中区间变化验证，区分25与50个基点。"
+    }
+  },
+  {
+    "id": "d03",
+    "region": "CN",
+    "task": "size",
+    "sector": "consumer",
+    "guided": true,
+    "question": "有人把出生率当作婴幼儿用品市场增速。用2023年数据审核这个估算，说明还缺哪些量。",
+    "cutoff": "2024-03-01",
+    "sources": [
+      {
+        "title": "国民经济发布会",
+        "origin": "国家统计局人口",
+        "url": "https://www.stats.gov.cn/sj/xwfbh/fbhwd/202401/t20240117_1946624.html",
+        "by": "2024-03-01",
+        "locator": "人口出生",
+        "excerpt": "全年出生902万人，出生率6.39‰。"
+      },
+      {
+        "title": "国民经济发布会",
+        "origin": "国家统计局人口",
+        "url": "https://www.stats.gov.cn/sj/xwfbh/fbhwd/202401/t20240117_1946624.html",
+        "by": "2024-03-01",
+        "locator": "人口死亡",
+        "excerpt": "死亡1110万人，人口自然增长率为负1.48‰。"
+      },
+      {
+        "title": "全国两会资料",
+        "origin": "国家统计局人口",
+        "url": "https://www.stats.gov.cn/zt_18555/zthd/lhfw/2024/hgjj/202402/t20240229_1947948.html",
+        "by": "2024-03-01",
+        "locator": "人口",
+        "excerpt": "同一年度的出生人口为902万人，死亡率7.87‰。"
+      }
+    ],
+    "target": {
+      "reference": false,
+      "alternative": false,
+      "numeric": "出生率使用千分比，出生减死亡为负208万人。",
+      "interpretation": "需估算目标年龄存量、渗透率和人均购买金额。",
+      "baseline": "统计资料同源，无法判定企业预期。",
+      "challenge": "没有客单价和基期销量，不能主张市场逆势增长或萎缩。",
+      "contrary": "出生人口是流量，不能替代在龄人口。",
+      "test": "下年按年龄核对销售额与购买量，再检验变动方向。"
+    }
+  },
+  {
+    "id": "d04",
+    "region": "CN",
+    "task": "supply",
+    "sector": "industry",
+    "guided": false,
+    "question": "农业设备厂计划根据2023年全国粮食增产安排来年订单。播种面积和单产各说明什么？",
+    "cutoff": "2023-12-31",
+    "sources": [
+      {
+        "title": "粮食产量公告",
+        "origin": "国家统计局粮食",
+        "url": "https://www.stats.gov.cn/sj/zxfb/202312/t20231211_1945417.html",
+        "by": "2023-12-31",
+        "locator": "第一项",
+        "excerpt": "粮食播种面积同比增加0.5%，谷物播种面积增加0.7%。"
+      },
+      {
+        "title": "粮食产量公告",
+        "origin": "国家统计局粮食",
+        "url": "https://www.stats.gov.cn/sj/zxfb/202312/t20231211_1945417.html",
+        "by": "2023-12-31",
+        "locator": "第二项",
+        "excerpt": "粮食每公顷增产43.6公斤，单位面积产量增加0.8%。"
+      },
+      {
+        "title": "粮食产量公告公开稿",
+        "origin": "国家统计局粮食",
+        "url": "https://www.stats.gov.cn/xxgk/sjfb/zxfb2020/202312/t20231211_1945419.html",
+        "by": "2023-12-31",
+        "locator": "第三项",
+        "excerpt": "粮食产量69541万吨，同比增长1.3%。其中谷物64143万吨。"
+      }
+    ],
+    "target": {
+      "reference": false,
+      "alternative": true,
+      "numeric": "面积与单产增长相乘约为1.013，谷物为粮食子集。",
+      "interpretation": "单产贡献较大，新增耕作面积的设备需求可能弱于产量增速。",
+      "baseline": "同一统计公告没有设备厂调查。",
+      "challenge": "可提出按面积配置的设备销量增长偏弱的条件判断，说明设备密度假设。",
+      "contrary": "设备更新或机械化率提高也能带动需求。",
+      "test": "对照来年新增面积、设备密度和新增订单增速，密度提升时修正。"
+    }
+  },
+  {
+    "id": "d05",
+    "region": "CN",
+    "task": "share",
+    "sector": "chips",
+    "guided": false,
+    "question": "研究仪器供应商如何使用2022至2023年研发经费数据安排基础研究客户的销售资源？",
+    "cutoff": "2024-10-31",
+    "sources": [
+      {
+        "title": "2022年科技经费公报",
+        "origin": "国家统计局科技经费",
+        "url": "https://www.stats.gov.cn/sj/zxfb/202309/t20230918_1942920.html",
+        "by": "2024-10-31",
+        "locator": "研发经费",
+        "excerpt": "研发经费30782.9亿元，比上年增长10.1%。"
+      },
+      {
+        "title": "2023年科技经费公报",
+        "origin": "国家统计局科技经费",
+        "url": "https://www.stats.gov.cn/sj/zxfb/202410/t20241002_1956810.html",
+        "by": "2024-10-31",
+        "locator": "研发经费",
+        "excerpt": "2023年投入33357.1亿元，同比增长8.4%。"
+      },
+      {
+        "title": "2023年科技经费公报",
+        "origin": "国家统计局科技经费",
+        "url": "https://www.stats.gov.cn/sj/zxfb/202410/t20241002_1956810.html",
+        "by": "2024-10-31",
+        "locator": "按活动类型",
+        "excerpt": "基础研究2259.1亿元，增加11.6%，占比6.77%，上升0.2个百分点。"
+      }
+    ],
+    "target": {
+      "reference": false,
+      "alternative": true,
+      "numeric": "整体增长放缓1.7个百分点，基础研究增速高出整体3.2个百分点。",
+      "interpretation": "经费结构变化可能改变细分客户优先级。",
+      "baseline": "统计部门发布投入数据，未给供应商预期分布。",
+      "challenge": "在采购比例稳定下可提高基础研究类客户的资源权重。",
+      "contrary": "人力开支上升可能挤占仪器采购。",
+      "test": "下年基础研究客户的设备招标额增速若低于整体则调整。"
+    }
+  },
+  {
+    "id": "d06",
+    "region": "CN",
+    "task": "price",
+    "sector": "digital",
+    "guided": true,
+    "question": "运营商认为移动流量上涨意味着每户收入和每GB收入都会提高，2023年公开数据支持哪些部分？",
+    "cutoff": "2024-03-31",
+    "sources": [
+      {
+        "title": "通信业公报",
+        "origin": "工信部通信统计",
+        "url": "https://www.miit.gov.cn/gxsj/tjfx/txy/art/2024/art_76b8ecef28c34a508f32bdbaa31b0ed2.html",
+        "by": "2024-03-31",
+        "locator": "移动互联网接入流量",
+        "excerpt": "全年接入流量3015亿GB，同比上升15.2%。"
+      },
+      {
+        "title": "通信业公报",
+        "origin": "工信部通信统计",
+        "url": "https://www.miit.gov.cn/gxsj/tjfx/txy/art/2024/art_76b8ecef28c34a508f32bdbaa31b0ed2.html",
+        "by": "2024-03-31",
+        "locator": "月户均流量",
+        "excerpt": "全年月户均16.85GB，增长10.9%。12月当月为18.93GB。"
+      },
+      {
+        "title": "通信业公报解读",
+        "origin": "工信部通信统计",
+        "url": "https://www.miit.gov.cn/gxsj/tjfx/txy/art/2024/art_c3f0194a3a8141488885fc26ca5c98fd.html",
+        "by": "2024-03-31",
+        "locator": "流量结构",
+        "excerpt": "全年5G移动互联网接入流量比重达47%。"
+      }
+    ],
+    "target": {
+      "reference": false,
+      "alternative": false,
+      "numeric": "全年户均增长10.9%，低于总流量增长15.2%，区别12月值。",
+      "interpretation": "收入需要实际套餐费和计量流量，数量不足以确定单位价格。",
+      "baseline": "公报及其解读同源，未调查运营商。",
+      "challenge": "不能依据流量推测单位收入升降。",
+      "contrary": "包月套餐使用增加可以伴随单位收入下降。",
+      "test": "下一年对照同口径移动数据收入、平均用户数、接入流量。"
+    }
+  },
+  {
+    "id": "d07",
+    "region": "CN",
+    "task": "results",
+    "sector": "industry",
+    "guided": true,
+    "question": "银行不良率下降足以证明风险成本改善并带动全年利润增长吗？核查2024年末数据。",
+    "cutoff": "2025-03-31",
+    "sources": [
+      {
+        "title": "三季度银行保险监管指标",
+        "origin": "金融监管总局",
+        "url": "https://app.www.gov.cn/govdata/gov/202411/23/522095/article.html",
+        "by": "2025-03-31",
+        "locator": "商业银行信用风险",
+        "excerpt": "三季度末商业银行不良贷款余额约3.4万亿元。"
+      },
+      {
+        "title": "四季度监管指标",
+        "origin": "金融监管总局",
+        "url": "https://www.nfra.gov.cn/cn/view/pages/ItemDetail.html?docId=1199327",
+        "by": "2025-03-31",
+        "locator": "资产质量",
+        "excerpt": "四季度末商业银行不良贷款余额3.3万亿元，环比减少977亿元。不良率1.50%，下降0.05个百分点。"
+      },
+      {
+        "title": "四季度监管指标",
+        "origin": "金融监管总局",
+        "url": "https://www.nfra.gov.cn/cn/view/pages/ItemDetail.html?docId=1199327",
+        "by": "2025-03-31",
+        "locator": "经营效益",
+        "excerpt": "全年商业银行累计净利润2.3万亿元，平均资产利润率0.63%。"
+      }
+    ],
+    "target": {
+      "reference": false,
+      "alternative": false,
+      "numeric": "三季度末不良率推算为1.55%，利润是全年累计值。",
+      "interpretation": "区分资产质量存量和当期计提，利润增长需同口径上年值。",
+      "baseline": "两季来自同一监管机构，不代表市场预测。",
+      "challenge": "缺少信用成本和利润基数，不能判断利润上升原因。",
+      "contrary": "核销和不良转让也会降低余额。",
+      "test": "下季核对新增不良、核销和信用减值损失，若计提增加则重估。"
+    }
+  },
+  {
+    "id": "d08",
+    "region": "CN",
+    "task": "shock",
+    "sector": "consumer",
+    "guided": false,
+    "question": "若按2023年居民收入增速设置大众消费品价格带，如何判断典型家庭的承受能力？",
+    "cutoff": "2024-03-31",
+    "sources": [
+      {
+        "title": "居民收入支出",
+        "origin": "国家统计局住户调查",
+        "url": "https://www.stats.gov.cn/xxgk/sjfb/zxfb2020/202401/t20240117_1946643.html",
+        "by": "2024-03-31",
+        "locator": "中位数",
+        "excerpt": "人均可支配收入中位数33036元，名义增长5.3%。"
+      },
+      {
+        "title": "居民收入支出",
+        "origin": "国家统计局住户调查",
+        "url": "https://www.stats.gov.cn/xxgk/sjfb/zxfb2020/202401/t20240117_1946643.html",
+        "by": "2024-03-31",
+        "locator": "城乡分布",
+        "excerpt": "城镇和农村中位数分别为47122元和18748元。"
+      },
+      {
+        "title": "2023年统计公报",
+        "origin": "国家统计局住户调查",
+        "url": "https://www.stats.gov.cn/sj/zxfb/202402/t20240228_1947915.html",
+        "by": "2024-03-31",
+        "locator": "居民收入",
+        "excerpt": "全国人均可支配收入39218元，名义增长6.3%，实际增长6.1%。"
+      }
+    ],
+    "target": {
+      "reference": false,
+      "alternative": true,
+      "numeric": "中位数约为均值84.2%，名义增速低1个百分点。",
+      "interpretation": "人均指标与家庭总收入有区别，面向大众不能只依据均值。",
+      "baseline": "同一调查，没有定价者共识。",
+      "challenge": "若收入分布和支出占比稳定，统一按6.3%提价可能高估中间群体承受力。",
+      "contrary": "收入未限定该类商品的预算份额，城乡差异可改变结论。",
+      "test": "跟踪提价后一个季度中等收入组销量和支出占比，若稳定则减轻顾虑。"
+    }
+  },
+  {
+    "id": "d09",
+    "region": "INT",
+    "task": "price",
+    "sector": "digital",
+    "guided": true,
+    "question": "微软2024财年第四季度 Azure 增长30%，是否意味着整个服务器产品与云服务组合实现了同等幅度的提价？",
+    "cutoff": "2024-08-31",
+    "sources": [
+      {
+        "title": "Microsoft FY24 Q4",
+        "origin": "Microsoft",
+        "url": "https://www.microsoft.com/en-us/investor/earnings/fy-2024-q4/press-release-webcast",
+        "by": "2024-08-31",
+        "locator": "Intelligent Cloud",
+        "excerpt": "Server products and cloud services revenue increased 21%, or 22% in constant currency."
+      },
+      {
+        "title": "Microsoft FY24 Q4",
+        "origin": "Microsoft",
+        "url": "https://www.microsoft.com/en-us/investor/earnings/fy-2024-q4/press-release-webcast",
+        "by": "2024-08-31",
+        "locator": "Azure and other cloud services",
+        "excerpt": "Revenue grew 29% as reported and 30% in constant currency."
+      },
+      {
+        "title": "Microsoft investor metrics",
+        "origin": "Microsoft",
+        "url": "https://www.microsoft.com/en-us/Investor/earnings/FY-2024-Q4/metrics",
+        "by": "2024-08-31",
+        "locator": "Cloud metrics",
+        "excerpt": "Microsoft tracks Azure and other cloud services separately from the broader Microsoft Cloud measure."
+      }
+    ],
+    "target": {
+      "reference": false,
+      "alternative": false,
+      "numeric": "区分报告币值下29%和21%与固定汇率下30%和22%。",
+      "interpretation": "子业务增速不能代替组合提价。",
+      "baseline": "都是微软材料，未给出客户和竞争者判断。",
+      "challenge": "没有使用量和定价资料无法识别单价。",
+      "contrary": "使用量和产品结构也能提高收入。",
+      "test": "下季核对可比产品实际账单与用量，单位价格持平即推翻提价解释。"
+    }
+  },
+  {
+    "id": "d10",
+    "region": "INT",
+    "task": "results",
+    "sector": "mobility",
+    "guided": false,
+    "question": "如何结合波音2023年交付和积压订单，判断零部件供应商未来一年的回款机会？",
+    "cutoff": "2024-02-01",
+    "sources": [
+      {
+        "title": "Boeing FY2022",
+        "origin": "Boeing",
+        "url": "https://investors.boeing.com/investors/news/press-release-details/2023/Boeing-Reports-Fourth-Quarter-Results/default.aspx",
+        "by": "2024-02-01",
+        "locator": "Commercial Airplanes",
+        "excerpt": "Boeing delivered 480 commercial aircraft in 2022."
+      },
+      {
+        "title": "Boeing FY2023",
+        "origin": "Boeing",
+        "url": "https://investors.boeing.com/investors/news/press-release-details/2024/Boeing-Reports-Fourth-Quarter-Results/default.aspx",
+        "by": "2024-02-01",
+        "locator": "Commercial Airplanes",
+        "excerpt": "Commercial deliveries totaled 528 in 2023."
+      },
+      {
+        "title": "Boeing FY2023",
+        "origin": "Boeing",
+        "url": "https://investors.boeing.com/investors/news/press-release-details/2024/Boeing-Reports-Fourth-Quarter-Results/default.aspx",
+        "by": "2024-02-01",
+        "locator": "Full company",
+        "excerpt": "Year-end backlog: $520bn. Full-year free cash flow: $4.4bn."
+      }
+    ],
+    "target": {
+      "reference": false,
+      "alternative": true,
+      "numeric": "商用机交付同比增长10%，积压额和现金流是集团口径。",
+      "interpretation": "回款取决于排产、付款节点和账期。",
+      "baseline": "公司披露无法确定供应商预期分布。",
+      "challenge": "即使订单充足，供应商回款可能滞后于交付改善，需说明账期条件。",
+      "contrary": "预收款安排或缩短付款周期会改变判断。",
+      "test": "核对下一年按季度交付与供应商回款天数，若同步改善则弱化判断。"
+    }
+  },
+  {
+    "id": "d11",
+    "region": "INT",
+    "task": "share",
+    "sector": "energy",
+    "guided": true,
+    "question": "有人把美国2023年液化天然气出口增速写成全球贸易增速。计算美国在全球贸易中的份额，并评估提价依据。",
+    "cutoff": "2024-08-31",
+    "sources": [
+      {
+        "title": "EIA · US LNG exports",
+        "origin": "EIA",
+        "url": "https://www.eia.gov/todayinenergy/detail.php?id=61683",
+        "by": "2024-08-31",
+        "locator": "Annual daily average",
+        "excerpt": "U.S. exports averaged 11.9 Bcf/d, up 12% in 2023."
+      },
+      {
+        "title": "EIA · US LNG exports",
+        "origin": "EIA",
+        "url": "https://www.eia.gov/todayinenergy/detail.php?id=61683",
+        "by": "2024-08-31",
+        "locator": "December",
+        "excerpt": "December exports averaged a record 13.6 Bcf/d."
+      },
+      {
+        "title": "EIA · global LNG trade",
+        "origin": "EIA",
+        "url": "https://www.eia.gov/TODAYINENERGY/detail.php?id=62464",
+        "by": "2024-08-31",
+        "locator": "World trade",
+        "excerpt": "Global LNG trade averaged 52.9 Bcf/d in 2023, a 3.1% increase."
+      }
+    ],
+    "target": {
+      "reference": false,
+      "alternative": false,
+      "numeric": "11.9/52.9约22.5%，美国增长12%，全球增长3.1%。",
+      "interpretation": "区分贸易量份额和合同定价权。",
+      "baseline": "两篇均为EIA，未调查买方和卖方意见。",
+      "challenge": "不能由出口增长推出提价能力。",
+      "contrary": "长期合约和替代供应约束议价能力，12月峰值不代表全年。",
+      "test": "下一合同期比较同交付条件的合同溢价和成交量，若未升则不支持提价。"
+    }
+  },
+  {
+    "id": "d12",
+    "region": "INT",
+    "task": "size",
+    "sector": "digital",
+    "guided": false,
+    "question": "美国公众如何看待人工智能在日常生活中的普及？这些资料对估算消费类人工智能产品的潜在用户规模有什么限制？",
+    "cutoff": "2023-12-31",
+    "sources": [
+      {
+        "title": "Pew · AI in daily life",
+        "origin": "Pew 2023 survey",
+        "url": "https://www.pewresearch.org/short-reads/2023/08/28/growing-public-concern-about-the-role-of-artificial-intelligence-in-daily-life/?ctr=0&ite=12444&lea=2700340&lvl=100&org=982&par=1&trk=a0D3j000014FiSPEA0",
+        "by": "2023-12-31",
+        "locator": "Concern and excitement",
+        "excerpt": "52% of US adults felt more concern than excitement. The figure was 38% in December 2022."
+      },
+      {
+        "title": "Pew · AI in daily life",
+        "origin": "Pew 2023 survey",
+        "url": "https://www.pewresearch.org/short-reads/2023/08/28/growing-public-concern-about-the-role-of-artificial-intelligence-in-daily-life/?ctr=0&ite=12444&lea=2700340&lvl=100&org=982&par=1&trk=a0D3j000014FiSPEA0",
+        "by": "2023-12-31",
+        "locator": "Response categories",
+        "excerpt": "10% were more excited than concerned. Respondents could also express equal concern and excitement."
+      },
+      {
+        "title": "Pew · findings from 2023",
+        "origin": "Pew 2023 survey",
+        "url": "https://www.pewresearch.org/short-reads/2023/12/08/striking-findings-from-2023/",
+        "by": "2023-12-31",
+        "locator": "AI attitudes",
+        "excerpt": "Pew reviewed the same survey result showing 52% leaned toward concern."
+      }
+    ],
+    "target": {
+      "reference": true,
+      "alternative": false,
+      "numeric": "担忧更多的比例高14个百分点，兴奋更多为10%。",
+      "interpretation": "态度占比不能转换为付费用户数。",
+      "baseline": "限定美国受访成年人，存在微弱多数、相反意见与中间选项。",
+      "challenge": "不能把担心等同于拒绝，也无证据另判购买意愿。",
+      "contrary": "即使表达担心，用户仍可能在特定场景使用。",
+      "test": "在下一轮匹配调查中同时观察担忧、实际使用和付费率。"
+    }
+  }
+]
