@@ -1,7 +1,7 @@
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { ApiErrorSchema, ChatSchema, WebEventSchema, type ApiErrorBody, type ApprovalView, type ChatInput, type ConnectionDraft, type CreateSessionInput,
   type DiscoveryInput, type DiscoveryResult, type ModelPreset, type MaterialDescription, type MaterialRead, type MaterialSearch, type MessageView,
-  type Preferences, type PublicConnection, type OperationView, type ActivityView, type RunView, type SessionView, type ToolView, type VerificationResult, type WebEvent } from "@consensus/web-contracts";
+  type Preferences, type PublicConnection, type OperationView, type ActivityView, type DiscussionState, type RunView, type SessionView, type ToolView, type VerificationResult, type WebEvent } from "@consensus/web-contracts";
 
 export * from "@consensus/web-contracts";
 export class ApiError extends Error {
@@ -180,7 +180,7 @@ export class ConsensusClient {
 export class SessionProjection {
   messages: MessageView[] = []; tools: ToolView[] = []; approvals: ApprovalView[] = [];
   notices: Record<string, string> = {}; run: RunView | null = null;
-  operation: OperationView | null = null; activity: ActivityView = {}; error?: ApiErrorBody;
+  operation: OperationView | null = null; activity: ActivityView = {}; discussion?: DiscussionState; error?: ApiErrorBody;
   done?: Extract<WebEvent["body"], { type: "done" }>["data"];
   private streamId?: string; private sequence = -1;
   accept(event: WebEvent) {
@@ -188,6 +188,7 @@ export class SessionProjection {
     if (body.type === "snapshot" && body.data.phase === "begin") {
       this.messages = []; this.tools = []; this.approvals = body.data.approvals ?? []; this.notices = { ...body.data.notices };
       this.operation = body.data.operation ? { ...body.data.operation } : null; this.activity = structuredClone(body.data.activity ?? {}); this.error = undefined;
+      this.discussion = body.data.discussion ? structuredClone(body.data.discussion) : undefined;
       this.run = body.data.run ?? null; this.done = undefined; this.streamId = event.streamId; this.sequence = event.sequence;
     } else if (!event.snapshot) {
       if (event.streamId !== this.streamId || event.sequence <= this.sequence) return;
@@ -205,8 +206,14 @@ export class SessionProjection {
     } else if (body.type === "message.end") {
       const message = this.messages.find(value => value.id === body.data.messageId); if (message) { message.finished = true; message.error = body.data.error; message.hasTools = body.data.hasTools; }
     } else if (body.type === "tool.start" || body.type === "tool.progress" || body.type === "tool.end") {
-      const index = this.tools.findIndex(value => value.id === body.data.id);
-      if (index < 0) this.tools.push(body.data); else this.tools[index] = body.data;
+      const index = this.tools.findIndex(value => value.id === body.data.id), previous = this.tools[index];
+      const { previewDelta, ...value } = body.data;
+      const tool: ToolView = { ...value, preview: value.preview === undefined && body.type !== "tool.end" ? previous?.preview : value.preview };
+      if (previewDelta) {
+        const prior = !previewDelta.reset && previous?.preview ? previous.preview : { title: "", content: "" };
+        tool.preview = { title: previewDelta.title ?? prior.title, content: (prior.content + previewDelta.delta).slice(0, 20000) };
+      }
+      if (index < 0) this.tools.push(tool); else this.tools[index] = tool;
     } else if (body.type === "approval") {
       const index = this.approvals.findIndex(value => value.id === body.data.id);
       if (index < 0) this.approvals.push(body.data); else this.approvals[index] = body.data;
@@ -214,16 +221,18 @@ export class SessionProjection {
       if (body.data.message) this.notices[body.data.name] = body.data.message; else delete this.notices[body.data.name];
     } else if (body.type === "run") this.run = body.data;
     else if (body.type === "retry") {
-      if (body.data.phase === "start") this.activity.retry = { attempt: body.data.attempt, maxAttempts: body.data.maxAttempts, delayMs: body.data.delayMs };
+      if (body.data.phase === "start") { this.clearPreviews(); this.activity.retry = { attempt: body.data.attempt, maxAttempts: body.data.maxAttempts, delayMs: body.data.delayMs }; }
       else { delete this.activity.retry; delete this.notices.rate_limit; }
     } else if (body.type === "compaction") {
       if (body.data.phase === "start") this.activity.compaction = { reason: body.data.reason };
       else delete this.activity.compaction;
     } else if (body.type === "alert") this.notices.rate_limit = "模型服务出现限流，请留意重试状态。";
-    else if (body.type === "error") this.error = body.data;
+    else if (body.type === "error") { this.error = body.data; this.clearPreviews(); }
     else if (body.type === "done") {
+      this.clearPreviews(); this.discussion = body.data.discussion ? structuredClone(body.data.discussion) : this.discussion;
       this.done = body.data; this.run = body.data.run; this.error = body.data.error; this.activity = {}; delete this.notices.rate_limit;
       if (this.operation) this.operation = { ...this.operation, status: body.data.status };
     }
   }
+  private clearPreviews() { this.tools = this.tools.map(tool => tool.preview ? { ...tool, preview: null } : tool); }
 }

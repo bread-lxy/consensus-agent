@@ -15,7 +15,8 @@ import { createReadSourceTool } from "./read-source.js";
 import { createSearchMaterialsTool } from "./search-materials.js";
 import { createReadMaterialTool } from "./read-material.js";
 import { createViewPdfPageTool } from "./view-pdf-page.js";
-import { createSaveNoteTool } from "./save-note.js";
+import type { ResearchDialogue } from "../sessions/dialogue.js";
+import { createSaveNoteTool, createReportTool } from "./save-note.js";
 import { createRunPythonTool } from "./run-python.js";
 import type { WorkspaceAccess } from "./shared.js";
 
@@ -29,7 +30,7 @@ export interface ResearchExecution {
   begin(toolCallId: string, toolName: string, input: Record<string, unknown>): Promise<void>;
   finish(toolCallId: string, error?: unknown): Promise<void>;
 }
-export interface ResearchDependencies { network?: ResearchNetwork; sandbox?: SandboxDependencies; state?: ResearchState; execution?: ResearchExecution }
+export interface ResearchDependencies { dialogue?: ResearchDialogue; network?: ResearchNetwork; sandbox?: SandboxDependencies; state?: ResearchState; execution?: ResearchExecution }
 
 export function createResearchTools(config: ResearchConfig = {}, supportsImages = false, dependencies: ResearchDependencies = {}): ToolDefinition[] {
   return createResearchToolset(config, supportsImages, dependencies).tools;
@@ -43,7 +44,8 @@ export function createResearchToolset(config: ResearchConfig = {}, supportsImage
   const tools: ToolDefinition[] = [
     createReadSourceTool(workspace, createSourceReader(dependencies.network, limits.maxSourceBytes, snapshot.reader?.secUserAgent), supportsImages,
       snapshot.reader?.firecrawlApiKey ? createRenderedReader(snapshot.reader.firecrawlApiKey, dependencies.network, limits.maxSourceBytes) : undefined),
-    createSearchMaterialsTool(workspace), createReadMaterialTool(workspace), createSaveNoteTool(workspace),
+    createSearchMaterialsTool(workspace), createReadMaterialTool(workspace),
+    createSaveNoteTool(workspace, dependencies.dialogue?.expected ? "discussion" : dependencies.dialogue ? "web" : "default"),
   ];
   if (supportsImages) tools.push(createViewPdfPageTool(workspace));
   if (snapshot.search) {
@@ -58,9 +60,14 @@ export function createResearchToolset(config: ResearchConfig = {}, supportsImage
     tools.unshift(tool);
   }
   if (snapshot.sandbox) tools.push(createRunPythonTool(workspace, createCalculationRunner(snapshot.sandbox, dependencies.sandbox, limits.maxOutputBytes)));
+  const dialogue = dependencies.dialogue;
+  if (dialogue) {
+    if (dialogue.expected) tools.push(dialogue.tool(workspace, Boolean(snapshot.search)));
+    else tools.push(createReportTool(workspace));
+  }
   const execution = dependencies.execution;
   const durableTools = execution ? tools.map(tool => {
-    if (!["search_web", "read_source", "save_note", "run_python"].includes(tool.name)) return tool;
+    if (!["search_web", "read_source", "save_note", "save_report", "run_python"].includes(tool.name)) return tool;
     return { ...tool, execute: async (...args: Parameters<ToolDefinition["execute"]>) => {
       const [id, input, , , ctx] = args;
       // 这是执行事务的一部分。只读工具的审计仍统一走 session.subscribe。
@@ -70,7 +77,9 @@ export function createResearchToolset(config: ResearchConfig = {}, supportsImage
       try { await workspace(ctx).persist(); await execution.finish(id, failure); }
       catch { throw new Error(`${failure instanceof Error ? failure.message + " " : ""}恢复记录暂时无法完整保存；已保存材料仍可读取，请勿假定重新执行不会产生重复费用。`); }
       if (failure !== undefined) throw failure;
-      return result!;
+      if (tool.name === "save_report" || (tool.name === "save_note" && (input as {result?: {kind?: string}}).result?.kind === "report")) dialogue?.reportSaved();
+      // 最后一次模型请求已经交付报告时无需再请求一次总结。
+      return dialogue?.reportEndsRun ? { ...result!, terminate: true } : result!;
     } };
   }) : tools;
   return { tools: durableTools, extensionFactory: calculationResults(workspace) };
