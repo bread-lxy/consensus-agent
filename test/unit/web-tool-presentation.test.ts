@@ -15,6 +15,28 @@ function preview(stream: RunStream, content: string, id = "report-call", name = 
 function snapshot(stream: RunStream) { const feed = stream.subscribe(() => assert.fail("overflow")); const events = [...feed.snapshot]; feed.close(); return events; }
 const project = (events: WebEvent[]) => { const state = new SessionProjection(); for (const event of events) state.accept(WebEventSchema.parse(event)); return state; };
 
+test("模型只调用讨论工具时摘要逐步显示，提交前不公开选项和计划，提交后清除草稿", async () => {
+  const stream = new RunStream(randomUUID(), randomUUID(), redactor(["secret-key"]));
+  const feed = stream.subscribe(() => assert.fail("overflow"));
+  const send = (summary: string) => preview(stream, "非摘要内容", "discussion", "present_discussion",
+    { summary, options: [{ label: "尚未核实的选项" }], plan: { title: "未确认计划" } });
+  send("已找到");
+  assert.equal(project(snapshot(stream)).tools[0]?.preview?.content, "已找到");
+  send("已找到两份材料secret-");
+  send("已找到两份材料secret-key");
+  const mid = project(snapshot(stream)).tools[0]!;
+  assert.equal(mid.progress?.phase,"discussing");
+  assert.equal(mid.preview?.content, "已找到两份材料[redacted]");
+  stream.observe({ type:"pi", event:{ type:"tool_execution_end", toolCallId:"discussion", toolName:"present_discussion",
+    result: { content:[{type:"text",text:"已找到两份材料"}], details:{} }, isError:false } });
+  stream.finish("completed",null);
+  const events = [...feed.snapshot];
+  for await (const event of feed.queue) events.push(event);
+  assert.deepEqual(events.flatMap(({body}) => body.type === "tool.progress" ? [body.data.previewDelta?.delta] : []), ["已找到","两份材料","[redacted]"]);
+  assert.doesNotMatch(JSON.stringify(events), /secret-|非摘要内容|尚未核实的选项|未确认计划/);
+  assert.equal(project(events).tools[0]?.preview, null);
+});
+
 test("工具摘要来自实际输入和完整结果，历史与实时一致且私有字段不公开", async () => {
   const stream = new RunStream(randomUUID(), randomUUID(), redactor(["secret-key"])); const feed = stream.subscribe(() => assert.fail("overflow"));
   const args = { query: "agent secret-key", provider: "tavily", headers: { Authorization: "private-header" }, apiKey: "private-key" };

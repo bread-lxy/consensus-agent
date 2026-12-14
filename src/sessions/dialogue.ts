@@ -61,7 +61,7 @@ export class ResearchDialogue {
       this.phase === "survey"
         ? "现在仅做初步检索。可联网时先搜索，最多两次搜索、两次原文读取（含已用次数），不进行深入研究。随后用 present_discussion 提交 scope，包含初步发现、可选方向、推荐理由和一份可编辑的精简计划。无可用资料时说明限制并给出合理方向。"
         : "现在按用户确认的方向深入取证，比较不同主体与独立来源。归纳共识与分歧后，用 present_discussion 提交 focus，说明依据与局限，给出可多选的验证方向和推荐理由。没有可靠分歧时说明证据缺口，提出核查方向，不虚构争议。不要开始验证或撰写最终报告。",
-      "讨论选项要有独立 id、label、description、recommended 与真实 evidenceIds（没有时用空数组）。标明推荐项（recommended 为 true），在 description 解释推荐理由。单独调用一次 present_discussion 后等待用户，不可用文字提问代替。",
+      "首先填写 summary，直接告诉用户查到了什么、依据及局限，以及现在需要决定什么。随后填写选项和计划。讨论选项要有独立 id、label、description、recommended 与真实 evidenceIds（没有时用空数组）。标明推荐项（recommended 为 true），在 description 解释推荐理由。单独调用一次 present_discussion 后等待用户，不可用文字提问代替。",
     );
     if (this.phase === "verify") progress.push(state.finish
       ? "用户已决定按现有证据完成，不再访问外部来源或计算。请如实说明局限，用 save_report 交付。"

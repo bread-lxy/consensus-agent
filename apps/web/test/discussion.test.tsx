@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import type { PendingDiscussion, MessageView, ToolView } from "@consensus/web-client";
 import { DiscussionPanel } from "../src/DiscussionPanel";
-import { ResearchConversation, ToolCard } from "../src/ResearchConversation";
+import { LiveDiscussionSummary, ResearchConversation, ToolCard, workProgress } from "../src/ResearchConversation";
 import { AccountContext } from "../src/account";
 let queries: QueryClient;
 const plan = { title: "公开资料研究", objective: "核对原始证据", scope: "公开发布资料", steps: [{ id: "read", title: "核查原文", description: "比较来源" }], deliverables: ["研究结论"], constraints: [] };
@@ -90,4 +90,26 @@ test("工具摘要展示查询和来源，材料按钮打开实际材料，危�
   expect(screen.getByRole("link", { name: "原始资料" })).toHaveProperty("href", "https://example.com/paper");
   expect(screen.queryByRole("link", { name: "无效地址" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "已存材料" })); expect(openMaterial).toHaveBeenCalledWith("m2", 8);
+});
+
+test("工具进度只使用实际成功记录，失败和未知状态不计为成功检索", () => {
+  const completed: ToolView = { id: "ok", name: "search_web", status: "completed", input: { query: "原始资料" }, summary: { count: 3 } };
+  const failed: ToolView = { id: "bad", name: "search_web", status: "failed", input: { query: "失败查询" }, summary: { count: 100 } };
+  expect(workProgress([completed])).toBe("已检索「原始资料」，取得 3 条结果。");
+  expect(workProgress([completed, failed])).toBe("已完成 1 次公开检索；本次检索未完成，请查看失败详情。");
+  expect(workProgress([completed, failed, { id: "read", name: "read_source", status: "running", input: { url: "https://example.com/source" } }])).toBe("已完成 1 次公开检索；正在读取「https://example.com/source」。");
+  expect(workProgress([{ ...failed, status: "unknown" }])).toBe("本次检索的执行状态待确认。");
+  expect(workProgress([{ ...completed, summary: undefined }])).toBe("已完成对「原始资料」的检索。");
+  const view = mount(<ResearchConversation messages={[]} tools={[failed]} busy={false} waiting={false} sessionId="s" openMaterial={vi.fn()} />);
+  expect(view.container.querySelector(".work-progress")?.textContent).toContain("本次检索未完成");
+  expect(view.container.querySelector(".work-query-list")?.textContent).not.toContain("100 条结果");
+  expect(view.container.querySelector(".pi-message-assistant")).toBeNull();
+});
+
+test("讨论摘要以纯文字显示，不解析模型文字里的 HTML 或 Markdown", () => {
+  const view = mount(<LiveDiscussionSummary tool={{ id: "d", name: "present_discussion", status: "running", preview: { title: "讨论", content: "已了解主题。<strong>文字</strong>\n[来源](https://example.com)" } }} />);
+  expect(screen.getByRole("region", { name: "正在生成的讨论摘要" })).toBeTruthy();
+  expect(view.container.querySelector(".pi-live-discussion p")?.textContent).toContain("<strong>文字</strong>");
+  expect(view.container.querySelector(".pi-live-discussion a")).toBeNull();
+  expect(view.container.querySelector(".pi-live-discussion strong")).toBeNull();
 });

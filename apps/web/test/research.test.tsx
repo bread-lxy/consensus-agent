@@ -534,3 +534,45 @@ test("异步结果到达后新增计划提醒阅读旧内容的用户，不改�
   await act(async () => { queries.setQueryData(["results", id], { ...existing, documents: [{ id: "material:m6", kind: "note", role: "response", title: "新研究计划", markdown: "计划内容", result: { kind: "plan", plan: { title: "新研究计划", objective: "核对资料", scope: "公开来源", steps: [{ id: "read", title: "读取材料", description: "核对原文" }], deliverables: ["证据记录"], constraints: [] } } }] }); });
   await screen.findByText("新研究计划"); expect(await screen.findByRole("button", { name: "查看最新进展" })).toBeTruthy(); expect(viewport.scrollTop).toBe(40);
 });
+
+test("仅工具事件也逐字显示讨论摘要，置于对话滚动区外，交付后切换表单且不重复", async () => {
+  let extend!: () => void, deliver!: () => void, settle!: () => void;
+  const summary = "已了解公开资料，建议核查工具执行的可靠性。";
+  client.events.mockImplementation(async function* () {
+    yield frame({ type: "snapshot", data: { phase: "begin", run: running, discussion: { version: 0, phase: "survey" } } }, 0, true);
+    yield frame({ type: "tool.progress", data: { id: "discussion", name: "present_discussion", status: "running", progress: { phase: "discussing", message: "正在生成讨论摘要" }, previewDelta: { title: "讨论", delta: "已了解公开资料，", reset: true } } }, 1);
+    await new Promise<void>(resolve => { extend = resolve; });
+    yield frame({ type: "tool.progress", data: { id: "discussion", name: "present_discussion", status: "running", progress: { phase: "discussing", message: "正在生成讨论摘要" }, previewDelta: { delta: "建议核查工具执行的可靠性。" } } }, 2);
+    await new Promise<void>(resolve => { deliver = resolve; });
+    yield frame({ type: "tool.end", data: { id: "discussion", name: "present_discussion", status: "completed", preview: null, result: summary } }, 3);
+    await new Promise<void>(resolve => { settle = resolve; });
+    yield frame({ type: "done", data: { status: "completed", run: { ...running, status: "completed" }, discussion: { ...scopeDiscussion, pending: { ...scopeDiscussion.pending, summary } } } }, 4);
+  });
+  const view = mount(`/research/${id}`);
+  let live = await screen.findByRole("region", { name: "正在生成的讨论摘要" });
+  expect(within(live).getByText("已了解公开资料，")).toBeTruthy(); expect(live.closest(".pi-messages")).toBeNull();
+  expect(view.container.querySelector(".pi-conversation")?.firstElementChild).toBe(live);
+  expect(screen.queryByRole("region", { name: "正在形成的研究草稿" })).toBeNull();
+  await act(async () => extend()); live = screen.getByRole("region", { name: "正在生成的讨论摘要" });
+  expect(within(live).getByText(summary)).toBeTruthy();
+  await act(async () => deliver()); expect(within(live).getByText(summary)).toBeTruthy();
+  await act(async () => settle());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "正在生成的讨论摘要" })).toBeNull());
+  const form = await screen.findByRole("region", { name: "第一轮讨论：确定研究方向" }); expect(within(form).getByText(summary)).toBeTruthy();
+  expect(view.container.querySelector(".work-query-list")?.textContent ?? "").not.toContain(summary);
+});
+
+test.each(["failed", "cancelled"] as const)("讨论预览在%s终态清除，不作为成功提交或报告", async status => {
+  let finish!: () => void;
+  client.events.mockImplementation(async function* () {
+    yield frame({ type: "snapshot", data: { phase: "begin", run: running, discussion: { version: 0, phase: "survey" } } }, 0, true);
+    yield frame({ type: "tool.progress", data: { id: "discussion", name: "present_discussion", status: "running", preview: { title: "讨论", content: "未提交的讨论片段" }, progress: { phase: "discussing", message: "正在生成讨论摘要" } } }, 1, true);
+    await new Promise<void>(resolve => { finish = resolve; });
+    yield frame({ type: "done", data: { status, run: { ...running, status }, discussion: { version: 0, phase: "survey" }, ...(status === "failed" ? { error: { code: "FAILED", message: "讨论未完成" } } : {}) } }, 2);
+  });
+  mount(`/research/${id}`); await screen.findByRole("region", { name: "正在生成的讨论摘要" });
+  await act(async () => finish());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "正在生成的讨论摘要" })).toBeNull());
+  expect(screen.queryByRole("region", { name: "第一轮讨论：确定研究方向" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "正在形成的研究草稿" })).toBeNull();
+});

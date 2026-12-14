@@ -15,7 +15,8 @@ export const projectOperations = (events: ResearchEvent[], run?: WorkRun) => run
 export const operationActivity = (events: ResearchEvent[], fallback: string) => ({ description: eventSummary(events.findLast(event => event.data.status === "running") ?? { id: "", type: "", data: { detail: fallback } }).detail || fallback });
 export const phaseLabel = (phase: string) => ({ scope: "研究范围", evidence: "证据资料", consensus: "共识与分歧", hypotheses: "待验证判断", report: "报告与核查" }[phase] ?? phase);
 function phaseOf(tool: ToolView, documents: ResearchDocument[] = []) {
-  if (tool.name === "save_report" || tool.preview) return "report";
+  if (tool.name === "present_discussion") return "scope";
+  if (tool.name === "save_report" || tool.name === "save_note" && tool.preview) return "report";
   if (tool.name !== "save_note" || !tool.result || tool.truncated) return "evidence";
   try {
     const result: unknown = JSON.parse(tool.result);

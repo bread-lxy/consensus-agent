@@ -222,20 +222,24 @@ export class RunStream {
     this.tools.set(id, tool); this.emit({ type: "tool.progress", data: tool });
   }
   private clearPreviews() { for (const id of this.tools.keys()) this.clearPreview(id); this.draftSlots.clear(); }
-  private reportPreview(value: unknown, contentIndex: number, complete = false) {
+  private publicPreview(value: unknown, contentIndex: number, complete = false) {
     const call = record(value), args = record(call.arguments), priorId = this.draftSlots.get(contentIndex);
+    // 只显示明确面向用户的两个正文字段。选项、计划和材料编号须经完整校验才能交互。
+    const discussing = call.name === "present_discussion";
+    const body = discussing ? args.summary : args.content;
     const valid = call.type === "toolCall" && typeof call.id === "string" && !call.argumentsError &&
-      (call.name === "save_report" || (call.name === "save_note" && record(args.result).kind === "report"));
-    if (priorId && (!valid || priorId !== call.id || typeof args.content !== "string")) { this.clearPreview(priorId); this.draftSlots.delete(contentIndex); }
-    if (!valid || typeof args.content !== "string") return;
+      (discussing || call.name === "save_report" || (call.name === "save_note" && record(args.result).kind === "report"));
+    if (priorId && (!valid || priorId !== call.id || typeof body !== "string")) { this.clearPreview(priorId); this.draftSlots.delete(contentIndex); }
+    if (!valid || typeof body !== "string") return;
     const id = call.id as string, name = call.name as string;
     const clean = complete ? this.clean : this.clean.partial ?? this.clean;
-    const title = clean(typeof args.title === "string" ? args.title : "").slice(0, 300), content = clean(args.content).slice(0, 20000);
+    const title = discussing ? "讨论摘要" : clean(typeof args.title === "string" ? args.title : "").slice(0, 300);
+    const content = clean(body).slice(0, discussing ? 4000 : 20000);
     const previous = this.tools.get(id), before = previous?.preview;
     this.draftSlots.set(contentIndex, id);
     if (before?.content === content && before.title === title) return;
     const tool: ToolView = { id, name, status: "running", afterMessageId: this.assistantId, input: publicToolInput(name, args, clean),
-      progress: { phase: "writing", message: "正在撰写研究报告" }, preview: { title, content } };
+      progress: discussing ? { phase: "discussing", message: "正在整理讨论内容" } : { phase: "writing", message: "正在撰写研究报告" }, preview: { title, content } };
     this.tools.set(id, tool);
     // 队列只接收新增正文；完整草稿留在当前状态供重连快照使用。
     const reset = !before || !content.startsWith(before.content), delta = reset ? content : content.slice(before.content.length);
@@ -265,7 +269,7 @@ export class RunStream {
     } else if (event.type === "message_update") {
       const delta = event.assistantMessageEvent;
       if (delta.type === "toolcall_start" || delta.type === "toolcall_delta" || delta.type === "toolcall_end") {
-        this.reportPreview(delta.type === "toolcall_end" ? delta.toolCall : delta.partial.content[delta.contentIndex], delta.contentIndex, delta.type === "toolcall_end"); return;
+        this.publicPreview(delta.type === "toolcall_end" ? delta.toolCall : delta.partial.content[delta.contentIndex], delta.contentIndex, delta.type === "toolcall_end"); return;
       }
       if (delta.type === "error") { this.clearPreviews(); return; }
       if ((delta.type !== "text_delta" && delta.type !== "thinking_delta") || !this.assistantId) return;
@@ -294,7 +298,7 @@ export class RunStream {
           for (const [index, id] of this.draftSlots) {
             const call = event.message.content[index]; if (call?.type !== "toolCall" || call.id !== id) this.clearPreview(id);
           }
-          event.message.content.forEach((call, index) => { if (call.type === "toolCall") this.reportPreview(call, index, true); });
+          event.message.content.forEach((call, index) => { if (call.type === "toolCall") this.publicPreview(call, index, true); });
         }
         const usage = event.message.usage;
         this.emit({ type: "usage", data: { input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite,
