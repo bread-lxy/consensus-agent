@@ -13,6 +13,7 @@ Node.js 24 · TypeScript ESM · pnpm 11.25.0 · Pi SDK 1.8.0
 | 搜索与隔离 Python 计算 | 配置 SearXNG / Tavily、Render NsJail / OpenSandbox 后启用 |
 | 工具授权、用户偏好、审计与限流通知 | `src/extensions/`、`ResearchSessionService` |
 | 持久会话、材料与文件、意外中断恢复 | PostgreSQL、S3 兼容存储，`openResearchSessionService` |
+| [行业研究评测与版本比较](eval/README.md) | `pnpm eval:check`、`eval:run`、`eval:grade`、`eval:compare` |
 | 命令行运行与离线环境检查 | `pnpm dev` / `pnpm check` |
 | HTTP 流式接口、模型绑定、请求去重、重连与下载 | `src/web/`，`pnpm dev:web` / `pnpm start:web` |
 | 前后端共享契约和浏览器客户端 | `packages/web-contracts`、`packages/web-client` |
