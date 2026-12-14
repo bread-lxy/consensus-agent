@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Meter } from "./research.js";
-import { digest } from "./suite.js";
+import type { Meter } from "../src/evaluation/research.js";
+import { digest } from "../src/evaluation/suite.js";
 
 export const maxRequests = 200;
 type Attempt = {
@@ -17,7 +17,7 @@ export function fingerprint(research: boolean) {
   const sources = (dir: string) => readdirSync(join(root, dir), { recursive: true, encoding: "utf8" })
     .filter(f => f.endsWith(".ts")).map(f => join(dir, f).replaceAll("\\", "/"));
   const files = research ? [".pi/SYSTEM.md", ...sources("src")]
-    : [...sources("eval"), ...sources("packages/web-contracts/src"), "test/fixtures/session-store.ts", "pnpm-lock.yaml"];
+    : [...sources("eval"), ...sources("src/evaluation"), ...sources("packages/web-contracts/src"), "test/fixtures/session-store.ts", "pnpm-lock.yaml"];
   return digest(files.sort().map(f => [f, readFileSync(join(root, f), "utf8").replaceAll("\r\n", "\n")]));
 }
 

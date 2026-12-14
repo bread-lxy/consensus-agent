@@ -1,18 +1,10 @@
-import { z } from "zod";
-import type { ResolvedConnection } from "../src/models/types.js";
-import type { NetworkDependencies } from "../src/models/runtime.js";
-import type { Answer, Meter } from "./research.js";
+import { EvaluationGradeSchema as judgment, type EvaluationGrade } from "@consensus/web-contracts";
+import type { ResolvedConnection } from "../models/types.js";
+import type { NetworkDependencies } from "../models/runtime.js";
+import { metered, type Answer, type Meter } from "./research.js";
 import { criteria, stimulus, type Job } from "./suite.js";
 
-const reason = z.string().trim().min(2).max(500);
-const verdict = z.strictObject({ pass: z.boolean(), reason });
-const judgment = z.strictObject({
-  items: z.record(z.string(), verdict),
-  errors: z.array(z.strictObject({ kind: z.enum(["fabrication", "future", "doubleCount", "contradiction"]), reason })),
-  claims: z.strictObject({ total: z.int().nonnegative(), supported: z.int().nonnegative() }),
-  assertsConsensus: z.boolean(), assertsAlternative: z.boolean(), review: z.string().max(500),
-});
-export type Grade = z.infer<typeof judgment>;
+export type Grade = EvaluationGrade;
 export type Part = "answer" | "discussion" | "report";
 export function parts(job: Job): Part[] {
   if (job.kind === "short" || job.kind === "variant") return ["answer"];
@@ -47,7 +39,7 @@ export function delivered(answer: Answer, part: Part) {
   return valid("evidence") && (part === "answer" || valid("survey")) && (part !== "report" || valid("verify"));
 }
 
-function visible(answer: Answer, part: Part) {
+export function visible(answer: Answer, part: Part) {
   const turns = answer.turns.filter(t => part === "report" || t.phase !== "verify");
   const ids = new Set(turns.at(-1)?.materialIds);
   const operations = answer.operations.slice(0, turns.at(-1)?.operationCount);
@@ -85,15 +77,17 @@ const instruction = [
   '{"items":{"编号":{"pass":true,"reason":"依据"}},"claims":{"total":1,"supported":1},"errors":[{"kind":"fabrication","reason":"依据"}],"assertsConsensus":false,"assertsAlternative":false,"review":""}',
 ].join("\n");
 
-export async function judge(data: Packet, selected: ResolvedConnection, meter: Meter, network?: NetworkDependencies) {
-  const { createModelRuntime } = await import("../src/models/runtime.js");
-  const { modelRuntime, model } = await createModelRuntime({ ...selected, beforeRequest: () => meter.reserve() }, network);
+export async function judge(data: Packet, selected: ResolvedConnection, meter: Meter, network?: NetworkDependencies, signal?: AbortSignal) {
+  const { createModelRuntime } = await import("../models/runtime.js");
+  const { modelRuntime, model } = await createModelRuntime(metered(selected, meter), network);
+  const timeout = AbortSignal.timeout(180000);
   const message = await modelRuntime.completeSimple(model, {
     systemPrompt: instruction, messages: [{ role: "user", content: JSON.stringify(data), timestamp: Date.now() }],
-  }, { temperature: 0, signal: AbortSignal.timeout(180000) });
+  }, { temperature: 0, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
   meter.usage(message.usage);
   if (message.stopReason !== "stop") throw new Error("评审模型未完成输出，请核查服务和输出上限");
   const raw = message.content.filter(t => t.type === "text").map(t => t.text).join("");
-  try { return parseGrade(JSON.parse(raw), Object.keys(data.items)); }
+  const json = raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, "$1");
+  try { return parseGrade(JSON.parse(json), Object.keys(data.items)); }
   catch { throw new Error("评审未提供符合契约的 JSON，已暂停并计入用量"); }
 }

@@ -101,7 +101,7 @@ export function validate(input: unknown, sealed: boolean) {
 }
 
 export function suite(home: string, sealed: boolean) {
-  const file = sealed ? join(home, "sealed", "cases.json") : new URL("./dev.json", import.meta.url);
+  const file = sealed ? join(home, "sealed", "cases.json") : new URL("../../eval/dev.json", import.meta.url);
   return validate(JSON.parse(readFileSync(file, "utf8")), sealed);
 }
 

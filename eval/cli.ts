@@ -5,9 +5,9 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import type { ResolvedConnection } from "../src/models/types.js";
 import { answer, answerId, arms, evidence, gradeId, report, type Arm } from "./review.js";
-import { delivered, judge, missing, parts, rules } from "./grading.js";
+import { delivered, judge, missing, parts, rules } from "../src/evaluation/grading.js";
 import { fingerprint, maxRequests, Study } from "./study.js";
-import { digest, jobId, jobs, suite, limit, type Job } from "./suite.js";
+import { digest, jobId, jobs, suite, limit, type Job } from "../src/evaluation/suite.js";
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
   suite: { type: "string", default: "dev" }, study: { type: "string" }, arm: { type: "string" },
@@ -39,7 +39,7 @@ function model(role: "AGENT" | "JUDGE", study: Study): ResolvedConnection {
 
 async function run(study: Study, arm: Arm) {
   const actor = model("AGENT", study);
-  const { research } = await import("./research.js");
+  const { research } = await import("../src/evaluation/research.js");
   study.bind(arm + "-product", fingerprint(true));
   for (const job of tasks) {
     if (job.kind === "live") {

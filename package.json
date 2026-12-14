@@ -5,6 +5,7 @@
   "files": [
     "dist",
     ".pi/SYSTEM.md",
+    "eval/dev.json",
     "migrations"
   ],
   "type": "module",

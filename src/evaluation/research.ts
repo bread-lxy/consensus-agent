@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { DiscussionState } from "@consensus/web-contracts";
-import type { ResolvedConnection } from "../src/models/types.js";
-import type { NetworkDependencies } from "../src/models/runtime.js";
-import { publicUrl, type ResearchNetwork } from "../src/research/http.js";
-import { MemoryFileStore } from "../src/research/file-store.js";
-import { ResearchDialogue } from "../src/sessions/dialogue.js";
-import { ResearchSessionService } from "../src/sessions/service.js";
-import { prepareDiscussion, settleDiscussion } from "../src/web/discussion.js";
-import type { WebRequest } from "../src/web/store.js";
-import { MemorySessionStore } from "../test/fixtures/session-store.js";
+import type { ResolvedConnection } from "../models/types.js";
+import type { NetworkDependencies } from "../models/runtime.js";
+import type { ResearchConfig } from "../research/config.js";
+import { publicUrl, type ResearchNetwork } from "../research/http.js";
+import { MemoryFileStore } from "../research/file-store.js";
+import { ResearchDialogue } from "../sessions/dialogue.js";
+import { ResearchSessionService } from "../sessions/service.js";
+import { prepareDiscussion, settleDiscussion } from "../web/discussion.js";
+import type { WebRequest } from "../web/store.js";
+import { MemorySessionStore } from "./session-store.js";
 import { stimulus, limit, type Job } from "./suite.js";
 
 export interface Meter {
@@ -50,19 +51,28 @@ const task = "请用中文说明依据、可确认的共同观点和适用群体
 const shortTask = "材料摘编已存入工作区。直接调用一次 present_discussion，kind 为 focus。在 summary 与选项说明中写出判断，用材料编号标注依据。无需检索或提交报告。";
 export const verification = "核查最能动摇当前判断的证据，明确结论成立范围和后续验证条件，保存带引用的正式报告。";
 
+export function metered(selected: ResolvedConnection, meter: Meter): ResolvedConnection {
+  return { ...selected, beforeRequest: async () => {
+    await meter.reserve();
+    await selected.beforeRequest?.();
+  } };
+}
+
 export async function research(job: Job, selected: ResolvedConnection, meter: Meter,
-  network?: NetworkDependencies, searchUrl?: string) {
+  network?: NetworkDependencies, search?: string | ResearchConfig, signal?: AbortSignal, liveNetwork?: ResearchNetwork) {
   const live = job.kind === "live";
-  if (live && !searchUrl) throw new Error("联网观察需要单独指定 EVAL_SEARXNG_URL");
+  const config: ResearchConfig = typeof search === "string" ? { search: { provider: "searxng", baseUrl: search } } : search ?? {};
+  if (live && !config.search) throw new Error("联网观察需要可用的搜索服务，命令行请配置 EVAL_SEARXNG_URL");
   const store = new MemorySessionStore();
   const service = new ResearchSessionService({
     store, files: new MemoryFileStore(), network, approvalTimeoutMs: 1000,
-    research: { search: { provider: "searxng", baseUrl: live ? searchUrl! : "https://archive.example" } },
-    researchDependencies: { network: live ? undefined : archive(job) },
+    research: live ? { search: config.search, reader: config.reader, limits: config.limits }
+      : { search: { provider: "searxng", baseUrl: "https://archive.example" } },
+    researchDependencies: { network: live ? liveNetwork : archive(job) },
   });
   const startedAt = new Date().toISOString();
   const cap = limit(job), short = cap === 1;
-  const connection = { ...selected, beforeRequest: () => meter.reserve() };
+  const connection = metered(selected, meter);
   const c = job.card;
   const turns = [];
   try {
@@ -99,7 +109,12 @@ export async function research(job: Job, selected: ResolvedConnection, meter: Me
         meter.usage(m.usage);
         messages.push(m.content.filter(p => p.type === "text").map(p => p.text).join("\n"));
       });
-      const run = await handle.prompt(prompt, { hardLimits: { modelRequests: cap, toolCalls: cap * 3, maxDurationMs: cap * 120000 } });
+      signal?.throwIfAborted();
+      const abort = () => { void handle.abort().catch(() => {}); };
+      signal?.addEventListener("abort", abort, { once: true });
+      const run = await handle.prompt(prompt, { hardLimits: { modelRequests: cap, toolCalls: cap * 3, maxDurationMs: cap * 120000 } })
+        .finally(() => signal?.removeEventListener("abort", abort));
+      signal?.throwIfAborted();
       const materials = handle.state.workspace(scope).exportRecoveryState().materials;
       const pending = state.pending;
       const report = state.phase === "verify" ? materials.findLast(m => m.result?.kind === "report") : undefined;

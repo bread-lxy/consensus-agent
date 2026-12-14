@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { compare, key, sample, type Grades } from "./compare.js";
-import { delivered, packet, parseGrade, parts, rules, type Part } from "./grading.js";
-import type { Answer } from "./research.js";
+import { compare, key, sample, type Grades } from "../src/evaluation/compare.js";
+import { delivered, packet, parseGrade, parts, rules, type Part } from "../src/evaluation/grading.js";
+import type { Answer } from "../src/evaluation/research.js";
 import type { Study } from "./study.js";
-import { digest, jobId, type Job } from "./suite.js";
+import { digest, jobId, type Job } from "../src/evaluation/suite.js";
 
 export const arms = ["a", "b"] as const;
 export type Arm = typeof arms[number];

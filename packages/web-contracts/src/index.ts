@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DiscussionReplySchema, DiscussionStateSchema, type DiscussionState } from "./discussion.js";
 
+export * from "./evaluations.js";
 export const protocolVersion = 1 as const;
 export interface Account { id: string; username: string | null; legacy: boolean }
 export interface AccountSession { authenticated: boolean; user: Account | null; setupRequired: boolean; legacyAvailable: boolean }

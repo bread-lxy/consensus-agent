@@ -4,11 +4,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { modelServer, selection } from "../fixtures/model-server.js";
-import { archive, research, type Meter } from "../../eval/research.js";
-import { criteria, jobs, suite, validate, type Job } from "../../eval/suite.js";
-import { delivered, judge, missing, packet, parseGrade, rules, type Grade } from "../../eval/grading.js";
+import { archive, research, type Meter } from "../../src/evaluation/research.js";
+import { criteria, jobs, suite, validate, type Job } from "../../src/evaluation/suite.js";
+import { delivered, judge, missing, packet, parseGrade, rules, type Grade } from "../../src/evaluation/grading.js";
 import { answerId, arms, gradeId, report } from "../../eval/review.js";
-import { compare, key, paired } from "../../eval/compare.js";
+import { compare, key, paired } from "../../src/evaluation/compare.js";
 import { Study, maxRequests } from "../../eval/study.js";
 
 const cards = suite("", false);

@@ -3,6 +3,7 @@ import { ApiErrorSchema, ChatSchema, WebEventSchema, type ApiErrorBody, type App
   type DiscoveryInput, type DiscoveryResult, type ModelPreset, type MaterialDescription, type MaterialRead, type MaterialSearch, type MessageView,
   type Preferences, type PublicConnection, type OperationView, type ActivityView, type DiscussionState, type RunView, type SessionView, type ToolView, type VerificationResult, type WebEvent } from "@consensus/web-contracts";
 
+import type { EvaluationAction, EvaluationHome, EvaluationItem, EvaluationResult, EvaluationReview, EvaluationRun, StartEvaluation } from "@consensus/web-contracts";
 export * from "@consensus/web-contracts";
 export class ApiError extends Error {
   constructor(readonly status: number, readonly body: ApiErrorBody) { super(body.message); this.name = "ApiError"; }
@@ -62,6 +63,19 @@ export class ConsensusClient {
     const response = await this.send(path, method, body, signal);
     if (!response.ok) await errorResponse(response);
     return response.status === 204 ? undefined as T : await response.json() as T;
+  }
+  evaluations() { return this.json<EvaluationHome>("/evaluations"); }
+  startEvaluation(input: StartEvaluation) { return this.json<EvaluationRun>("/evaluations", "POST", input); }
+  controlEvaluation(id: string, action: EvaluationAction) { return this.json<EvaluationRun>("/evaluations/" + segment(id), "POST", { action }); }
+  evaluationResult(subject: string, baseline: string, adjusted: boolean) {
+    const query = new URLSearchParams({ baseline, adjusted: String(adjusted) });
+    return this.json<EvaluationResult>("/evaluations/" + segment(subject) + "/result?" + query);
+  }
+  evaluationItem(subject: string, item: string) {
+    return this.json<EvaluationItem>("/evaluations/" + segment(subject) + "/items/" + segment(item));
+  }
+  reviewEvaluation(subject: string, item: string, input: EvaluationReview) {
+    return this.json<EvaluationItem>("/evaluations/" + segment(subject) + "/items/" + segment(item), "POST", input);
   }
   presets(signal?: AbortSignal) { return this.json<ModelPreset[]>("/models/presets", "GET", undefined, signal); }
   toolSettings(signal?: AbortSignal) { return this.json<import("@consensus/web-contracts").ResearchToolSettings>("/research-tools", "GET", undefined, signal); }
