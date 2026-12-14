@@ -26,3 +26,17 @@ test("普通回答和普通保存笔记不点亮报告阶段，明确保存的�
     documents: [{ id: "material:m2", materialId: "m2", kind: "note", title: "交付", markdown: "正文", result: { kind: "report" } }] });
   expect(saved.stageStatuses[4]).toBe("completed"); expect(saved.events[0]?.data.phase).toBe("report");
 });
+
+test("两轮讨论的等待优先于已完成运行，证据阶段不误显示为报告生成", () => {
+  const base = { sessionId: "session", messages: [], tools: [], run: { id: "run", prompt: "研究", status: "completed" as const, startedAt: "2026-12-13T00:00:00Z", limits: {}, hardLimits: {}, used: { modelRequests: 1, toolCalls: 1, calculations: 0 } }, busy: false, waiting: true };
+  const proposal = { id: "10000000-0000-4000-8000-000000000001", version: 1, summary: "请确认方向", options: [] };
+  const scope = projectPiNetwork({ ...base, discussion: { version: 1, phase: "survey", pending: { ...proposal, kind: "scope" } } });
+  expect(scope.task.status).toBe("waiting_user"); expect(scope.stageStatuses[0]).toBe("waiting");
+  const focus = projectPiNetwork({ ...base, discussion: { version: 2, phase: "evidence", pending: { ...proposal, kind: "focus" } } });
+  expect(focus.task.phase).toBe("hypotheses"); expect(focus.stageStatuses[3]).toBe("waiting");
+  const evidence = projectPiNetwork({ ...base, busy: true, waiting: false, discussion: { version: 2, phase: "evidence" } });
+  expect(evidence.task.phase).toBe("evidence"); expect(evidence.stageStatuses[1]).toBe("active"); expect(evidence.stageStatuses[4]).toBe("idle");
+  const writing = projectPiNetwork({ ...base, busy: true, waiting: false, discussion: { version: 3, phase: "verify" },
+    tools: [{ id: "draft", name: "save_report", status: "running", preview: { title: "核查", content: "# 核查" } }] });
+  expect(writing.stage).toBe("report"); expect(writing.stageStatuses[4]).toBe("active"); expect(writing.stageStatuses[3]).not.toBe("active");
+});

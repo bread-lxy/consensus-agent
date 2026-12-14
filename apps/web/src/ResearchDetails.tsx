@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { useMedia } from "./layout";
-export function ResearchDetails({ details }: { details: ReactNode }) {
+export function ResearchDetails({ details, discussionPending = false }: { details: ReactNode; discussionPending?: boolean }) {
   const compactHeader = useMedia("(max-width: 900px), (max-height: 760px)");
-  const [expanded, setExpanded] = useState(!compactHeader);
-  useEffect(() => setExpanded(!compactHeader), [compactHeader]);
+  const [expanded, setExpanded] = useState(!compactHeader && !discussionPending);
+  useEffect(() => { if (compactHeader || discussionPending) setExpanded(false); }, [compactHeader, discussionPending]);
   return (
     <section className="research-details-section">
       <button

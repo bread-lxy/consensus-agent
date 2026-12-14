@@ -13,6 +13,7 @@ import { researchLimitsSchema } from "../research/limits.js";
 import { ResearchState } from "../research/state.js";
 import { parseResearchConfig, type ResearchConfig } from "../research/config.js";
 import type { ResearchDependencies } from "../tools/index.js";
+import type { ResearchDialogue } from "./dialogue.js";
 import { Approvals } from "./approvals.js";
 import { AuditWriter, auditValue } from "./audit.js";
 import { RunControl, validateLimits, type ToolPolicy } from "./control.js";
@@ -46,12 +47,12 @@ export class ResearchSessionService {
     await this.options.store.create({ scope, limits: researchLimitsSchema.parse(this.options.research?.limits ?? {}), researchContext: structuredClone(researchContext) });
     return this.open(selected, scope.sessionId);
   }
-  open(selected: ResolvedConnection, sessionId: string): Promise<ResearchSession> {
+  open(selected: ResolvedConnection, sessionId: string, dialogue?: ResearchDialogue): Promise<ResearchSession> {
     const scope = { ownerId: selected.connection.ownerId, sessionId }, key = JSON.stringify(scope);
     let pending = this.openSessions.get(key);
     if (!pending) {
       if (this.openSessions.size >= (this.options.maxOpenSessions ?? 10)) return Promise.reject(new SessionError("SESSION_CAPACITY_REACHED", "服务实例的会话容量已满，请关闭空闲会话或稍后重试。"));
-      pending = ResearchSession.open(selected, scope, this.options, () => { this.openSessions.delete(key); });
+      pending = ResearchSession.open(selected, scope, dialogue ? { ...this.options, researchDependencies: { ...this.options.researchDependencies, dialogue } } : this.options, () => { this.openSessions.delete(key); });
       this.openSessions.set(key, pending);
       void pending.catch(() => { this.openSessions.delete(key); });
     }
@@ -145,6 +146,7 @@ export class ResearchSession {
     }
     for (const approval of approvals) if (approval.status === "pending") await options.store.decide(scope, approval.id, "cancelled");
     this.previousRun = stored.run;
+    if (stored.run) options.researchDependencies?.dialogue?.recover(this.operations.values(), stored.run.id);
     if (this.previousRun?.status === "running") {
       this.previousRun = { ...this.previousRun, status: "interrupted", reason: "服务进程中断，已恢复最近保存的状态。" };
       await options.store.run(scope, this.lease.token, this.previousRun);
@@ -180,7 +182,12 @@ export class ResearchSession {
           // 原生手动压缩是独立操作；请求保护及平台额度仍由统一网络入口执行。
           if (this.manualCompaction) { await options.network?.beforeRequest?.(signal); return; }
           this.requireRun();
-          try { await this.control!.modelRequest(AbortSignal.any([signal, this.runAbort!.signal, this.lease.signal])); }
+          if (options.researchDependencies?.dialogue?.stoppedAtBoundary) throw new SessionError("DISCUSSION_STOPPED", "当前讨论已结束。");
+          try {
+            await this.control!.modelRequest(AbortSignal.any([signal, this.runAbort!.signal, this.lease.signal]));
+            const run = this.requireRun();
+            options.researchDependencies?.dialogue?.remainingRequests((run.hardLimits.modelRequests ?? Infinity) - run.used.modelRequests);
+          }
           catch (error) {
             if (error instanceof ModelError && error.code === "RUN_BUDGET_EXCEEDED") {
               this.currentRun!.reason = error.message; this.runAbort!.abort(error);
@@ -207,6 +214,8 @@ export class ResearchSession {
         authorize: async (request, signal) => {
           try {
             this.requireRun();
+            const blocked = options.researchDependencies?.dialogue?.authorize(request);
+            if (blocked) return blocked;
             return await this.control!.authorize(request, AbortSignal.any([this.runAbort!.signal, this.lease.signal, ...(signal ? [signal] : [])]));
           } catch (error) {
             if (!signal?.aborted && !this.runAbort?.signal.aborted) this.audit.enqueue("authorization_error", {
@@ -258,7 +267,7 @@ export class ResearchSession {
   pendingApprovals() { return this.options.store.approvals(this.scope).then(records => records.filter(record => record.status === "pending")); }
   private observe(event: AgentSessionEvent) {
     try {
-      if (event.type === "agent_settled" && event.aborted && this.currentRun) {
+      if (event.type === "agent_settled" && event.aborted && this.currentRun && !this.options.researchDependencies?.dialogue?.stoppedAtBoundary) {
         this.currentRun.reason ??= "运行已取消";
         this.runAbort?.abort(new SessionError("RUN_CANCELLED", this.currentRun.reason));
       }
@@ -323,12 +332,19 @@ export class ResearchSession {
     });
   }
   prompt(text: string, options: { limits?: RunLimits; hardLimits?: RunLimits; signal?: AbortSignal } = {}): Promise<RunState> {
+    const data = this.options.researchDependencies?.dialogue?.state;
+    // 分段讨论共用原研究预算；等待用户的时间不计入研究时限。
+    if (data && data.phase !== "complete" && this.previousRun) {
+      const restored = { ...this.previousRun, startedAt: new Date(Date.now() - (data.elapsedMs ?? 0)).toISOString() };
+      return this.start(text, options, restored);
+    }
     return this.start(text, options);
   }
   resume(options: { signal?: AbortSignal } = {}): Promise<RunState> {
     if (!this.previousRun || this.previousRun.status === "completed") return Promise.reject(new SessionError("NO_INTERRUPTED_RUN", "没有需要续接的中断任务，请提交新的研究请求。"));
     const text = `继续上次中断的研究任务。原始请求：\n${this.previousRun.prompt}\n已恢复的材料可以通过 search_materials 查询，计算状态保留在材料记录中。`;
-    return this.start(text, options, this.previousRun);
+    const data = this.options.researchDependencies?.dialogue?.state;
+    return this.start(text, options, data ? { ...this.previousRun, startedAt: new Date(Date.now() - (data.elapsedMs ?? 0)).toISOString() } : this.previousRun);
   }
   private start(text: string, options: { limits?: RunLimits; hardLimits?: RunLimits; signal?: AbortSignal }, restored?: RunState) {
     if (this.closed || this.closing) return Promise.reject(new SessionError("SESSION_CLOSED", "研究会话已关闭。"));
@@ -340,6 +356,7 @@ export class ResearchSession {
       id: randomUUID(), prompt: text, startedAt: new Date().toISOString(), status: "running", used: { toolCalls: 0, modelRequests: 0, calculations: 0 }, limits, hardLimits,
     };
     const run = this.currentRun;
+    this.options.researchDependencies?.dialogue?.start(run.startedAt);
     this.control = new RunControl(run, this.approvals, () => {
       const snapshot = structuredClone(run); return this.write(() => this.options.store.run(this.scope, this.lease.token, snapshot));
     }, this.options.policy, this.recoveryBinding, () => { this.recoveryBinding = undefined; this.notice("recovery", "用户已确认继续计算，已保存材料仍可使用。"); });
@@ -374,6 +391,15 @@ export class ResearchSession {
       this.audit.enqueue("run_error", { code: error instanceof SessionError ? error.code : "RUN_FAILED" }, run.id);
     } finally {
       signal?.removeEventListener("abort", abort); if (timer) clearTimeout(timer);
+      const dialogue = this.options.researchDependencies?.dialogue;
+      if (dialogue?.state) {
+        dialogue.state.elapsedMs = Math.max(0, Date.now() - Date.parse(run.startedAt));
+        if (!this.runAbort!.signal.aborted && (dialogue.waiting || dialogue.reportEndsRun)) {
+          run.status = "completed"; delete run.reason;
+        } else if (!this.runAbort!.signal.aborted && dialogue.missing && (run.status === "completed" || dialogue.stoppedAtBoundary)) {
+          run.status = "failed"; run.reason = dialogue.missing;
+        }
+      }
       this.lastProgress.clear();
       await this.state.workspace(this.scope).persist().catch(() => this.notice("checkpoint", "材料的最新状态尚未确认保存。"));
       await this.checkpoint().catch(() => this.notice("checkpoint", "最新检查点尚未确认保存。"));

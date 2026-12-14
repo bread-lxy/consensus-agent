@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { ApprovalSchema, RunSchema, type CreateSessionInput, type QueuedInput, type ResearchInput, type ResearchResults, type RunView, type SessionView } from "@consensus/web-contracts";
+import { ApprovalSchema, RunSchema, type DiscussionReply, type DiscussionState, type CreateSessionInput, type QueuedInput, type ResearchInput, type ResearchResults, type RunView, type SessionView } from "@consensus/web-contracts";
 import type { ModelService } from "../models/service.js";
 import type { ResolvedConnection } from "../models/types.js";
 import type { FileScope } from "../research/file-store.js";
@@ -11,6 +11,8 @@ import type { ResearchSession, ResearchSessionService } from "../sessions/servic
 import type { RunLimits, StoredSession } from "../sessions/types.js";
 import { publicError, WebError } from "./errors.js";
 import { historyTools, publicMessage, redactor, RunStream } from "./events.js";
+import { ResearchDialogue } from "../sessions/dialogue.js";
+import { prepareDiscussion, settleDiscussion } from "./discussion.js";
 import { WebInputs } from "./inputs.js";
 import { researchDocuments } from "./results.js";
 import { researchNotebook } from "./notebook.js";
@@ -20,7 +22,7 @@ import { WebTitles } from "./titles.js";
 
 export type WebModels = Pick<ModelService, "listPresets" | "listConnections" | "discoverModels" | "testConnection" | "saveConnection" | "deleteConnection" | "setDefaultConnection" | "getDefaultConnection" | "resolveSelection" | "resolveBoundTrial"> & Partial<Pick<ModelService, "autoStatus" | "setConnectionEnabled">>;
 export interface RunOptions { limits?: RunLimits; hardLimits?: RunLimits }
-type Command = { kind: "chat"; message: string } | { kind: "resume"; runId: string } | { kind: "compact" };
+type Command = { kind: "chat"; message: string; discussion?: DiscussionReply } | { kind: "resume"; runId: string } | { kind: "compact" };
 interface Handoff { ids: string[]; firstId: string; parent: Active }
 interface Active {
   request: WebRequest; ready: Promise<RunStream>; task: Promise<void>; handle?: ResearchSession;
@@ -106,7 +108,8 @@ export class WebCoordinator {
       this.available();
       const handle = await this.research.create(selected, input.context);
       try {
-        await this.store.bind(handle.scope, binding(selected), { requestId: input.requestId, fingerprint, question: input.question, title: input.title, parentSessionId: input.parentSessionId });
+        await this.store.bind(handle.scope, binding(selected), { requestId: input.requestId, fingerprint, question: input.question, title: input.title, parentSessionId: input.parentSessionId,
+          discussion: input.mode === "interactive" ? { phase: "survey", version: 0, searchLimit: input.searchLimit } : undefined });
         saved = { sessionId: handle.scope.sessionId, fingerprint };
       } finally { await handle.close(); }
     }
@@ -122,7 +125,8 @@ export class WebCoordinator {
     const approvals = (await this.research.options.store.approvals(scope)).map(value => ApprovalSchema.parse(value));
     // 只读访问不获取执行租约；进程中断后，旧审批不能在新进程里直接授权。
     if (!active) for (const approval of approvals) if (approval.status === "pending") approval.status = "cancelled";
-    return { sessionId: scope.sessionId, run: status?.run ? RunSchema.parse(status.run) : recoveredRun(stored.run), notices: status?.notices ?? {}, approvals };
+    return { sessionId: scope.sessionId, run: status?.run ? RunSchema.parse(status.run) : recoveredRun(stored.run), notices: status?.notices ?? {}, approvals,
+      discussion: active?.stream?.discussion ?? await this.store.discussion(scope) };
   }
   async history(scope: FileScope) {
     const { stored } = await this.load(scope);
@@ -169,6 +173,9 @@ export class WebCoordinator {
     const stream = new RunStream(scope.sessionId, request?.requestId ?? null, undefined, false, request?.kind);
     stream.seed(messages(stored), run, view.approvals, tools, { ...request?.notices, ...view.notices,
       ...(request && this.pendingFinals.get(key(scope))?.requestId === request.requestId ? { web_request: "请求结束状态尚未确认保存，后续研究将先恢复保存。" } : {}) });
+    // 工具提交后、请求终态写入前如果重启，等待中的提案已经单独保存到会话。
+    const saved = view.discussion;
+    stream.discussion = saved?.pending && saved.version === request?.discussion?.version ? saved : request?.discussion ?? saved;
     stream.finish(request ? request.status === "active" ? "interrupted" : request.status : run?.status === "running" ? "interrupted" : run?.status ?? "completed", run, request?.error, request?.nextRequestId);
     return stream;
   }
@@ -209,7 +216,7 @@ export class WebCoordinator {
       try { await write(); return; }
       catch (error) {
         const code = (error as { code?: string })?.code;
-        if (attempt >= 2 || this.store.signal?.aborted || code === "WEB_LEASE_LOST" || code === "REQUEST_CONFLICT" || code === "57014" ||
+        if (attempt >= 2 || this.store.signal?.aborted || code === "WEB_LEASE_LOST" || code === "REQUEST_CONFLICT" || code === "DISCUSSION_CONFLICT" || code === "57014" ||
             (error instanceof Error && /timeout|timed out|connection.*(?:closed|terminated)/i.test(error.message))) throw error;
         await delay(attempt === 0 ? 200 : 800, undefined, { signal: this.store.signal });
       }
@@ -232,6 +239,7 @@ export class WebCoordinator {
     const request = entry.request;
     let claimed = Boolean(handoff), unsubscribe: (() => void) | undefined;
     let outcome: WebRequest["status"] = "failed", restoredMessages: unknown[] = [];
+    let replyText: string | undefined, restore: DiscussionState["pending"], dialogue: ResearchDialogue | undefined;
     try {
       const { bound, stored } = await this.load(request);
       if (handoff) restoredMessages = messages(stored);
@@ -254,6 +262,12 @@ export class WebCoordinator {
         throw new WebError("RUN_CONFLICT", "请求恢复的运行已变更或已完成。", 409);
       }
       if (entry.cancelled || handoff?.parent.cancelled) throw new WebError("RUN_CANCELLED", "请求已取消。", 409);
+      if (!handoff) {
+        const current = await this.store.discussion(request);
+        const reply = command.kind === "chat" ? command.discussion : undefined;
+        replyText = prepareDiscussion(request, current, reply);
+        if (reply?.action === "revise") restore = current?.pending;
+      }
       const selected = await this.selected(request, bound);
       this.available();
       if (!handoff) {
@@ -264,8 +278,11 @@ export class WebCoordinator {
         }
         claimed = true;
       }
-      const handle = entry.handle = await this.research.open(selected, request.sessionId);
+      dialogue = new ResearchDialogue(structuredClone(request.discussion), redactor([selected.apiKey]),
+        state => this.retryWrite(() => this.store.checkpointDiscussion(request, state)));
+      const handle = entry.handle = await this.research.open(selected, request.sessionId, dialogue);
       const stream = entry.stream = new RunStream(request.sessionId, request.requestId, redactor([selected.apiKey]), Boolean(selected.connection.profile.pricing), command.kind);
+      stream.discussion = request.discussion;
       stream.seed(handle.session.sessionManager.getBranch().flatMap(item => item.type === "message" ? [item.message] : []),
         handle.status.run ?? null, (await handle.pendingApprovals()).map(value => ApprovalSchema.parse(value)), [], handle.status.notices);
       entry.inputs = new WebInputs(request, (await this.store.inputs(request)).map(value => ({ ...value, status: value.status === "queued" && !handoff?.ids.includes(value.requestId) ? "interrupted" : value.status })),
@@ -278,14 +295,15 @@ export class WebCoordinator {
       if (entry.cancelled || handoff?.parent.cancelled) throw new WebError("RUN_CANCELLED", "请求已取消。", 409);
       if (handoff) await entry.inputs.prepareHandoff(handoff.ids, handoff.firstId);
       if (entry.cancelled || handoff?.parent.cancelled) throw new WebError("RUN_CANCELLED", "请求已取消。", 409);
-      const execution = command.kind === "chat" ? handle.prompt(command.message, options)
+      const execution = command.kind === "chat" ? handle.prompt(replyText ?? command.message, options)
         : command.kind === "resume" ? handle.resume() : handle.session.compact().then(() => undefined);
       // 先给 Promise 注册处理，随后保存 runId；数据库变慢也不会产生未处理的拒绝。
       const settled = execution.then(run => ({ run }), error => ({ error }));
       request.run = handle.status.run;
       if (handoff && request.run) await entry.inputs.bindRun(handoff.ids, request.run.id).catch(() => stream.notice("inputs", "消息运行编号暂时无法保存，请检查消息记录。"));
-      await this.store.update(request).catch(() => stream.notice("web_request", "请求状态暂时无法保存；研究仍在执行。"));
+      // 请求已经登记，订阅者可以立刻读取正文和工具，不需要再等待运行编号写入。
       ready.resolve(stream);
+      await this.store.update(request).catch(() => stream.notice("web_request", "请求状态暂时无法保存；研究仍在执行。"));
       const result = await settled;
       if ("error" in result) {
         if (command.kind === "compact") throw new WebError("COMPACTION_FAILED",
@@ -322,7 +340,11 @@ export class WebCoordinator {
         }
       }
       if (claimed) {
-        request.status = outcome;
+        request.status = entry.cancelled ? "cancelled" : outcome;
+        if (request.discussion) {
+          settleDiscussion(request, dialogue?.state ?? request.discussion, restore);
+          if (entry.stream) entry.stream.discussion = request.discussion;
+        }
         request.notices = Object.fromEntries(Object.entries(entry.stream?.state.notices ?? {}).filter(([name]) => name.startsWith("compaction_error:")));
         let successor: Active | undefined;
         if (queued.length && saved && !entry.cancelled && !this.closing) {
@@ -331,6 +353,7 @@ export class WebCoordinator {
           const next: WebRequest = { ownerId: request.ownerId, sessionId: request.sessionId, requestId: first.requestId,
             kind: "chat", fingerprint: hash(nextCommand), status: "active" };
           try {
+            prepareDiscussion(next, await this.store.discussion(request));
             await this.retryWrite(() => this.store.handoff(request, next));
             request.nextRequestId = next.requestId;
             successor = this.launch(next, nextCommand, { ids: queued.map(value => value.requestId), firstId: first.requestId, parent: entry });

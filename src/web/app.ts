@@ -160,7 +160,7 @@ export async function createWebApp(options: WebAppOptions) {
     });
     api.post("/chat", { sse: "manual" }, async (request, reply) => {
       const input = ChatSchema.parse(request.body);
-      await sendStream(reply, await coordinator.start({ ownerId: identity(request).ownerId, sessionId: input.sessionId.toLowerCase() }, input.requestId, { kind: "chat", message: input.message }));
+      await sendStream(reply, await coordinator.start({ ownerId: identity(request).ownerId, sessionId: input.sessionId.toLowerCase() }, input.requestId, { kind: "chat", message: input.message, discussion: input.discussion }));
     });
     api.post("/sessions/:sessionId/resume", { sse: "manual" }, async (request, reply) => {
       const input = ResumeSchema.parse(request.body);

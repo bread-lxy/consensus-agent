@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DiscussionReplySchema, DiscussionStateSchema, type DiscussionState } from "./discussion.js";
 
 export const protocolVersion = 1 as const;
 export interface Account { id: string; username: string | null; legacy: boolean }
@@ -45,11 +46,11 @@ export const CreateSessionSchema = z.strictObject({ selection: ModelSelectionSch
 export type CreateSessionInput = z.infer<typeof CreateSessionSchema>;
 export const StartResearchSchema = CreateSessionSchema.extend({
   requestId: Id, question: z.string().trim().min(1).max(120000), title: z.string().trim().min(1).max(160).optional(),
-  parentSessionId: Id.optional(),
-});
+  parentSessionId: Id.optional(), mode: z.enum(["interactive", "autonomous"]).optional(), searchLimit: z.number().int().min(1).max(1000).optional(),
+}).refine(input => input.searchLimit === undefined || input.mode === "interactive", { path: ["searchLimit"], message: "仅互动研究支持累计搜索限制。" });
 export type StartResearchInput = z.infer<typeof StartResearchSchema>;
 export interface StartedResearch { sessionId: string; requestId: string }
-export const ChatSchema = z.strictObject({ sessionId: Id, requestId: Id, message: z.string().trim().min(1).max(120000) });
+export const ChatSchema = z.strictObject({ sessionId: Id, requestId: Id, message: z.string().trim().min(1).max(120000), discussion: DiscussionReplySchema.optional() });
 export type ChatInput = z.infer<typeof ChatSchema>;
 export const ResumeSchema = z.strictObject({ requestId: Id, runId: z.string().min(1) });
 export const CancelSchema = z.strictObject({ requestId: Id, runId: z.string().min(1).optional() });
@@ -85,14 +86,29 @@ export type MessageView = z.infer<typeof MessageSchema>;
 export const CalculationSchema = z.object({ material_id: z.string(), execution: z.string(), files_status: z.string(),
   output_files: z.array(z.object({ name: z.string(), status: z.string(), material_id: z.string().optional(), reason: z.string().optional() })),
   cleanup: z.string(), cleanup_error: z.string().optional(), error: z.string().optional(), finished: z.boolean() });
+/** 只公开研究工具的显示字段；不透传任意参数、服务配置或密钥。 */
+export const ToolInputSchema = z.object({ query: z.string().max(1000).optional(), url: z.string().max(4096).optional(), title: z.string().max(300).optional(),
+  materialIds: z.array(z.string()).max(30).optional(), page: z.number().int().positive().optional(), startLine: z.number().int().positive().optional(), limit: z.number().int().positive().optional(),
+  provider: z.string().max(80).optional(), timeRange: z.string().max(40).optional() });
+export const ToolSummarySchema = z.object({ materialId: z.string().optional(), title: z.string().max(300).optional(), url: z.string().max(4096).optional(),
+  count: z.number().int().nonnegative().optional(), cached: z.boolean().optional(), excerpt: z.string().max(2000).optional(),
+  items: z.array(z.object({ title: z.string().max(300).optional(), url: z.string().max(4096).optional(), materialId: z.string().optional(),
+    line: z.number().int().positive().optional(), page: z.number().int().positive().optional(), snippet: z.string().max(1500).optional(), publishedAt: z.string().max(160).optional() })).max(20).optional(),
+  warnings: z.array(z.string().max(1000)).max(8).optional() });
+export const ToolPreviewSchema = z.object({ title: z.string().max(300), content: z.string().max(20000) });
+export const ToolPreviewDeltaSchema = z.object({ delta: z.string().max(4000), title: z.string().max(300).optional(), reset: z.boolean().optional() });
+export type ToolInput = z.infer<typeof ToolInputSchema>;
+export type ToolSummary = z.infer<typeof ToolSummarySchema>;
+export type ToolPreview = z.infer<typeof ToolPreviewSchema>;
 export const ToolSchema = z.object({ id: z.string(), name: z.string(), status: z.enum(["running", "completed", "failed", "unknown"]),
-  afterMessageId: z.string().optional(),
+  afterMessageId: z.string().optional(), input: ToolInputSchema.optional(), summary: ToolSummarySchema.optional(),
+  preview: ToolPreviewSchema.nullable().optional(), previewDelta: ToolPreviewDeltaSchema.optional(),
   progress: z.object({ phase: z.string(), message: z.string() }).optional(), result: z.string().optional(), truncated: z.boolean().optional(),
   durationMs: z.number().optional(), calculation: CalculationSchema.optional() });
 export type ToolView = z.infer<typeof ToolSchema>;
 const event = <T extends string, S extends z.ZodType>(type: T, data: S) => z.object({ type: z.literal(type), data });
 export const EventBodySchema = z.discriminatedUnion("type", [
-  event("snapshot", z.object({ phase: z.enum(["begin", "end"]), run: RunSchema.nullable().optional(), operation: OperationSchema.nullable().optional(), activity: ActivitySchema.optional(), notices: z.record(z.string(), z.string()).optional(), approvals: z.array(ApprovalSchema).optional() })),
+  event("snapshot", z.object({ phase: z.enum(["begin", "end"]), run: RunSchema.nullable().optional(), operation: OperationSchema.nullable().optional(), activity: ActivitySchema.optional(), discussion: DiscussionStateSchema.optional(), notices: z.record(z.string(), z.string()).optional(), approvals: z.array(ApprovalSchema).optional() })),
   event("message.start", z.object({ messageId: z.string(), role: z.enum(["user", "assistant"]) })),
   event("message.delta", z.object({ messageId: z.string(), contentIndex: z.number().int().nonnegative(), channel: z.enum(["text", "thinking"]), delta: z.string() })),
   event("message.end", z.object({ messageId: z.string(), error: z.string().optional(), hasTools: z.boolean().optional() })),
@@ -104,7 +120,7 @@ export const EventBodySchema = z.discriminatedUnion("type", [
   event("compaction", z.object({ phase: z.enum(["start", "end"]), reason: z.string(), aborted: z.boolean().optional(), willRetry: z.boolean().optional(), errorMessage: z.string().max(4000).optional(), hasResult: z.boolean().optional() })),
   event("usage", z.object({ input: z.number(), output: z.number(), cacheRead: z.number(), cacheWrite: z.number(), totalTokens: z.number(), cost: z.number().nullable() })),
   event("error", ApiErrorSchema),
-  event("done", z.object({ status: z.enum(["completed", "failed", "cancelled", "interrupted"]), run: RunSchema.nullable(), error: ApiErrorSchema.optional(), nextRequestId: Id.optional() })),
+  event("done", z.object({ status: z.enum(["completed", "failed", "cancelled", "interrupted"]), run: RunSchema.nullable(), error: ApiErrorSchema.optional(), nextRequestId: Id.optional(), discussion: DiscussionStateSchema.optional() })),
 ]);
 export type EventBody = z.infer<typeof EventBodySchema>;
 export const WebEventSchema = z.object({ version: z.literal(protocolVersion), sessionId: Id, requestId: Id.nullable(), runId: z.string().nullable(), streamId: Id,
@@ -116,7 +132,7 @@ export interface PublicConnection {
   profile: { displayName?: string; thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh"; contextWindow: number; maxTokens: number; reasoning: boolean; input: ("text" | "image")[]; source: string; pricing: Record<string, number> | null; compat?: object };
   enabled: boolean; verifiedAt: string; createdAt: string; updatedAt: string; keyConfigured: boolean;
 }
-export interface SessionView { sessionId: string; run: RunView | null; operation?: OperationView | null; activity?: ActivityView; notices: Record<string, string>; approvals: ApprovalView[] }
+export interface SessionView { sessionId: string; run: RunView | null; operation?: OperationView | null; activity?: ActivityView; discussion?: DiscussionState; notices: Record<string, string>; approvals: ApprovalView[] }
 export const InputSchema = z.strictObject({ requestId: Id, message: z.string().trim().min(1).max(120000), priority: z.enum(["steer", "followUp"]) });
 export type ResearchInput = z.infer<typeof InputSchema>;
 export interface QueuedInput extends ResearchInput { runId?: string; operationRequestId?: string; createdAt: string; originalPriority?: ResearchInput["priority"]; status: "queued" | "delivered" | "cancelled" | "interrupted" }
@@ -151,3 +167,5 @@ export interface MaterialSearch { matches: (MaterialDescription & { line: number
 export interface MaterialRead extends MaterialDescription { lines: { line: number; text: string; page?: number }[]; next_line: number | null; citation: string; read_scope?: "full_file"; result?: import("./research-results.js").SavedResearchResult }
 
 export interface AutoModelStatus { source: "personal" | "trial" | "none"; available: boolean; modelId?: string; displayName?: string; message: string; remainingRequests?: number; remainingMinuteRequests?: number; resetAt?: string; minuteResetAt?: string | null }
+
+export * from "./discussion.js";

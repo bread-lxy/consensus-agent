@@ -56,9 +56,10 @@ export function NewResearch() {
   const models = useQuery({ queryKey: ["models"], queryFn: () => client.connections() });
   const location = useLocation();
   const from = typeof location.state?.parentSessionId === "string" ? location.state.parentSessionId as string : "";
-  const [draft, setDraft, clearDraft] = useDraft(`new:${from}`, { selection: "auto", question: "", title: "", purpose: "",
+  const [draft, setDraft, clearDraft] = useDraft(`new:${from}`, { selection: "auto", mode: "interactive", question: "", title: "", purpose: "",
     scope: typeof location.state?.context === "string" ? location.state.context as string : "", informationCutoff: localDateTime(), language: "", fingerprint: "", requestId: "" });
   const { selection, question, title, purpose, scope, informationCutoff, language } = draft;
+  const mode = draft.mode === "autonomous" ? "autonomous" : "interactive";
   const setField = (key: keyof typeof draft, value: string) => setDraft({ ...draft, [key]: value });
   const setSelection = (v: string) => setField("selection", v), setQuestion = (v: string) => setField("question", v), setTitle = (v: string) => setField("title", v);
   const setPurpose = (v: string) => setField("purpose", v), setScope = (v: string) => setField("scope", v), setCutoff = (v: string) => setField("informationCutoff", v), setLanguage = (v: string) => setField("language", v);
@@ -66,17 +67,18 @@ export function NewResearch() {
   const navigate = useNavigate(), queries = useQueryClient();
   const create = useMutation({ mutationFn: async () => {
     const input = { selection: selection === "auto" ? { mode: "auto" as const } : { mode: "explicit" as const, connectionId: selection },
-      question: question.trim(), title: title.trim() || undefined, parentSessionId: from || undefined, context: { purpose, scope, informationCutoff: cutoffValue(informationCutoff),
+      mode: mode as "interactive" | "autonomous", question: question.trim(), title: title.trim() || undefined, parentSessionId: from || undefined, context: { purpose, scope, informationCutoff: cutoffValue(informationCutoff),
         outputPreference: language ? `本次研究的回答和报告使用${language === "zh" ? "中文" : "English"}。` : undefined } };
     const fingerprint = JSON.stringify(input);
     if (submission.current?.fingerprint !== fingerprint) submission.current = { fingerprint, requestId: crypto.randomUUID() };
     setDraft({ ...draft, ...submission.current });
     return client.startResearch({ ...input, requestId: submission.current.requestId });
   }, onSuccess: session => { clearDraft(); void queries.invalidateQueries({ queryKey: ["sessions"] }); navigate(`/research/${session.sessionId}`); } });
-  return <section className="pi-page pi-form-page"><span className="eyebrow">新的研究任务</span><h1>明确研究问题</h1><p className="muted">写下问题后即可开始研究。研究过程中可以查看进度、补充要求与检查材料。</p>
+  return <section className="pi-page pi-form-page"><span className="eyebrow">新的研究任务</span><h1>明确研究问题</h1><p className="muted">先了解主题，再确认研究方向；收集证据后一起选择需要继续验证的重点。</p>
     {from && <p className="pi-notice">关联自 <Link to={`/research/${from}`}>原研究</Link>。修改范围后开始，原研究记录继续保留。</p>}
     <form className="form-stack" onSubmit={event => { event.preventDefault(); if (!create.isPending && question.trim()) create.mutate(); }}>
     <label className="field">研究问题<textarea value={question} onChange={event => setQuestion(event.target.value)} maxLength={120000} required rows={5} placeholder="这项研究要回答什么问题" /></label>
+    <fieldset className="research-mode"><legend>研究方式</legend><label><input type="radio" name="research-mode" checked={mode === "interactive"} onChange={() => setField("mode", "interactive")} />共同讨论（推荐）<span>在确定方向和选择验证重点时分别等待你的回复。</span></label><label><input type="radio" name="research-mode" checked={mode === "autonomous"} onChange={() => setField("mode", "autonomous")} />自主研究<span>直接开展研究，你可以随时补充要求。</span></label></fieldset>
     <label className="field">研究名称（可选）<input value={title} onChange={event => setTitle(event.target.value)} maxLength={160} placeholder="留空时自动生成标题" /></label>
     <label className="field">研究用途<textarea value={purpose} onChange={event => setPurpose(event.target.value)} maxLength={12000} placeholder="希望据此作出什么判断或决策" /></label><label className="field">研究范围<textarea value={scope} onChange={event => setScope(event.target.value)} maxLength={12000} placeholder="时间、对象、地区与需要排除的范围" /></label>
     <label className="field">信息截止时间（可选）<input type="datetime-local" value={informationCutoff} onChange={event => setCutoff(event.target.value)} /></label>

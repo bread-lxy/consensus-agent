@@ -83,16 +83,24 @@ export function PlanEditor({
   plan,
   requestRevision,
   submit,
+  content,
+  onContentChange,
+  editorOnly = false,
 }: {
   plan: ResearchPlan;
   submit: (text: string, requestId: string) => Promise<void>;
   requestRevision: () => void;
+  content?: PlanContent;
+  onContentChange?: (value: PlanContent) => void;
+  editorOnly?: boolean;
 }) {
   const draftKey = useDraftKey();
-  const [draft, setDraft] = useStoredDraft(
+  const [storedDraft, setStoredDraft] = useStoredDraft(
     draftKey(plan.taskId, `plan:${plan.id}`),
     { version: plan.version, content: planContent(plan) }, PlanDraftSchema,
   );
+  const draft = content ? { version: plan.version, content } : storedDraft;
+  const setDraft = (value: typeof storedDraft) => content && onContentChange ? onContentChange(value.content) : setStoredDraft(value);
   const submissionId = useSubmissionId(draftKey(plan.taskId, `plan-submit:${plan.id}`));
   const changed =
     JSON.stringify(draft.content) !== JSON.stringify(planContent(plan));
@@ -281,7 +289,7 @@ export function PlanEditor({
           }
         />
       )}
-      <footer className="plan-actions">
+      {!editorOnly && <footer className="plan-actions">
         <button
           className="button button-quiet"
           type="button"
@@ -306,7 +314,7 @@ export function PlanEditor({
           {save.isPending && <LoaderCircle size={15} className="spin" />}
           确认计划并发送
         </button>
-      </footer>
+      </footer>}
       <p className="field-hint">
         草稿自动保存在当前浏览器；确认发送后，修改内容保存在研究对话中。
       </p>

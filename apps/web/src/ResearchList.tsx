@@ -62,7 +62,7 @@ export function ResearchList({ archived = false }: { archived?: boolean }) {
         </label>
         <span className="list-count">
           {tasks.data
-            ? `${tasks.data.total} 项研究${activeCount ? ` · ${activeCount} 项进行中` : ""}`
+            ? `${tasks.data.total} 项研究${activeCount ? ` · ${activeCount} 项进行中与等待中` : ""}`
             : ""}
         </span>
       </div>

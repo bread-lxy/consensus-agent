@@ -73,8 +73,9 @@ export async function createSession(
 ): Promise<AgentSession> {
   const selected = "connection" in options ? options : directSelection(options);
   const { modelRuntime, model } = await createModelRuntime(selected, dependencies.network);
+  const dialogue = dependencies.researchDependencies?.dialogue;
   const systemPrompt = composeSystemPrompt(
-    await readFile(promptUrl, "utf8"), dependencies.researchContext,
+    [await readFile(promptUrl, "utf8"), dialogue?.instruction].filter(Boolean).join("\n\n"), dependencies.researchContext,
   );
   const verifying = dependencies.verificationTools !== undefined;
   const toolset = verifying ? undefined : createResearchToolset(
@@ -88,7 +89,7 @@ export async function createSession(
     noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     extensionFactories: toolset ? [
       ...(dependencies.extensions ? [executionPolicy(dependencies.extensions.authorize), requestContext(dependencies.extensions.context)] : []),
-      toolset.extensionFactory,
+      toolset.extensionFactory, ...(dialogue?.state ? [dialogue.extension] : []),
     ] : [],
     systemPrompt: fileURLToPath(promptUrl), systemPromptOverride: () => systemPrompt, appendSystemPromptOverride: () => [],
   });

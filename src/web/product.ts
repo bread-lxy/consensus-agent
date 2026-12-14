@@ -27,6 +27,10 @@ function publicLegacy(payload: Record<string, unknown>): Record<string, unknown>
   // 历史业务记录完整保留；凭据及服务端文件地址不进入网页或下载内容。
   return JSON.parse(JSON.stringify(payload, (key, value) => /^(apiKey|encryptedApiKey|authorization|accessToken|secret|password|storagePath|localPath|png)$/i.test(key) ? undefined : /url$/i.test(key) ? sourceUrl(value) : value)) as Record<string, unknown>;
 }
+// pending 是持久交互状态；等待回答也属于尚未完成的研究。
+const sessionStatusSql = `CASE WHEN w.discussion->'pending' IS NOT NULL AND w.discussion->'pending'<>'null'::jsonb THEN 'waiting_user'
+  WHEN s.run->>'status'='running' AND NOT EXISTS(SELECT 1 FROM web_requests r WHERE r.owner_id=w.owner_id AND r.session_id=w.session_id AND r.status='active')
+    THEN 'interrupted' ELSE s.run->>'status' END`;
 const summary = (row: { id: string; payload: Record<string, unknown>; created_at: Date }): LegacySummary => ({ id: row.id, title: text(row.payload.title), status: text(row.payload.status), createdAt: date(row.created_at) });
 
 export class ProductService {
@@ -38,14 +42,13 @@ export class ProductService {
     // 搜索和筛选在分页之前执行，数量统计覆盖账户的全部研究。
     const result = (await this.pool.query(`WITH scoped AS (SELECT w.session_id,w.title,w.title_status,w.archived,GREATEST(w.updated_at,s.updated_at) AS updated_at,
       COALESCE(w.initial_question,s.run->>'prompt','') AS question,s.settings#>>'{researchContext,informationCutoff}' AS information_cutoff,
-      CASE WHEN s.run->>'status'='running' AND NOT EXISTS(SELECT 1 FROM web_requests r WHERE r.owner_id=w.owner_id AND r.session_id=w.session_id AND r.status='active')
-        THEN 'interrupted' ELSE s.run->>'status' END AS status
+      ${sessionStatusSql} AS status
       FROM web_sessions w JOIN research_sessions s ON s.owner_id=w.owner_id AND s.id=w.session_id
       WHERE w.owner_id=$1 AND w.archived=$2), filtered AS (SELECT * FROM scoped
-      WHERE strpos(lower(title||' '||question),lower($5))>0 AND ($6='all' OR ($6='active' AND status='running')
+      WHERE strpos(lower(title||' '||question),lower($5))>0 AND ($6='all' OR ($6='active' AND status IN ('running','waiting_user'))
       OR ($6='finished' AND status='completed') OR ($6='stopped' AND status IN ('failed','cancelled','interrupted')))),
       page AS (SELECT * FROM filtered ORDER BY updated_at DESC,session_id DESC LIMIT $3 OFFSET $4)
-      SELECT (SELECT count(*) FROM scoped) AS total,(SELECT count(*) FROM scoped WHERE status='running') AS active_count,
+      SELECT (SELECT count(*) FROM scoped) AS total,(SELECT count(*) FROM scoped WHERE status IN ('running','waiting_user')) AS active_count,
       (SELECT count(*) FROM filtered) AS matched_total,COALESCE((SELECT json_agg(page ORDER BY updated_at DESC,session_id DESC) FROM page),'[]'::json) AS items`,
     [ownerId, archived, limit + 1, offset, query.trim(), filter])).rows[0];
     const rows = result.items as Array<{ session_id: string; title: string; title_status: SessionSummary["titleStatus"]; archived: boolean; updated_at: string; status: string | null; question: string; information_cutoff: string | null }>;
@@ -58,7 +61,16 @@ export class ProductService {
       title_source=CASE WHEN $3 IS NOT NULL THEN 'manual' ELSE title_source END,title_status=CASE WHEN $3 IS NOT NULL THEN 'ready' ELSE title_status END
       WHERE owner_id=$1 AND session_id=$2 RETURNING session_id,title,title_status,archived,updated_at`, [ownerId, sessionId, input.title ?? null, input.archived ?? null])).rows[0];
     if (!row) throw missing();
-    return { sessionId: row.session_id, title: row.title, titleStatus: row.title_status, archived: row.archived, updatedAt: date(row.updated_at), status: null } satisfies SessionSummary;
+    return this.getMetadata(ownerId, sessionId);
+  }
+  async getMetadata(ownerId: string, sessionId: string): Promise<SessionSummary> {
+    const row = (await this.pool.query(`SELECT w.session_id,w.title,w.title_status,w.archived,GREATEST(w.updated_at,s.updated_at) AS updated_at,
+      COALESCE(w.initial_question,s.run->>'prompt','') AS question,s.settings#>>'{researchContext,informationCutoff}' AS information_cutoff,
+      ${sessionStatusSql} AS status FROM web_sessions w JOIN research_sessions s ON s.owner_id=w.owner_id AND s.id=w.session_id
+      WHERE w.owner_id=$1 AND w.session_id=$2`, [ownerId, sessionId])).rows[0];
+    if (!row) throw missing();
+    return { sessionId: row.session_id, title: row.title, titleStatus: row.title_status, archived: row.archived, updatedAt: date(row.updated_at),
+      status: row.status, question: row.question, informationCutoff: row.information_cutoff ?? undefined };
   }
   async imports(ownerId: string): Promise<ModelImport[]> {
     return (await this.pool.query("SELECT id,name,draft,issue,imported_at FROM web_model_imports WHERE owner_id=$1 ORDER BY created_at,id", [ownerId])).rows
@@ -121,9 +133,7 @@ export class ProductService {
   async routes(api: FastifyInstance, identity: (request: FastifyRequest) => Identity) {
     api.get("/sessions/:sessionId/metadata", async request => {
       const { sessionId } = z.object({ sessionId: Id }).parse(request.params);
-      const row = (await this.pool.query("SELECT session_id,title,title_status,archived,updated_at FROM web_sessions WHERE owner_id=$1 AND session_id=$2", [identity(request).ownerId, sessionId])).rows[0];
-      if (!row) throw missing();
-      return { sessionId: row.session_id, title: row.title, titleStatus: row.title_status, archived: row.archived, updatedAt: date(row.updated_at), status: null } satisfies SessionSummary;
+      return this.getMetadata(identity(request).ownerId, sessionId);
     });
     api.get("/sessions", request => {
       const input = PageQuery.extend({ archived: z.enum(["true", "false"]).default("false"), query: z.string().max(2000).default(""), status: z.enum(["all", "active", "finished", "stopped"]).default("all") }).parse(request.query);
