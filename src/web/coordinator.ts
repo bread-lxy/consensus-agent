@@ -59,6 +59,7 @@ export class WebCoordinator {
   private readonly creating = new Map<string, { fingerprint: string; task: Promise<StartedResearch> }>();
   private readonly titles: WebTitles;
   private closing = false;
+  get busy() { return this.closing || this.active.size > 0 || this.creating.size > 0 || this.pendingFinals.size > 0; }
   constructor(readonly models: WebModels, readonly research: ResearchSessionService, readonly store: WebStore,
     private readonly runOptions: (ownerId: string) => RunOptions | Promise<RunOptions> = () => ({})) {
     this.titles = new WebTitles(store, async scope => this.selected(scope, (await this.load(scope)).bound), research.options.network);

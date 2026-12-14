@@ -12,6 +12,8 @@ import { publicError, WebError } from "./errors.js";
 import type { RunStream } from "./events.js";
 import type { WebStore } from "./store.js";
 import { exportResearch } from "./exports.js";
+import type { EvaluationService } from "../evaluation/service.js";
+import { evaluationRoutes } from "../evaluation/routes.js";
 
 export interface Identity { ownerId: string }
 /** 由宿主验证登录凭据，返回数据库使用的稳定用户 UUID。 */
@@ -25,6 +27,7 @@ export interface WebAppOptions {
   publicRoutes?: (app: FastifyInstance) => Promise<void>;
   apiRoutes?: (app: FastifyInstance, identity: (request: FastifyRequest) => Identity) => Promise<void>;
   trustProxyHops?: number;
+  evaluations?: EvaluationService;
 }
 const SessionParams = z.object({ sessionId: Id.transform(value => value.toLowerCase()) });
 const ConnectionParams = z.object({ connectionId: Id });
@@ -107,6 +110,7 @@ export async function createWebApp(options: WebAppOptions) {
       errorResponseBuilder: request => ({ statusCode: 429, code: "WEB_RATE_LIMITED", message: "请求过于频繁，请稍后重试。", requestId: request.id }) });
     const models = options.models;
     await options.apiRoutes?.(api, identity);
+    if (options.evaluations) evaluationRoutes(api, identity, options.evaluations);
     api.get("/models/presets", async () => models.listPresets());
     api.get("/models/connections", request => models.listConnections(identity(request).ownerId));
     api.get("/models/default", async request => ({ connectionId: await models.getDefaultConnection(identity(request).ownerId) }));
@@ -211,7 +215,8 @@ export async function createWebApp(options: WebAppOptions) {
       return reply.type("text/plain; charset=utf-8").send(text);
     });
   }, { prefix: "/api/v2" });
-  app.addHook("preClose", () => coordinator.close());
+  app.addHook("preClose", async () => { await Promise.all([options.evaluations?.close(), coordinator.close()]); });
+  app.addHook("onReady", async () => { options.evaluations?.start(() => options.ready?.() !== false && !coordinator.busy); });
   app.addHook("onReady", async () => { coordinator.startTitles(); });
   return { app, coordinator };
 }

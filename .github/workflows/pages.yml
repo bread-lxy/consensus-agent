@@ -47,6 +47,7 @@ jobs:
       - name: Prepare database with migration credentials
         run: pnpm build:contracts && pnpm db:prepare:web
         env:
+          EVALUATION_CASES_GZIP: ${{ secrets.EVALUATION_CASES_GZIP }}
           DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
           MODEL_ENCRYPTION_KEY: ${{ secrets.MODEL_ENCRYPTION_KEY }}
           MODEL_SECRET: ${{ secrets.LEGACY_MODEL_SECRET }}

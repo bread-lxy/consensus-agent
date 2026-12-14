@@ -43,7 +43,7 @@ export function openResearchSessionService(env: NodeJS.ProcessEnv = process.env,
     .finally(() => { maintenance = undefined; });
   const timer = setInterval(() => { if (maintenanceEnabled?.() !== false) void maintain().catch(() => console.error("RESEARCH_MAINTENANCE_FAILED")); }, 60_000);
   timer.unref();
-  return { service, files, maintain, close: async () => {
+  return { service, files, maintain, objects: { client, bucket: env.RESEARCH_S3_BUCKET }, close: async () => {
     clearInterval(timer); await service.close(); await maintenance?.catch(() => {}); client.destroy(); await pool.end();
   } };
 }

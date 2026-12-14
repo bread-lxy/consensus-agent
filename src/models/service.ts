@@ -54,6 +54,9 @@ export class ModelService {
       return { source: "personal" as const, available: Boolean(record?.enabled && record.verifiedAt), modelId: record?.modelId,
         displayName: record?.profile.displayName || record?.name, message: record?.enabled && record.verifiedAt ? "使用账户默认模型。" : "默认连接不可用，请检查模型设置。" };
     }
+    return this.trialStatus();
+  }
+  async trialStatus() {
     const config = this.options.trial;
     if (!config?.apiKey || !config.modelId) return { source: "none" as const, available: false, message: "平台体验未配置，请添加模型连接。" };
     const quota = await this.repo.trialStatus(config);

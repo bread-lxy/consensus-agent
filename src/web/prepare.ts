@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 import { openModelService } from "../models/index.js";
 import { KeyCipher } from "../models/crypto.js";
+import { seedSuite } from "../evaluation/catalog.js";
 import { migrateWeb } from "./migrations.js";
 import { ProductService } from "./product.js";
 import { ResearchToolService } from "./tool-settings.js";
@@ -11,6 +12,7 @@ async function prepare() {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 15000 });
   try {
     await migrateWeb(pool);
+    await seedSuite(pool, process.env.EVALUATION_CASES_GZIP);
     const product = new ProductService(pool, models.service, new KeyCipher(process.env.MODEL_ENCRYPTION_KEY ?? ""));
     // 沿用原有转换入口，只重新加密旧配置，不调用模型验证接口。
     await product.stageLegacyModels(process.env.MODEL_SECRET ?? process.env.MCP_SECRET);

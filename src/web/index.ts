@@ -13,6 +13,7 @@ import { ProductService } from "./product.js";
 import { migrateWeb } from "./migrations.js";
 import { acquireExecution, searchTransport } from "./lifecycle.js";
 import { ResearchToolService } from "./tool-settings.js";
+import { EvaluationService } from "../evaluation/service.js";
 import { loadResearchConfig } from "../research/config.js";
 
 export { createWebApp, type Authenticate, type Identity, type WebAppOptions } from "./app.js";
@@ -55,7 +56,10 @@ export async function startWebServer(env: NodeJS.ProcessEnv = process.env) {
       researchDependencies: { network: { serviceFetch: searchTransport(env.SEARXNG_BASE_URL, env.SEARXNG_API_KEY) } } });
     if (env.WEB_MIGRATE_ON_START !== "false") { await migrateWeb(pool); await product.stageLegacyModels(env.MODEL_SECRET ?? env.MCP_SECRET); await researchTools.stageLegacy(env.MODEL_SECRET ?? env.MCP_SECRET); }
     const isReady = () => ready && !stop.signal.aborted && !store.signal.aborted;
-    web = await createWebApp({ authenticate, runOptions: async ownerId => researchTools.runOptions(ownerId, await runOptions?.(ownerId)), models: models.service, research: research.service, store, requestsPerMinute,
+    const evaluations = new EvaluationService({ pool, models: models.service, tools: researchTools, objects: research.objects,
+      commit: env.RENDER_GIT_COMMIT ?? env.APP_COMMIT ?? "development",
+      searchNetwork: { serviceFetch: searchTransport(env.SEARXNG_BASE_URL, env.SEARXNG_API_KEY) } });
+    web = await createWebApp({ authenticate, evaluations, runOptions: async ownerId => researchTools.runOptions(ownerId, await runOptions?.(ownerId)), models: models.service, research: research.service, store, requestsPerMinute,
       trustProxyHops, ready: isReady,
       health: () => ({ status: stop.signal.aborted || store.signal.aborted ? "unavailable" : isReady() ? "ok" : "standby", ready: isReady(),
         commit: env.RENDER_GIT_COMMIT ?? env.APP_COMMIT ?? "development", protocolVersion: 1,
