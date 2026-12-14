@@ -40,3 +40,11 @@ test("两轮讨论的等待优先于已完成运行，证据阶段不误显示�
     tools: [{ id: "draft", name: "save_report", status: "running", preview: { title: "核查", content: "# 核查" } }] });
   expect(writing.stage).toBe("report"); expect(writing.stageStatuses[4]).toBe("active"); expect(writing.stageStatuses[3]).not.toBe("active");
 });
+
+test("讨论摘要预览不会进入报告阶段或标记正式成果", () => {
+  const tool = { id: "discussion", name: "present_discussion", status: "running" as const, progress: { phase: "discussing", message: "正在生成讨论摘要" }, preview: { title: "讨论", content: "已有资料涉及多个研究方向。" } };
+  const result = projectPiNetwork({ sessionId: "s", messages: [], tools: [tool], busy: true, waiting: false, discussion: { version: 0, phase: "survey" } });
+  expect(result.stage).toBe("scope"); expect(result.stageStatuses[4]).toBe("idle"); expect(result.events[0]?.data.phase).toBe("scope");
+  const focus = projectPiNetwork({ sessionId: "s", messages: [], tools: [tool], busy: true, waiting: false, discussion: { version: 2, phase: "evidence" } });
+  expect(focus.stage).not.toBe("report"); expect(focus.stageStatuses[4]).toBe("idle");
+});

@@ -18,12 +18,13 @@ import { projectPiNetwork } from "./activity-network-model";
 import { projectResults } from "./result-model";
 import { DeliveryLink } from "./ResearchArtifacts";
 import { DiscussionPanel } from "./DiscussionPanel";
-import { ResearchConversation } from "./ResearchConversation";
+import { LiveDiscussionSummary, ResearchConversation } from "./ResearchConversation";
 
 export function Research() { const { sessionId } = useParams(); return sessionId ? <ResearchSession key={sessionId} id={sessionId} /> : null; }
 function ResearchSession({ id }: { id: string }) {
   const queries = useQueryClient(), controller = useRef<AbortController | null>(null), requestId = useRef<string | null>(null);
   const projection = useRef(new SessionProjection()), viewport = useRef<HTMLDivElement>(null), follow = useRef(true);
+  const liveDiscussionId = useRef<string | null>(null);
   const lastRefresh = useRef(0), replyRequest = useRef<string | null>(null);
   const [revision, render] = useState(0), [streamBusy, setBusy] = useState(true), [error, setError] = useState(""), [unread, setUnread] = useState(false), [replyPending, setReplyPending] = useState(false);
   const [tokens, setTokens] = useState(0), [now, setNow] = useState(Date.now());
@@ -50,6 +51,14 @@ function ResearchSession({ id }: { id: string }) {
         if (active.signal.aborted) return false;
         if (event.requestId) requestId.current = event.requestId;
         projection.current.accept(event);
+        // 讨论文本使用独立预览位置；完成提交或失败时交回正式讨论状态。
+        if (event.body.type === "snapshot" && event.body.data.phase === "begin" || event.body.type === "done") liveDiscussionId.current = null;
+        if (event.body.type === "tool.start" || event.body.type === "tool.progress" || event.body.type === "tool.end") {
+          const toolId = event.body.data.id;
+          const tool = projection.current.tools.find(tool => tool.id === toolId);
+          if (tool?.name === "present_discussion" && tool.status === "running" && tool.preview?.content) liveDiscussionId.current = tool.id;
+          if (tool?.id === liveDiscussionId.current && (tool.status === "failed" || tool.status === "unknown")) liveDiscussionId.current = null;
+        }
         if (event.body.type === "done" && event.body.data.nextRequestId) { requestId.current = event.body.data.nextRequestId; refresh(); }
         if (sentText !== undefined) {
           if (draftRef.current.message === sentText) setDraft({ ...draftRef.current, message: "", requestId: "", fingerprint: "" });
@@ -68,7 +77,9 @@ function ResearchSession({ id }: { id: string }) {
   const results = useQuery({ queryKey: ["results", id], queryFn: () => client.results(id) });
   const retryTitle = useMutation({ mutationFn: () => client.retryTitle(id), onSuccess: refresh });
   const state = projection.current, operation = state.operation, discussion = state.discussion, pendingDiscussion = discussion?.pending;
-  const panelOpen = params.get("panel") !== "closed" && (!mobile || params.has("panel")) && (!pendingDiscussion || params.has("panel"));
+  const liveDiscussion = !pendingDiscussion ? state.tools.find(tool => tool.id === liveDiscussionId.current && (tool.status === "running" && tool.preview?.content || tool.status === "completed" && (tool.summary?.excerpt || tool.result))) : undefined;
+  const hiddenDiscussionId = liveDiscussion?.id ?? (pendingDiscussion ? state.tools.findLast(tool => tool.name === "present_discussion" && tool.status === "completed")?.id : undefined);
+  const panelOpen = params.get("panel") !== "closed" && (!mobile || params.has("panel")) && ((!pendingDiscussion && !liveDiscussion) || params.has("panel"));
   // 压缩是独立操作；上一轮研究已经完成时，也可以继续保存待发消息。
   const handoff = Boolean(state.done?.nextRequestId);
   const busy = streamBusy || handoff || (operation ? operation.status === "active" : state.run?.status === "running");
@@ -143,7 +154,7 @@ function ResearchSession({ id }: { id: string }) {
   return <section className="pi-research"><header className="pi-research-header"><div><span className="eyebrow">研究会话</span><h1>{meta.data?.title ?? "研究"}</h1><span className="muted" role="status">{operationStatus}{elapsed !== null ? ` · ${Math.floor(elapsed / 60)} 分 ${elapsed % 60} 秒` : ""}{tokens > 0 ? ` · 本次收到 ${tokens.toLocaleString()} Token` : ""}</span>{operation?.kind === "compact" && state.run && <span className="muted"> · 上次研究：{statusLabels[state.run.status] ?? state.run.status}</span>}</div><div className="pi-actions">
     <button className="button" onClick={() => { const title = window.prompt("研究名称", meta.data?.title ?? ""); if (title?.trim()) metadata.mutate({ title }); }}>重命名</button>
     <button className="button" disabled={metadata.isPending} onClick={() => metadata.mutate({ archived: !meta.data?.archived })}><Archive size={15} />{meta.data?.archived ? "恢复归档" : "归档"}</button><button className="button" onClick={() => showPanel("results")}><FileText size={15} />结果</button><button className="button" onClick={() => showPanel("materials")}>材料</button></div></header>
-    <ResearchDetails discussionPending={Boolean(pendingDiscussion)} details={<><p>{state.messages.find(message => message.role === "user")?.blocks.filter(block => block.channel === "text").map(block => block.text).join("\n") ?? "研究问题尚未提交。"}</p>{results.data && <ResearchContext value={results.data} />}</>} />
+    <ResearchDetails discussionPending={Boolean(pendingDiscussion || liveDiscussion)} details={<><p>{state.messages.find(message => message.role === "user")?.blocks.filter(block => block.channel === "text").map(block => block.text).join("\n") ?? "研究问题尚未提交。"}</p>{results.data && <ResearchContext value={results.data} />}</>} />
     <ResearchStageBar statuses={network.stageStatuses} openArtifact={openArtifact} />
     {(meta.isError || metadata.isError) && <ErrorNotice message={messageOf(meta.error ?? metadata.error)} />}
     {meta.data?.titleStatus === "pending" && <p className="pi-notice" role="status">正在生成研究标题…</p>}
@@ -151,10 +162,11 @@ function ResearchSession({ id }: { id: string }) {
     {retryTitle.isError && <ErrorNotice message={messageOf(retryTitle.error)} />}
     <PiActivityNetwork sessionId={id} messages={state.messages} tools={state.tools} run={state.run} busy={researchBusy} waiting={Boolean(pendingDiscussion) || state.approvals.some(item => item.status === "pending")} discussion={discussion} openTool={toolId => { const element = document.getElementById(`pi-tool-${toolId}`); if (element instanceof HTMLDetailsElement) { let ancestor: HTMLElement | null = element; while (ancestor) { if (ancestor instanceof HTMLDetailsElement) ancestor.open = true; ancestor = ancestor.parentElement; } element.scrollIntoView?.({ block: "center" }); element.focus(); } }} />
     <ResearchLayout open={panelOpen} conversation={<>
+      {liveDiscussion && <LiveDiscussionSummary tool={liveDiscussion} />}
       <div className="pi-messages" ref={viewport} onScroll={() => { const element = viewport.current!; follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; if (follow.current) setUnread(false); }}>
-        {!state.messages.length && <div className="pi-empty"><h2>{manualCompaction ? "正在压缩上下文" : handoff ? "正在开始排队研究" : busy ? "正在开始研究" : "提出研究问题"}</h2><p>说明需要检验的判断、资料范围，以及希望获得的结果。</p>{!busy && !state.run && meta.data?.title && meta.data.title !== "新研究" && <button className="button button-primary" onClick={() => send(meta.data!.title)}>以当前名称作为问题开始研究</button>}</div>}
+        {!state.messages.length && !state.tools.length && <div className="pi-empty"><h2>{manualCompaction ? "正在压缩上下文" : handoff ? "正在开始排队研究" : busy ? "正在开始研究" : "提出研究问题"}</h2><p>说明需要检验的判断、资料范围，以及希望获得的结果。</p>{!busy && !state.run && meta.data?.title && meta.data.title !== "新研究" && <button className="button button-primary" onClick={() => send(meta.data!.title)}>以当前名称作为问题开始研究</button>}</div>}
         {(discussion?.scope || discussion?.focus) && <details className="confirmed-context"><summary>已确认的研究方向{discussion.focus ? "与验证重点" : ""}</summary>{discussion.scope && <><h3>研究方向</h3><Markdown text={discussion.scope} sessionId={id} openMaterial={openMaterial} /></>}{discussion.focus && <><h3>验证重点</h3><Markdown text={discussion.focus} sessionId={id} openMaterial={openMaterial} /></>}</details>}
-        <ResearchConversation messages={state.messages} tools={state.tools} busy={researchBusy} waiting={Boolean(pendingDiscussion)} sessionId={id} openMaterial={openMaterial} />
+        <ResearchConversation hiddenDiscussionId={hiddenDiscussionId} messages={state.messages} tools={state.tools} busy={researchBusy} waiting={Boolean(pendingDiscussion)} sessionId={id} openMaterial={openMaterial} />
         {state.approvals.filter(item => item.status === "pending").map(item => <Approval key={item.id} value={item} sessionId={id} />)}
         {!pendingDiscussion && pendingForms.map(document => <ResearchInteraction key={`${document.id}:${document.version ?? 1}`} document={document} sessionId={id} submit={submitForm} quote={quote} />)}
         {deliveries.length > 0 && <section aria-label="最新研究成果"><DeliveryLink delivery={deliveries.at(-1)!} open={openArtifact} /></section>}
@@ -176,7 +188,7 @@ function ResearchSession({ id }: { id: string }) {
         </div>
       </form>
     </>} result={<><header className="pi-heading"><h2>{panel === "materials" ? "研究材料" : "研究结果"}</h2><button aria-label="关闭阅读区域" onClick={() => showPanel("closed")}><X size={18} /></button></header>
-      {panel !== "materials" && state.tools.filter(tool => tool.status === "running" && tool.preview).map(tool => <section key={tool.id} className="pi-live-draft" aria-label="正在形成的研究草稿"><span className="eyebrow">正在形成的研究草稿 · 尚未保存</span>{!tool.preview!.content.trimStart().startsWith("# ") && <h3>{tool.preview!.title}</h3>}<Markdown text={tool.preview!.content} sessionId={id} openMaterial={openMaterial} /></section>)}
+      {panel !== "materials" && state.tools.filter(tool => tool.status === "running" && tool.preview && (tool.name === "save_report" || tool.name === "save_note")).map(tool => <section key={tool.id} className="pi-live-draft" aria-label="正在形成的研究草稿"><span className="eyebrow">正在形成的研究草稿 · 尚未保存</span>{!tool.preview!.content.trimStart().startsWith("# ") && <h3>{tool.preview!.title}</h3>}<Markdown text={tool.preview!.content} sessionId={id} openMaterial={openMaterial} /></section>)}
       {panel === "materials" ? <Materials sessionId={id} selected={params.get("material")} line={Math.max(1, Number(params.get("line")) || 1)} select={openMaterial} busy={busy} />
         : <ResultPanel reporting={network.stage === "report"} discussion={discussion} sessionId={id} title={meta.data?.title ?? "研究"} selected={params.get("result") ?? ""} select={value => setParams(current => { const next = new URLSearchParams(current); next.set("result", value); return next; })} openMaterial={openMaterial} quote={quote} />}
     </>} />
